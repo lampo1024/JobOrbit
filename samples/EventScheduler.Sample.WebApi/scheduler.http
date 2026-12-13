@@ -1,0 +1,126 @@
+### 独立 API 测试：先设置 SchedulerAdmin__EnableStandaloneApi=true 和 SchedulerAdmin__ApiKey。
+@base = http://127.0.0.1:5080/api/scheduler
+@apiKey = REPLACE_WITH_LOCAL_SECRET
+@jobId = REPLACE_WITH_JOB_ID
+@triggerId = REPLACE_WITH_TRIGGER_ID
+@executionId = REPLACE_WITH_EXECUTION_ID
+
+### 每天北京时间 02:00
+POST {{base}}/jobs
+X-Scheduler-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "definition": {"key":"member-statistics","handlerKey":"demo.log","name":"会员数据统计","group":"member","concurrency":"DisallowConcurrent","timeoutSeconds":60},
+  "trigger":{"kind":"Cron","cron":"0 0 2 * * *","timeZoneId":"Asia/Shanghai","misfire":"FireOnce"}
+}
+
+### 每 10 秒执行，便于观察；不查询数据库等待时间
+POST {{base}}/jobs
+X-Scheduler-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "definition":{"key":"demo-rate","handlerKey":"demo.log","concurrency":"SkipIfRunning"},
+  "trigger":{"kind":"FixedRate","intervalSeconds":10,"misfire":"FireLatest"}
+}
+
+### 失败重试
+POST {{base}}/jobs
+X-Scheduler-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "definition":{"key":"demo-retry","handlerKey":"demo.log","payloadJson":"{\"fail\":true}","retry":{"maxAttempts":3,"initialDelaySeconds":2,"maxDelaySeconds":10,"jitterRatio":0}},
+  "trigger":null
+}
+
+### 所有任务
+GET {{base}}/jobs
+X-Scheduler-Key: {{apiKey}}
+
+### 触发器
+GET {{base}}/jobs/{{jobId}}/triggers
+X-Scheduler-Key: {{apiKey}}
+
+### 立即执行（相同 requestId 重试不会创建新执行）
+POST {{base}}/jobs/{{jobId}}/run
+X-Scheduler-Key: {{apiKey}}
+Content-Type: application/json
+
+{"requestId":"f8e068c8-dc66-4a48-8c79-45cf32628b4c"}
+
+### 修改为每 20 秒（重置时间规则）
+PUT {{base}}/triggers/{{triggerId}}
+X-Scheduler-Key: {{apiKey}}
+Content-Type: application/json
+
+{"kind":"FixedRate","intervalSeconds":20,"misfire":"FireOnce"}
+
+### 暂停
+PUT {{base}}/jobs/{{jobId}}/status
+X-Scheduler-Key: {{apiKey}}
+Content-Type: application/json
+
+{"status":"Paused"}
+
+### 恢复
+PUT {{base}}/jobs/{{jobId}}/status
+X-Scheduler-Key: {{apiKey}}
+Content-Type: application/json
+
+{"status":"Active"}
+
+### 增加事件触发器
+POST {{base}}/jobs/{{jobId}}/triggers
+X-Scheduler-Key: {{apiKey}}
+Content-Type: application/json
+
+{"kind":"Event","eventKey":"member.sync.completed"}
+
+### 发布事件（重试使用原 eventId）
+POST {{base}}/events
+X-Scheduler-Key: {{apiKey}}
+Content-Type: application/json
+
+{"eventKey":"member.sync.completed","eventId":"c4d1e6c8-6552-47ae-8a34-f9f5eca4f682"}
+
+### 状态
+GET {{base}}/snapshot
+X-Scheduler-Key: {{apiKey}}
+
+### 历史
+GET {{base}}/executions?limit=100
+X-Scheduler-Key: {{apiKey}}
+
+### 明细
+GET {{base}}/executions/{{executionId}}
+X-Scheduler-Key: {{apiKey}}
+
+### 取消
+POST {{base}}/executions/{{executionId}}/cancel
+X-Scheduler-Key: {{apiKey}}
+
+### 删除任务（软删除）
+DELETE {{base}}/jobs/{{jobId}}
+X-Scheduler-Key: {{apiKey}}
+
+### 成功依赖：member-statistics 成功后自动触发
+POST {{base}}/jobs
+X-Scheduler-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "definition":{"key":"after-statistics","handlerKey":"demo.log"},
+  "trigger":{"kind":"AfterSuccess","eventKey":"member-statistics"}
+}
+
+### 自定义日历：每月最后一个周一至周五的 UTC 02:00
+POST {{base}}/jobs
+X-Scheduler-Key: {{apiKey}}
+Content-Type: application/json
+
+{
+  "definition":{"key":"month-end","handlerKey":"demo.log"},
+  "trigger":{"kind":"Custom","customKey":"last-weekday-utc"}
+}

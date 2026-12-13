@@ -1,0 +1,72 @@
+<script setup lang="ts">
+import { HysModal, provideHysConfig } from 'hys-ui'
+import UiButton from './UiButton.vue'
+import { useDashboard } from '../dashboard'
+import { errorMessage } from '../display'
+import { ref, watch } from 'vue'
+provideHysConfig({ motion: 'full' })
+const { busy, save } = useDashboard()
+const props = defineProps<{
+  title: string
+  resetOn?: number
+  action?: string
+  danger?: boolean
+  width?: number
+  compact?: boolean
+  submit: () => Promise<unknown>
+}>()
+// 仅对多字段弹窗收紧上下留白，保留表单控件尺寸与固定操作栏。
+const compactStyle = {
+  headerStyle: { padding: '12px clamp(14px, 3vw, 22px)' },
+  bodyStyle: { padding: '14px clamp(14px, 3vw, 22px)' },
+  footerStyle: { padding: '10px clamp(14px, 3vw, 22px)' },
+}
+const emit = defineEmits<{ close: [] }>()
+// 让弹窗自身先退场，父组件收到 after-close 后再销毁表单和确认上下文。
+const visible = ref(true)
+const validation = ref('')
+watch(
+  () => props.resetOn,
+  () => (validation.value = ''),
+)
+async function confirm() {
+  validation.value = ''
+  try {
+    await save(props.submit, () => (visible.value = false))
+  } catch (e) {
+    validation.value = errorMessage(e)
+  }
+}
+</script>
+<template>
+  <HysModal
+    v-model="visible"
+    transition="scale"
+    :transition-duration="220"
+    :title="title"
+    :width="width ?? (compact ? 960 : 660)"
+    v-bind="compact ? compactStyle : {}"
+    :max-height="'92dvh'"
+    :show-close="!busy"
+    :close-on-mask="false"
+    :close-on-escape="!busy"
+    :draggable="false"
+    :show-fullscreen="false"
+    centered
+    modal-class="es-dialog"
+    body-class="es-dialog-body"
+    :close-on-confirm="false"
+    @after-close="emit('close')"
+  >
+    <div @input="validation = ''" @change="validation = ''"><slot /></div>
+    <template #footer>
+      <div class="es-dialog-footer">
+        <span role="alert" class="es-validation">{{ validation }}</span>
+        <UiButton :disabled="busy" @click="visible = false">取消</UiButton>
+        <UiButton :variant="danger ? 'destructive' : 'primary'" :loading="busy" @click="confirm">
+          {{ action ?? '保存配置' }}
+        </UiButton>
+      </div>
+    </template>
+  </HysModal>
+</template>

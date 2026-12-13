@@ -1,0 +1,202 @@
+using Microsoft.AspNetCore.DataProtection;
+using System.Text.Json;
+namespace EventScheduler;
+
+/// <summary>由管理端授权策略创建，随单写者命令传递，禁止将某个请求的权限保存在引擎实例上。</summary>
+public sealed record SchedulerAccess(string Actor, string[] Groups, string[] Permissions)
+{
+    private static readonly AsyncLocal<SchedulerAccess?> Local = new();
+    public static SchedulerAccess? Current => Local.Value;
+    public bool Global => Groups.Contains("*");
+    /// <summary>检查当前授权是否包含指定操作。</summary>
+    /// <param name="permission">操作名称。</param><returns>显式授权或全权时为真。</returns>
+    public bool Allows(string permission) => Permissions.Contains("*") || Permissions.Contains(permission);
+    /// <summary>任务所属分组在服务端按原始名称精确匹配。</summary>
+    /// <param name="group">任务分组。</param><returns>是否允许访问。</returns>
+    public bool Contains(string group) => Global || Groups.Contains(group, StringComparer.Ordinal);
+
+    /// <summary>为当前异步调用设置授权，退出时恢复原上下文。</summary>
+    /// <param name="access">已核验的访问范围，宿主内部任务为空。</param><returns>作用域句柄。</returns>
+    public static IDisposable Enter(SchedulerAccess? access)
+    {
+        var previous = Local.Value;
+        Local.Value = access;
+        return new AccessScope(previous);
+    }
+
+    /// <summary>防止运行完一个请求后影响后续命令。</summary>
+    private sealed class AccessScope(SchedulerAccess? previous) : IDisposable
+    {
+        /// <summary>释放当前命令的权限快照。</summary>
+        public void Dispose() => Local.Value = previous;
+    }
+}
+
+/// <summary>由 API 转换为拒绝访问结果，禁止暴露其他分组的任务详情。</summary>
+public sealed class SchedulerAccessDeniedException : Exception;
+
+/// <summary>配置历史仅暴露脱敏副本，回滚使用受保护的服务端原件。</summary>
+public sealed record JobRevision(Guid Id, long? Version, DateTimeOffset AtUtc, string Actor, JobDefinition Definition, bool ParametersChanged, int ParameterSet);
+
+/// <summary>触发器版本只返回可展示的规则，自定义配置使用本次查询内的编号对比。</summary>
+public sealed record TriggerRevision(Guid Id, long? Version, DateTimeOffset AtUtc, string Actor, TriggerDefinition Definition, int ParameterSet);
+
+/// <summary>配置历史与审计通过 StoreChange 共用本地事务。权限检查在单写者读取当前对象后执行。</summary>
+public sealed partial class SchedulerEngine
+{
+    private readonly IDataProtector? _configKeys;
+    private static bool Visible(JobRecord job) => SchedulerAccess.Current?.Contains(job.Definition.Group) != false;
+    private static void CheckGroup(string group)
+    {
+        if (SchedulerAccess.Current?.Contains(group) == false) throw new SchedulerAccessDeniedException();
+    }
+    private ExecutionRecord? CheckExecution(ExecutionRecord? row)
+    {
+        if (row != null)
+        {
+            GetJob(row.JobId);
+            CheckGroup(row.Snapshot.Group);
+        }
+        return row;
+    }
+
+    private StoreChange CaptureChanges(StoreChange change)
+    {
+        if (_store is not IManagementHistory || _configKeys is null ||
+            (change.Jobs == null && change.Triggers == null)) return change;
+        var actor = SchedulerAccess.Current?.Actor ?? "system";
+        var entries = new List<ManagementEntry>(change.Entries ?? []);
+        // 触发器每次调度也更新版本。只保留用户可配置的定义变更，避免高频任务生成等量审计。
+        foreach (var job in change.Jobs ?? [])
+        {
+            var old = _jobs.GetValueOrDefault(job.Id);
+            if (old?.Definition != job.Definition)
+            {
+                var protector = _configKeys.CreateProtector(job.Id.ToString("N"));
+                if (old != null)
+                    entries.Add(new(Guid.NewGuid(), Now, actor, "修改前", job.Id, true, Version: old.Version,
+                        ProtectedConfig: protector.Protect(JsonSerializer.Serialize(old.Definition))));
+                entries.Add(new(Guid.NewGuid(), Now, actor, old == null ? "创建任务" : "修改任务", job.Id, true,
+                    Version: job.Version, ProtectedConfig: protector.Protect(JsonSerializer.Serialize(job.Definition))));
+            }
+            else if (old.Status != job.Status)
+                entries.Add(new(Guid.NewGuid(), Now, actor, "任务状态 " + job.Status, job.Id, true, job.PauseReason, job.Version));
+        }
+        foreach (var rule in change.Triggers ?? [])
+        {
+            var old = _triggers.GetValueOrDefault(rule.Id);
+            if (old != null && old.Definition != rule.Definition)
+                entries.Add(new(Guid.NewGuid(), Now, actor, "规则修改前", rule.Id, true, "任务 " + rule.JobId, old.Version,
+                    _configKeys.CreateProtector(rule.Id.ToString("N")).Protect(JsonSerializer.Serialize(old.Definition))));
+            if (old?.Definition != rule.Definition || old.Status != rule.Status)
+                entries.Add(new(Guid.NewGuid(), Now, actor, old == null ? "创建触发器" : old.Status != rule.Status ? "触发器状态 " + rule.Status : "修改触发器",
+                    rule.Id, true, "任务 " + rule.JobId, rule.Version,
+                    _configKeys.CreateProtector(rule.Id.ToString("N")).Protect(JsonSerializer.Serialize(rule.Definition))));
+        }
+        return entries.Count == 0 ? change : change with { Entries = entries };
+    }
+
+    /// <summary>为宿主允许的通知渠道保存动态启停状态，重启时先恢复再投递消息。</summary>
+    /// <param name="name">渠道名。</param><param name="enabled">是否恢复。</param><param name="ct">请求令牌。</param>
+    /// <returns>已生效的状态。</returns>
+    public Task<bool> SetChannelAsync(string name, bool enabled, CancellationToken ct) => SendAsync<bool>(async s =>
+    {
+        var channel = s._options.Channels.SingleOrDefault(c => c.Name == name && c.Enabled);
+        if (channel == null || s._store is not IManagementHistory) throw new SchedulerValidationException("渠道未获宿主授权或不支持持久化。");
+        await s.CommitAsync(new(Entries: [new(Guid.NewGuid(), s.Now, SchedulerAccess.Current?.Actor ?? "system", "渠道开关", channel.ChannelId, true, enabled ? "恢复" : "暂停")]));
+        channel.Suspended = !enabled;
+        return channel.Available;
+    }, ct);
+
+    /// <summary>记录估算基线，供管理员对比不同时点的数据及索引增长量。</summary>
+    /// <param name="ct">请求取消令牌。</param><returns>持久化的测量值。</returns>
+    public async Task<StorageFootprint[]> SampleSpaceAsync(CancellationToken ct)
+    {
+        if (_store is not IHistoryMaintenance metrics || _store is not IManagementHistory)
+            throw new SchedulerValidationException("当前存储不支持空间采样。");
+        var values = await metrics.SpaceAsync(ct);
+        if (values.Length == 0) throw new SchedulerValidationException("未获取到表空间。");
+        return await SendAsync<StorageFootprint[]>(async s =>
+        {
+            var time = s.Now;
+            await s.CommitAsync(new(Entries: values.Select(v => new ManagementEntry(Guid.NewGuid(), time,
+                SchedulerAccess.Current?.Actor ?? "system", "空间基线", null, true, JsonSerializer.Serialize(v))).ToArray()));
+            return values;
+        }, ct);
+    }
+
+    /// <summary>记录操作命令的成功与拒绝结果，不采集原始请求体或 URL 参数。</summary>
+    /// <param name="action">固定动作名称。</param><param name="target">对象标识。</param>
+    /// <param name="success">是否受理。</param><param name="reason">安全摘要。</param><returns>提交任务。</returns>
+    public Task AuditAsync(string action, Guid? target, bool success, string? reason = null)
+        => _store is not IManagementHistory ? Task.CompletedTask : SendAsync<bool>(async s =>
+        {
+            await s.CommitAsync(new(Entries: [new(Guid.NewGuid(), s.Now, SchedulerAccess.Current?.Actor ?? "system", action, target, success, reason)]));
+            return true;
+        }, CancellationToken.None);
+
+    /// <summary>读取脱敏历史，配置原件仅在确认回滚后解密使用。</summary>
+    /// <param name="jobId">目标任务。</param><param name="ct">取消令牌。</param><returns>按版本倒序的配置。</returns>
+    public async Task<JobRevision[]> RevisionsAsync(Guid jobId, CancellationToken ct)
+    {
+        var job = await SendAsync<JobRecord>(s => ValueTask.FromResult(s.GetJob(jobId)), ct);
+        if (_store is not IManagementHistory history) return [];
+        var rows = await history.ReadManagementAsync(new(Target: jobId, Revisions: true), ct);
+        var list = new List<JobRevision>();
+        var parameters = new List<string?>();
+        foreach (var group in rows.GroupBy(x => x.Version))
+        {
+            var entry = group.FirstOrDefault(r => r.Action != "修改前") ?? group.First();
+            var d = ReadDefinition(entry, jobId);
+            if (SchedulerAccess.Current?.Contains(d.Group) == false) continue;
+            if (!parameters.Contains(d.PayloadJson)) parameters.Add(d.PayloadJson);
+            list.Add(new(entry.Id, entry.Version, entry.AtUtc, entry.Actor, d with { PayloadJson = null }, d.PayloadJson != job.Definition.PayloadJson, parameters.IndexOf(d.PayloadJson) + 1));
+        }
+        return list.ToArray();
+    }
+
+    /// <summary>从受保护的历史中提取规则差异，验证任务当前归属，避免返回自定义参数原件。</summary>
+    /// <param name="id">触发器标识。</param><param name="ct">请求令牌。</param><returns>最近变更的规则版本。</returns>
+    public async Task<TriggerRevision[]> TriggerRevisionsAsync(Guid id, CancellationToken ct)
+    {
+        await SendAsync<JobRecord>(s => ValueTask.FromResult(s.GetJob(s.GetTrigger(id).JobId)), ct);
+        if (_store is not IManagementHistory history || _configKeys == null) return [];
+        var rows = await history.ReadManagementAsync(new(Target: id, Revisions: true), ct);
+        var parameters = new List<string?>();
+        var key = _configKeys.CreateProtector(id.ToString("N"));
+        try
+        {
+            return rows.DistinctBy(e => e.Version).Select(e =>
+            {
+                var d = JsonSerializer.Deserialize<TriggerDefinition>(key.Unprotect(e.ProtectedConfig!))!;
+                if (!parameters.Contains(d.CustomConfigJson)) parameters.Add(d.CustomConfigJson);
+                return new TriggerRevision(e.Id, e.Version, e.AtUtc, e.Actor, d with { CustomConfigJson = null }, parameters.IndexOf(d.CustomConfigJson) + 1);
+            }).ToArray();
+        }
+        catch (System.Security.Cryptography.CryptographicException)
+        { throw new SchedulerValidationException("无法解密规则历史，请核对密钥环。"); }
+    }
+
+    private JobDefinition ReadDefinition(ManagementEntry entry, Guid jobId)
+    {
+        try
+        {
+            return JsonSerializer.Deserialize<JobDefinition>(_configKeys!.CreateProtector(jobId.ToString("N")).Unprotect(entry.ProtectedConfig!))!;
+        }
+        catch (System.Security.Cryptography.CryptographicException)
+        {
+            throw new SchedulerValidationException("无法解密历史版本，请核对应用标识及密钥环。");
+        }
+    }
+
+    /// <summary>将原配置重新校验并提交为新版本，拒绝覆盖其他用户已保存的编辑。</summary>
+    /// <param name="id">任务标识。</param><param name="entryId">历史标识。</param>
+    /// <param name="expectedVersion">当前表单版本。</param><param name="ct">取消令牌。</param><returns>新版本号。</returns>
+    public async Task<long> RestoreAsync(Guid id, Guid entryId, long expectedVersion, CancellationToken ct)
+    {
+        if (_store is not IManagementHistory history) throw new SchedulerValidationException("当前存储不支持版本回滚。");
+        var entry = (await history.ReadManagementAsync(new(Target: id, EntryId: entryId, Revisions: true), ct)).SingleOrDefault()
+            ?? throw new SchedulerValidationException("找不到该配置版本。");
+        return (await UpdateJobCheckedAsync(id, ReadDefinition(entry, id), expectedVersion, ct)).Version;
+    }
+}

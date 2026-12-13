@@ -1,0 +1,44 @@
+<script setup lang="ts">
+import { provideDashboard } from './shared/dashboard'
+import UiTooltipHost from './shared/components/UiTooltipHost.vue'
+import Workspace from './layout/Workspace.vue'
+import UiButton from './shared/components/UiButton.vue'
+import UiDialog from './shared/components/UiDialog.vue'
+import OverviewPage from './features/overview/OverviewPage.vue'
+import JobsPage from './features/jobs/JobsPage.vue'
+import TriggersPage from './features/triggers/TriggersPage.vue'
+import HistoryPage from './features/history/HistoryPage.vue'
+import WorkflowPage from './features/workflows/WorkflowPage.vue'
+const pages = {
+  workflows: WorkflowPage,
+  overview: OverviewPage,
+  jobs: JobsPage,
+  triggers: TriggersPage,
+  history: HistoryPage,
+  active: HistoryPage,
+  failures: HistoryPage,
+}
+const { page, prompt, connection } = provideDashboard()
+function reconnect() {
+  window.location.reload()
+}
+</script>
+<template>
+  <div v-if="connection === 'revoked'" class="es-alert" role="alert">
+    账号或访问权限已变更，请重新加载面板。
+    <UiButton @click="reconnect">重新加载</UiButton>
+  </div>
+  <Workspace v-else :view="pages[page]" />
+  <UiTooltipHost />
+  <UiDialog
+    v-if="prompt && connection !== 'revoked'"
+    :title="prompt.title"
+    :action="prompt.action"
+    :danger="prompt.danger"
+    :submit="prompt.submit"
+    :width="430"
+    @close="prompt = undefined"
+  >
+    {{ prompt.message }}
+  </UiDialog>
+</template>

@@ -1,0 +1,157 @@
+import { onBeforeUnmount, ref, shallowRef } from 'vue'
+
+import { setStreamId } from './api'
+import type { AttemptReport, EnumValue, Execution, Job, Snapshot, Trigger } from './models'
+import type { AnalysisSummary } from '../features/overview/analysis'
+import type { Flow } from '../features/workflows/WorkflowPage.vue'
+import type { Entry } from '../features/history/AuditDrawer.vue'
+import type { EventRow } from '../features/history/AlertHistory.vue'
+
+/** 已提交的主键增量。分页变化只补充窗口边界和相邻页移入的行，日志不会触发列表渲染。 */
+export interface DashboardChange {
+  analysis?: AnalysisSummary | null
+  snapshot?: Snapshot | null
+  jobs: Job[]
+  triggers: Trigger[]
+  workflows: Flow[]
+  executions: { row: Execution; before?: EnumValue | null }[]
+  reports: { id: string; version: number; liveReport: AttemptReport }[]
+  history?: {
+    windowId: string
+    page: number
+    total: number
+    ids: string[]
+    fill: Execution[]
+  } | null
+  audit: Entry[]
+  alerts: EventRow[]
+  acknowledged: string[]
+}
+
+/**
+ * 按主键合并更新，忽略延迟到达的旧版本，保留未变化行的引用。
+ * @param rows 已展示的行。
+ * @param updates 本次变化的行。
+ * @returns 仅在数据有变化时返回新数组。
+ */
+export function mergeRows<T extends { id: string; version: number }>(rows: T[], updates: T[]) {
+  if (!updates.length) return rows
+  const index = new Map(rows.map((row, i) => [row.id, i]))
+  let result = rows
+  for (const row of updates) {
+    const i = index.get(row.id)
+    if (i !== undefined && result[i].version >= row.version) continue
+    if (result === rows) result = rows.slice()
+    if (i === undefined) {
+      index.set(row.id, result.length)
+      result.push(row)
+    } else result[i] = row
+  }
+  return result
+}
+
+/** 将变更行并入按创建时间倒排的短列表。 @param rows 已显示的执行。 @param updates 关联的执行增量。 @param limit 最多保留的行数。 @returns 最新执行摘要。 */
+export function mergeRecent(
+  rows: Execution[],
+  updates: DashboardChange['executions'],
+  limit: number,
+) {
+  const next = mergeRows(
+    rows,
+    updates.map(({ row }) => compact(row)),
+  )
+  if (next === rows) return rows
+  return next
+    .sort((a, b) => b.createdAtUtc.localeCompare(a.createdAtUtc) || b.id.localeCompare(a.id))
+    .slice(0, limit)
+}
+
+/** 列表只留摘要，大体积报告交给打开的详情。 @param row 推送的完整执行。 @returns 紧凑执行行。 */
+export function compact(row: Execution): Execution {
+  return {
+    ...row,
+    lastOutcome: row.attempts.at(-1)?.outcome ?? row.lastOutcome,
+    attempts: [],
+    liveReport: null,
+  }
+}
+
+/**
+ * 为整个工作区复用一条同源事件流，KeepAlive 切页和打开多个详情时不增加连接。
+ * @returns 连接状态、最近一批通知和建立连接的入口。
+ */
+export function useLiveUpdates() {
+  const connection = ref<'connecting' | 'live' | 'retrying' | 'closed' | 'revoked'>('connecting')
+  const serverMinute = ref(0)
+  const change = shallowRef<DashboardChange | { sync: true }>()
+  let source: EventSource | undefined
+  let started = false
+
+  function close() {
+    setStreamId('')
+    source?.close()
+    source = undefined
+  }
+  function start() {
+    if (source || connection.value === 'revoked') return
+    if (!window.EventSource) {
+      connection.value = 'closed'
+      return
+    }
+    started = true
+    connection.value = 'connecting'
+    const stream = new EventSource(new URL('api/changes', document.baseURI))
+    source = stream
+    stream.addEventListener('ready', (event) => {
+      setStreamId(JSON.parse(event.data).streamId)
+      connection.value = 'live'
+      // 不依赖服务端长期保留消息，首次连接也能补齐首屏查询和订阅建立之间的变化。
+      change.value = { sync: true }
+    })
+    stream.addEventListener('minute', (event) => {
+      serverMinute.value = Number(event.data)
+    })
+    stream.addEventListener('change', (event) => {
+      const data = JSON.parse(event.data)
+      change.value = data.reset ? { sync: true } : data
+    })
+    stream.addEventListener('revoked', () => {
+      close()
+      connection.value = 'revoked'
+    })
+    stream.onerror = () => {
+      // 可恢复的网络中断交给 EventSource 自动重连，拒绝连接时保留手动刷新入口。
+      if (stream.readyState === EventSource.CLOSED) {
+        close()
+        connection.value = 'closed'
+      } else connection.value = 'retrying'
+    }
+    // 仅首次握手与首屏并行。代理不支持流式响应时允许页面继续加载，不定时重试业务接口。
+    return new Promise<void>((resolve) => {
+      const deadline = AbortSignal.timeout(1500)
+      const finish = () => {
+        stream.removeEventListener('ready', finish)
+        stream.removeEventListener('error', finish)
+        deadline.removeEventListener('abort', finish)
+        resolve()
+      }
+      stream.addEventListener('ready', finish)
+      stream.addEventListener('error', finish)
+      deadline.addEventListener('abort', finish)
+    })
+  }
+  function resume() {
+    if (started) start()
+  }
+  window.addEventListener('pagehide', close)
+  window.addEventListener('pageshow', resume)
+  window.addEventListener('online', resume)
+  onBeforeUnmount(() => {
+    started = false
+    close()
+    window.removeEventListener('pagehide', close)
+    window.removeEventListener('pageshow', resume)
+    window.removeEventListener('online', resume)
+  })
+  return { connection, change, start, serverMinute }
+}

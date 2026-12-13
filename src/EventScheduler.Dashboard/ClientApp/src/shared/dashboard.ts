@@ -1,0 +1,281 @@
+import {
+  computed,
+  inject,
+  onActivated,
+  onDeactivated,
+  provide,
+  ref,
+  shallowRef,
+  watch,
+  type InjectionKey,
+} from 'vue'
+import { useLiveUpdates, mergeRows, type DashboardChange } from './liveUpdates'
+import type { AnalysisFilter } from '../features/overview/analysis'
+import { api, connect } from './api'
+import { clock, errorMessage, jobState } from './display'
+import type { Job, Session, Snapshot } from './models'
+
+export type Page =
+  | 'overview'
+  | 'jobs'
+  | 'triggers'
+  | 'history'
+  | 'active'
+  | 'failures'
+  | 'workflows'
+/** 仅从任务行或快捷入口跳转时传递意图，侧栏切换不能覆盖已缓存的筛选条件。 */
+export interface Destination {
+  analysis?: AnalysisFilter
+  jobId?: string
+  create?: boolean
+}
+/** 管理 API 返回的当前权限，首次连接与重连使用相同结构。 */
+type Access = { permissions: string[]; global: boolean }
+type Loader = (destination?: Destination) => Promise<void>
+/** 由根组件统一展示，确认时才调用页面传入的写操作。 */
+interface Confirmation {
+  title: string
+  message: string
+  action: string
+  danger?: boolean
+  submit: () => Promise<unknown>
+}
+const dashboardKey: InjectionKey<ReturnType<typeof createDashboard>> = Symbol('dashboard')
+
+/** 共享会话及宿主数据。各页面的数据、过滤器和分页由 KeepAlive 内的页面实例持有。 */
+function createDashboard() {
+  const page = ref<Page>('overview')
+  const session = shallowRef<Session>()
+  const access = shallowRef<Access>()
+  const allows = (name: string) =>
+    access.value?.permissions.some((p) => p === '*' || p === name) ?? false
+  const can = (name: string) => !session.value?.readOnly && allows(name)
+  const readOnly = computed(() => !['edit', 'execute', 'delete', 'replay', 'backfill'].some(can))
+  const snapshot = shallowRef<Snapshot>()
+  const jobs = shallowRef<Job[]>([])
+  const handlers = shallowRef<string[]>([])
+  const activeJobs = computed(() => jobs.value.filter((j) => jobState(j.status) !== 'Deleted'))
+  const busy = ref(false),
+    updated = ref(''),
+    error = ref(''),
+    notice = ref('')
+  const prompt = shallowRef<Confirmation>()
+  let destination: Destination | undefined
+  let pendingNavigation: { next: Page; target?: Destination } | undefined
+  let loadPage: Loader = async () => {}
+  const { change: incoming, connection, start, serverMinute } = useLiveUpdates()
+  const change = shallowRef<DashboardChange>()
+  const resync = ref(0)
+  let activePage: Page | undefined
+  let pending: DashboardChange[] = []
+  let sync = false
+
+  watch(
+    incoming,
+    (batch) => {
+      if (!batch || activePage !== page.value) return
+      // 仅连接恢复、授权范围迁移或积压溢出才需要重建基线。普通帧不发起请求。
+      if ('sync' in batch || pending.length >= 32) sync = true
+      else if (!sync) pending.push(batch)
+      flushChanges()
+    },
+    { flush: 'sync' },
+  )
+
+  function flushChanges() {
+    if (busy.value || activePage !== page.value) return
+    if (sync) {
+      sync = false
+      pending = []
+      resync.value++
+      void refresh()
+      return
+    }
+    for (const batch of pending) {
+      if (batch.snapshot) snapshot.value = batch.snapshot
+      jobs.value = mergeRows(jobs.value, batch.jobs)
+      change.value = batch
+      updated.value = clock(new Date())
+    }
+    pending = []
+  }
+
+  function finishLoading() {
+    if (busy.value) return
+    if (pendingNavigation) {
+      const { next, target } = pendingNavigation
+      pendingNavigation = undefined
+      navigate(next, target)
+    }
+    flushChanges()
+  }
+  let timeout: ReturnType<typeof setTimeout>
+
+  function showNotice(message: string) {
+    clearTimeout(timeout)
+    notice.value = message
+    timeout = setTimeout(() => (notice.value = ''), 2400)
+  }
+
+  function navigate(next: Page, target?: Destination) {
+    // 页面激活时要刷新共享数据。快速切换只保留最后一次导航，避免旧请求覆盖新页。
+    if (busy.value) {
+      pendingNavigation = { next, target }
+      return
+    }
+    if (page.value === next) return
+    pending = []
+    sync = false
+    activePage = undefined
+    destination = target
+    notice.value = ''
+    page.value = next
+  }
+  const refreshingTable = ref(false)
+  const refresh = () => reload(false)
+  const refreshTable = (silent?: boolean | Event) => reload(true, silent === true)
+
+  // 两种刷新共享忙状态和待处理导航，切换页面时不让旧请求覆盖新页。
+  async function reload(tableOnly: boolean, silent = false) {
+    if (busy.value) return
+    busy.value = true
+    refreshingTable.value = tableOnly
+    const needsPageData = !tableOnly || !snapshot.value || !!destination || !!error.value
+    error.value = ''
+    try {
+      if (!session.value) {
+        session.value = await connect()
+        document.title = session.value.title
+      }
+      const handshake = start()
+      if (needsPageData) {
+        const [permissions] = await Promise.all([api<Access>('access'), handshake])
+        access.value = permissions
+        // 下面会完整读取页面，已到达的 ready 和业务变更不必再触发第二次加载。
+        pending = []
+        sync = false
+        const [s, j, h] = await Promise.all([
+          api<Snapshot>('snapshot'),
+          api<Job[]>('jobs'),
+          api<string[]>('handlers'),
+        ])
+        snapshot.value = s
+        jobs.value = j
+        handlers.value = h
+        await loadPage(destination)
+        destination = undefined
+        updated.value = clock(new Date())
+      } else if (page.value === 'jobs') {
+        // 任务列表直接绑定共享任务集合，其他表格由当前页按原筛选条件读取。
+        jobs.value = await api<Job[]>('jobs')
+        await loadPage()
+      } else {
+        await loadPage()
+      }
+      if (tableOnly && !silent) showNotice('表格已刷新')
+    } catch (e) {
+      error.value = errorMessage(e)
+    } finally {
+      refreshingTable.value = false
+      busy.value = false
+      finishLoading()
+    }
+  }
+
+  function activate(loader: Loader) {
+    activePage = page.value
+    loadPage = loader
+    void refresh()
+  }
+  /** 写请求成功后先关闭编辑器，再刷新列表，避免刷新失败导致重复提交。 */
+  async function save(submit: () => Promise<unknown>, done: () => void) {
+    if (busy.value || readOnly.value) return
+    busy.value = true
+    try {
+      await submit()
+    } finally {
+      busy.value = false
+      finishLoading()
+    }
+    done()
+    showNotice('操作成功')
+    // 自己提交的更新与其他会话的变更来自同一条事件流，断线时才主动补读。
+    if (connection.value !== 'live') await refresh()
+  }
+  function confirmAction(action: Confirmation) {
+    prompt.value = action
+  }
+  return {
+    page,
+    change,
+    resync,
+    connection,
+    session,
+    snapshot,
+    serverMinute,
+    jobs,
+    handlers,
+    activeJobs,
+    access,
+    can,
+    allows,
+    readOnly,
+    busy,
+    updated,
+    error,
+    notice,
+    navigate,
+    refresh,
+    refreshTable,
+    refreshingTable,
+    activate,
+    save,
+    confirmAction,
+    prompt,
+  }
+}
+
+/** 仅由根组件调用，为当前应用提供独立的面板状态。 */
+export function provideDashboard() {
+  const state = createDashboard()
+  provide(dashboardKey, state)
+  return state
+}
+/** 读取父级面板的会话、页面状态及受保护的操作入口。 */
+export function useDashboard() {
+  const state = inject(dashboardKey)
+  if (!state) throw new Error('未初始化调度面板')
+  return state
+}
+/** 激活时只刷新当前页数据，后台页不发请求，也不轮询。 */
+export function usePage(loader: Loader) {
+  const state = useDashboard()
+  onActivated(() => state.activate(loader))
+  return state
+}
+
+/**
+ * 仅当前页面消费增量，缓存页在激活时重建基线。同步分发避免 Vue 合并同一轮到达的多批事件。
+ * @param update 按主键更新本地状态。
+ * @param reconnect 独立抽屉在断线重连后重新读取一次。
+ */
+export function useDashboardChange(
+  update: (change: DashboardChange) => void,
+  reconnect?: () => void,
+) {
+  const { change, resync } = useDashboard()
+  let active = true
+  onActivated(() => (active = true))
+  onDeactivated(() => (active = false))
+  watch(
+    change,
+    (batch) => {
+      if (active && batch) update(batch)
+    },
+    { flush: 'sync' },
+  )
+  if (reconnect)
+    watch(resync, () => {
+      if (active) reconnect()
+    })
+}

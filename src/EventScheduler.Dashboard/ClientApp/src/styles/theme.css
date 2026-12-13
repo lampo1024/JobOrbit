@@ -1,0 +1,239 @@
+@import './workspace.css';
+@import './controls.css';
+
+:root {
+  font-family:
+    Inter, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+  --text: #152039;
+  --secondary: #52617a;
+  --muted: #76849a;
+  --line: #e7ebf3;
+  --canvas: #f4f6fb;
+  --primary: #315ff4;
+  --tint: #edf3ff;
+  --green: #078967;
+  --danger: #da4051;
+  --gap: 20px;
+  --pad: 22px;
+  --hys-ui-primary: var(--primary);
+  --hys-ui-theme-primary: var(--primary);
+  --hys-ui-border: #dce2ed;
+  --hys-ui-theme-text: var(--text);
+  --hys-ui-muted: var(--muted);
+  color: var(--text);
+  background: var(--canvas);
+  font-size: 14px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  -webkit-font-smoothing: antialiased;
+}
+* {
+  box-sizing: border-box;
+}
+body,
+h1,
+h2,
+p {
+  margin: 0;
+}
+h1 {
+  font-size: 25px;
+  letter-spacing: -0.6px;
+  line-height: 1.35;
+  font-weight: 650;
+}
+h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-weight: 650;
+  font-size: 16px;
+}
+svg.lucide {
+  flex-shrink: 0;
+  stroke-width: 1.8;
+}
+:focus-visible {
+  outline: 2px solid #5980ff;
+  outline-offset: 2px;
+}
+.es-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap);
+}
+.es-page-head,
+.es-panel-head,
+.es-tools,
+.es-filters,
+.es-row-actions,
+.es-update,
+.es-side-foot,
+.es-live,
+.es-toast,
+.es-alert,
+.es-badge,
+.es-identity,
+.es-dialog-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.es-page-head,
+.es-panel-head {
+  justify-content: space-between;
+}
+.es-page-head {
+  min-height: 38px;
+}
+.es-page-head .es-tools {
+  gap: 14px;
+}
+.es-live,
+.es-badge,
+.es-tag,
+.es-count {
+  border-radius: 6px;
+  font-size: 12px;
+  gap: 6px;
+  padding: 3px 9px;
+  font-weight: 500;
+  white-space: nowrap;
+  background: #f0f3f8;
+  color: var(--secondary);
+}
+.es-badge,
+.es-live {
+  display: inline-flex;
+}
+.es-live::before,
+.es-badge:not(.es-badge--Running)::before {
+  content: '';
+  border-radius: 50%;
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+}
+.es-live,
+.es-badge--Succeeded,
+.es-badge--Active {
+  background: #e6f8f1;
+  color: var(--green);
+}
+.es-live {
+  border-radius: 30px;
+  padding: 4px 11px;
+}
+.es-live::before {
+  background: #13b98b;
+  box-shadow: 0 0 0 3px #16bd881d;
+}
+.es-badge--Running {
+  padding-inline: 7px;
+  gap: 5px;
+  color: var(--primary);
+  background: var(--tint);
+}
+.es-badge--DeadLetter,
+.es-badge--TimedOut,
+.es-badge--Interrupted,
+.es-badge--Failed,
+.es-alert {
+  color: #bc3545;
+  background: #fff1f2;
+}
+.es-badge--Paused,
+.es-badge--Pending,
+.es-badge--RetryWaiting {
+  color: #ad6507;
+  background: #fff5df;
+}
+.es-panel {
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: white;
+  border-radius: 15px;
+  box-shadow:
+    0 2px 4px #23365c03,
+    0 5px 15px #44588304;
+}
+.es-panel-head {
+  padding: 17px var(--pad);
+  min-height: 64px;
+}
+.es-count {
+  border-radius: 20px;
+  padding: 1px 8px;
+}
+.es-empty {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 10px;
+  min-height: 165px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.es-empty svg {
+  color: #aab8d0;
+}
+.es-toast {
+  position: fixed;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+  background: white;
+  color: var(--green);
+  padding: 12px 20px;
+  border-radius: 10px;
+  box-shadow: 0 5px 22px #20335822;
+}
+.es-alert {
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 16px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1150px) {
+  :root {
+    --gap: 16px;
+    --pad: 18px;
+  }
+}
+@media (max-width: 680px) {
+  :root {
+    --gap: 13px;
+    --pad: 15px;
+  }
+  h1 {
+    font-size: 21px;
+  }
+  h2 {
+    font-size: 15px;
+  }
+  .es-page-head .es-tools {
+    gap: 8px;
+  }
+  .es-page-head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .es-panel-head {
+    min-height: 56px;
+    padding-block: 13px;
+  }
+  .es-live {
+    padding: 3px 7px;
+    font-size: 11px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
+}

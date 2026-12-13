@@ -1,0 +1,285 @@
+.es-shell {
+  display: flex;
+  height: 100dvh;
+  overflow: hidden;
+}
+.es-workspace {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.es-viewport {
+  overflow: auto;
+  flex: 1;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #cbd4e5 transparent;
+}
+.es-content {
+  max-width: 1660px;
+  width: 100%;
+  margin: auto;
+  padding: 26px 30px 36px;
+}
+/* 历史页由表格内部滚动，页头、筛选和分页共享视口内的剩余高度。 */
+.es-content:has(> .es-history) {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: clamp(12px, 2.6dvh, 26px);
+}
+.es-top,
+.es-brand {
+  height: 68px;
+  background: white;
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.es-top {
+  padding: 0 30px 0 22px;
+  border-bottom: 1px solid var(--line);
+  justify-content: space-between;
+  gap: 12px;
+}
+.es-update,
+.es-crumb {
+  color: var(--muted);
+  font-size: 13px;
+}
+.es-update {
+  font-size: 12px;
+  gap: 6px;
+  margin-right: 6px;
+}
+.es-crumb strong {
+  font-weight: 500;
+  color: var(--text);
+}
+.es-divider {
+  height: 16px;
+  width: 1px;
+  background: var(--line);
+  margin-right: 6px;
+}
+.es-brand-mobile,
+.es-crumb .es-menu.es-button,
+.es-shade {
+  display: none;
+}
+.es-side {
+  display: flex;
+  flex-direction: column;
+  width: 232px;
+  flex: none;
+  background: white;
+  border-right: 1px solid var(--line);
+  padding: 0 15px;
+  transition: width 0.2s;
+  overflow-y: auto;
+}
+.es-brand {
+  gap: 10px;
+  padding: 0 5px;
+}
+.es-brand img {
+  flex: none;
+}
+.es-brand strong {
+  font-weight: 700;
+  font-size: 19px;
+  letter-spacing: -0.65px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.es-side nav {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 25px;
+}
+.es-nav-label {
+  color: #8d99ac;
+  font-size: 12px;
+  padding: 0 14px 8px;
+}
+.es-side nav .es-button {
+  position: relative;
+  justify-content: flex-start;
+  width: 100%;
+  height: 46px;
+  padding: 0 15px;
+  gap: 13px;
+  color: var(--secondary);
+  border-radius: 9px;
+  font-weight: 500;
+  font-size: 14px;
+}
+.es-side nav .es-button svg:not(.es-nav-arrow) {
+  width: 19px;
+  height: 19px;
+}
+.es-side nav .es-button[aria-current='page'] {
+  background: var(--tint);
+  color: var(--primary);
+  font-weight: 600;
+}
+.es-side nav .es-button:disabled {
+  opacity: 1;
+}
+.es-nav-arrow {
+  position: absolute;
+  right: 13px;
+  top: 15px;
+}
+.es-side-foot {
+  margin-top: auto;
+  border-top: 1px solid var(--line);
+  padding: 21px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.es-side-foot small {
+  font-size: 11px;
+  background: var(--canvas);
+  padding: 2px 6px;
+  border-radius: 5px;
+  margin-left: auto;
+}
+@media (min-width: 801px) {
+  .es-side.es-compact {
+    width: 76px;
+  }
+  .es-compact .es-brand strong,
+  .es-compact .es-nav-label,
+  .es-compact nav .es-button span:not(.hys-ui-button-icon),
+  .es-compact .es-side-foot :not(svg, path) {
+    display: none;
+  }
+  .es-compact nav .es-button,
+  .es-compact .es-brand,
+  .es-compact .es-side-foot {
+    padding-inline: 0;
+    justify-content: center;
+  }
+}
+@media (min-width: 801px) and (max-width: 1150px) {
+  .es-side {
+    width: 206px;
+    padding-inline: 10px;
+  }
+  .es-brand strong {
+    font-size: 17px;
+  }
+  .es-content {
+    padding: 22px;
+  }
+  .es-top {
+    padding-inline: 16px;
+  }
+}
+@media (max-width: 800px) {
+  .es-side {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 21;
+    transform: translateX(-100%);
+    transition: transform 0.18s;
+    visibility: hidden;
+  }
+  .es-mobile-open .es-side {
+    transform: translateX(0);
+    visibility: visible;
+  }
+  .es-mobile-open .es-shade.es-button.hys-ui-btn,
+  .es-mobile-open .es-shade.es-button.hys-ui-btn:hover {
+    display: block;
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: none;
+    border-radius: 0;
+    background: #121d3f66;
+    z-index: 20;
+    cursor: default;
+  }
+  .es-content {
+    padding: 18px 14px 28px;
+  }
+  .es-top {
+    height: 58px;
+    padding: 0 14px 0 7px;
+  }
+  .es-crumb .es-menu.es-button,
+  .es-crumb .es-brand-mobile {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--text);
+    font-size: 16px;
+    font-weight: 650;
+    letter-spacing: -0.5px;
+  }
+  .es-brand-mobile img {
+    width: 25px;
+    height: auto;
+  }
+  .es-crumb .es-collapse.es-button,
+  .es-crumb > span:not(.es-brand-mobile),
+  .es-crumb > svg,
+  .es-crumb > strong,
+  .es-top .es-update {
+    display: none;
+  }
+  .es-crumb {
+    gap: 3px;
+  }
+}
+.es-view-enter-active {
+  transition:
+    opacity 180ms ease-out,
+    transform 220ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.es-view-leave-active {
+  pointer-events: none;
+  transition:
+    opacity 110ms ease-in,
+    transform 110ms ease-in;
+}
+.es-view-enter-from {
+  opacity: 0;
+  transform: translateY(8px);
+}
+.es-view-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+/* KeepAlive 将缓存页重新插入文档时重播。只动画面板外层，更新列表数据不会触发入场。 */
+@media (prefers-reduced-motion: no-preference) {
+  .es-page .es-panel {
+    animation: es-panel-enter 390ms cubic-bezier(0.2, 0.75, 0.25, 1) backwards;
+    animation-delay: calc(40ms + var(--entry-order, 0) * 45ms);
+    transform-origin: center top;
+  }
+
+  /* 列表页的次要面板跟在主列表之后。 */
+  .es-page > .es-panel + .es-panel {
+    --entry-order: 2;
+  }
+}
+
+@keyframes es-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateY(20px) scale(0.988);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

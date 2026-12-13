@@ -1,0 +1,20 @@
+# 本地开发专用；生产环境必须更换账号/口令、网络与持久化配置。
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: local-root-only
+      MYSQL_DATABASE: event_scheduler
+      MYSQL_USER: scheduler
+      MYSQL_PASSWORD: local-scheduler-only
+    ports:
+      - "127.0.0.1:3307:3306"
+    volumes:
+      - scheduler_mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "--silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+volumes:
+  scheduler_mysql:

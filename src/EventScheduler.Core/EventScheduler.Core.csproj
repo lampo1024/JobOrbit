@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><Description>单写者、动态唤醒、持久化任务调度引擎。</Description></PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="EventScheduler.AdminApi" />
+    <ProjectReference Include="../EventScheduler.Abstractions/EventScheduler.Abstractions.csproj" />
+    <PackageReference Include="Cronos" Version="0.13.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.11" />
+    <PackageReference Include="Microsoft.AspNetCore.DataProtection" Version="10.0.11" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
+  </ItemGroup>
+</Project>

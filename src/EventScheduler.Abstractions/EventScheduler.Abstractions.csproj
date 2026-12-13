@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><Description>事件驱动调度器的公共契约。</Description></PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="EventScheduler.Core" />
+    <InternalsVisibleTo Include="EventScheduler.AdminApi" />
+  </ItemGroup>
+</Project>

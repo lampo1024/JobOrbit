@@ -1,0 +1,381 @@
+<script setup lang="ts">
+import { computed, ref, shallowRef, onDeactivated, watch } from 'vue'
+import { Plus, Play, Eye } from '@lucide/vue'
+import { usePage } from '../../shared/dashboard'
+import { api } from '../../shared/api'
+import { concurrencyPolicies, jobStatuses, type Job } from '../../shared/models'
+import UiAnimatedNumber from '../../shared/components/UiAnimatedNumber.vue'
+import { useJobStatistics } from './jobStatistics'
+import ExecutionDetails from '../history/ExecutionDetails.vue'
+import UiDateRange from '../../shared/components/UiDateRange.vue'
+import BatchRunButton from '../../shared/components/BatchRunButton.vue'
+import type { Execution } from '../../shared/models'
+import {
+  executionState,
+  dateTime,
+  jobState,
+  policyLabel,
+  statusOptions,
+} from '../../shared/display'
+import UiInput from '../../shared/components/UiInput.vue'
+import UiSelect from '../../shared/components/UiSelect.vue'
+import UiButton from '../../shared/components/UiButton.vue'
+import UiTable from '../../shared/components/UiTable.vue'
+import UiTablePanel from '../../shared/components/UiTablePanel.vue'
+import PageHeading from '../../shared/components/PageHeading.vue'
+import StatusBadge from '../../shared/components/StatusBadge.vue'
+import JobIdentity from '../../shared/components/JobIdentity.vue'
+import RecordActions from '../../shared/components/RecordActions.vue'
+import UiCheck from '../../shared/components/UiCheck.vue'
+import JobDetails from './JobDetails.vue'
+import RunDialog from './RunDialog.vue'
+import JobEditor from './JobEditor.vue'
+import EventPublisher from './EventPublisher.vue'
+import { concurrencyLabels } from './policies'
+import { useJobFilters } from './jobFilters'
+const selected = ref('')
+const running = shallowRef<Job>(),
+  source = shallowRef<Job>()
+const details = ref(''),
+  checked = ref<string[]>([])
+const editing = shallowRef<Job | null>()
+const { load, stats, schedules, period, range } = useJobStatistics()
+function successRate(id: string) {
+  const row = stats.value.get(id)
+  return row?.total ? (row.succeeded / row.total) * 100 : null
+}
+const last = shallowRef<Execution>()
+const batchItems = computed(() =>
+  jobs.value
+    .filter((j) => checked.value.includes(j.id))
+    .map((j) => ({ id: j.id, name: j.definition.name || j.definition.key })),
+)
+async function openLast(id: string) {
+  try {
+    last.value = await api<Execution>('executions/' + id)
+  } catch {
+    error.value = '无法读取最近执行，请刷新列表。'
+  }
+}
+const { jobs, snapshot, busy, readOnly, confirmAction, refreshTable, error, can, access } = usePage(
+  async (target) => {
+    await load()
+    if (target?.create && can('edit')) editing.value = null
+  },
+)
+const {
+  query,
+  filters,
+  filtered,
+  searched,
+  options,
+  state,
+  group,
+  handler,
+  policy,
+  filterColumns,
+  resetFilters,
+} = useJobFilters(jobs)
+const current = computed(() => jobs.value.find((j) => j.id === details.value))
+let editTicket = 0
+onDeactivated(() => {
+  ++editTicket
+  last.value = undefined
+  details.value = ''
+  running.value = undefined
+  editing.value = undefined
+  source.value = undefined
+})
+// 筛选后移除不可见的任务，防止批量操作包含已隐藏或失效的目标。
+watch(filtered, (list) => {
+  const visible = new Set(list.filter((j) => jobState(j.status) !== 'Deleted').map((j) => j.id))
+  checked.value = checked.value.filter((id) => visible.has(id))
+})
+const columns = computed(() => [
+  ...(readOnly.value ? [] : [{ key: 'select', label: '选择', width: 56 }]),
+  { key: 'job', label: '任务名称', minWidth: 190 },
+  ...filterColumns.value,
+  { key: 'schedule', label: '触发器 / 下次执行', minWidth: 176 },
+  { key: 'last', label: '最近结果', minWidth: 164 },
+  { key: 'rate', label: '成功率', width: 86 },
+  { key: 'actions', label: '操作', width: readOnly.value ? 105 : 140 },
+])
+function batch(status: number) {
+  const ids = checked.value.slice()
+  const action = ['恢复', '暂停', '删除'][status]
+  const names = jobs.value.filter((j) => ids.includes(j.id)).map((j) => j.definition.key)
+  confirmAction({
+    title: '批量' + action,
+    action,
+    danger: status === 2,
+    message:
+      '确认' +
+      action +
+      '这 ' +
+      ids.length +
+      ' 个任务吗？' +
+      names.slice(0, 5).join('、') +
+      (ids.length > 5 ? ' 等。' : '。') +
+      (status === 2 ? '删除后无法恢复。' : ''),
+    submit: async () => {
+      await api('jobs/batch-status', 'POST', { ids, status })
+      checked.value = []
+    },
+  })
+}
+// 仅统计周期变化需要重新聚合，文本和列筛选在本地重置。
+function resetList() {
+  resetFilters()
+  if (range.value) {
+    range.value = null
+    refreshTable()
+  }
+}
+function check(id: string, value: boolean) {
+  checked.value = value ? [...checked.value, id] : checked.value.filter((v) => v !== id)
+}
+// 列表只持有脱敏副本，避免把掩码当成真实配置提交。离开页面时使迟到响应失效。
+async function openEditor(job: Job, duplicate = false) {
+  const ticket = ++editTicket
+  try {
+    const record = await api<Job>('jobs/' + job.id + '/configuration')
+    if (ticket !== editTicket) return
+    source.value = duplicate ? record : undefined
+    details.value = ''
+    editing.value = duplicate ? null : record
+  } catch {
+    if (ticket === editTicket) error.value = '无法读取任务配置，请刷新并确认编辑权限。'
+  }
+}
+function copy(job: Job) {
+  return openEditor(job, true)
+}
+</script>
+<template>
+  <div class="es-page">
+    <PageHeading title="任务管理">
+      <UiButton
+        v-if="can('edit')"
+        variant="primary"
+        :icon="Plus"
+        :disabled="busy"
+        @click="editing = null"
+      >
+        新建任务
+      </UiButton>
+    </PageHeading>
+    <UiTablePanel title="任务列表" :count="filtered.length" @reset="resetList">
+      <template #filters>
+        <UiInput
+          v-model="query"
+          label="搜索任务"
+          placeholder="搜索名称、标识、分组或处理器"
+          search
+        />
+        <UiSelect v-model="state" label="任务状态" :options="statusOptions(jobStatuses)" />
+        <div class="small-filters">
+          <UiSelect
+            v-model="group"
+            label="任务分组"
+            searchable
+            :options="[{ label: '全部分组', value: '' }, ...options.group]"
+          />
+          <UiSelect
+            v-model="handler"
+            label="处理器"
+            searchable
+            :options="[{ label: '全部处理器', value: '' }, ...options.handler]"
+          />
+          <UiSelect
+            v-model="policy"
+            label="并发策略"
+            :options="[{ label: '全部并发策略', value: '' }, ...options.policy]"
+          />
+        </div>
+        <UiDateRange
+          v-model="range"
+          label="任务统计范围"
+          placeholder="统计周期 · 近 7 天"
+          :disabled="busy"
+          @update:model-value="refreshTable()"
+        />
+      </template>
+      <div v-if="checked.length" class="es-filters">
+        <BatchRunButton v-if="can('execute')" :items="batchItems" @done="checked = []" />
+        <strong>已选 {{ checked.length }} / 100</strong>
+        <UiButton v-if="can('edit')" variant="text" :disabled="busy" @click="batch(1)">
+          批量暂停
+        </UiButton>
+        <UiButton v-if="can('edit')" variant="text" :disabled="busy" @click="batch(0)">
+          批量恢复
+        </UiButton>
+        <UiButton v-if="can('delete')" variant="danger" :disabled="busy" @click="batch(2)">
+          批量删除
+        </UiButton>
+        <UiButton variant="text" @click="checked = []">取消选择</UiButton>
+      </div>
+      <UiTable
+        v-model:filters="filters"
+        :rows="searched"
+        :filter-search="query"
+        :columns="columns"
+        :selected="selected"
+        paginate
+        :min-width="readOnly ? 1125 : 1228"
+        empty="没有符合条件的任务"
+        @select="selected = $event.id"
+      >
+        <template #select="{ row }">
+          <div @click.stop>
+            <UiCheck
+              :label="'选择 ' + row.definition.key"
+              :disabled="
+                busy ||
+                jobState(row.status) === 'Deleted' ||
+                (checked.length >= 100 && !checked.includes(row.id))
+              "
+              :model-value="checked.includes(row.id)"
+              @update:model-value="check(row.id, $event)"
+            />
+          </div>
+        </template>
+        <template #job="{ row }">
+          <JobIdentity :job="row.definition" :running="snapshot?.runningByJob?.[row.id]" />
+        </template>
+        <template #group="{ row }">{{ row.definition.group }}</template>
+        <template #handler="{ row }">{{ row.definition.handlerKey }}</template>
+        <template #status="{ row }"><StatusBadge :state="jobState(row.status)" /></template>
+        <template #policy="{ row }">
+          {{ policyLabel(row.definition.concurrency, concurrencyPolicies, concurrencyLabels) }}
+        </template>
+        <template #schedule="{ row }">
+          <div v-if="schedules.has(row.id)" class="pair">
+            <span>{{ schedules.get(row.id)?.count }} 个触发器</span>
+            <small>
+              {{
+                jobState(row.status) !== 'Active'
+                  ? '调度已停止'
+                  : schedules.get(row.id)?.next
+                    ? dateTime(schedules.get(row.id)?.next)
+                    : schedules.get(row.id)?.note
+              }}
+            </small>
+          </div>
+          <small v-else>未配置</small>
+        </template>
+        <template #last="{ row }">
+          <div v-if="stats.has(row.id)" class="pair">
+            <UiButton
+              variant="text"
+              label="查看最近执行详情"
+              @click.stop="openLast(stats.get(row.id)!.lastId)"
+            >
+              <StatusBadge :state="executionState(stats.get(row.id)!.lastStatus)" />
+            </UiButton>
+            <small>{{ dateTime(stats.get(row.id)?.lastCompletedAtUtc) }}</small>
+          </div>
+          <small v-else>暂无执行</small>
+        </template>
+        <template #rate="{ row }">
+          <div class="pair">
+            <strong>
+              <UiAnimatedNumber :value="successRate(row.id)" :precision="2" suffix="%" />
+            </strong>
+            <small>
+              <UiAnimatedNumber :value="stats.get(row.id)?.total ?? 0" />
+              次终态
+            </small>
+          </div>
+        </template>
+        <template #actions="{ row }">
+          <div class="es-row-actions" @click.stop>
+            <UiButton variant="quiet" label="详情" :icon="Eye" @click="details = row.id" />
+            <UiButton
+              v-if="(can('execute') || can('backfill')) && jobState(row.status) !== 'Deleted'"
+              variant="text"
+              :icon="Play"
+              label="执行"
+              :disabled="busy || jobState(row.status) !== 'Active'"
+              @click="running = row"
+            />
+            <RecordActions
+              type="jobs"
+              :id="row.id"
+              :state="jobState(row.status)"
+              :name="row.definition.name || row.definition.key"
+              @edit="openEditor(row)"
+              @copy="copy(row)"
+            />
+          </div>
+        </template>
+      </UiTable>
+    </UiTablePanel>
+    <EventPublisher v-if="can('execute') && access?.global" />
+    <ExecutionDetails v-if="last" :record="last" @close="last = undefined" />
+    <JobDetails
+      v-if="current"
+      :statistics="stats.get(current.id)"
+      :period="period"
+      :job="current"
+      @close="details = ''"
+      @copy="copy(current)"
+    />
+    <RunDialog
+      v-if="running"
+      :job-id="running.id"
+      :definition="running.definition"
+      @close="running = undefined"
+    />
+    <JobEditor
+      :source="source"
+      v-if="editing !== undefined"
+      :job="editing ?? undefined"
+      @saved="selected = $event"
+      @close="
+        () => {
+          editing = undefined
+          source = undefined
+        }
+      "
+    />
+  </div>
+</template>
+<style scoped>
+.pair {
+  display: grid;
+  gap: 2px;
+  justify-items: start;
+}
+small {
+  font-size: 12px;
+  color: var(--secondary);
+}
+.pair :deep(.es-button) {
+  padding: 0;
+  height: auto;
+}
+.small-filters {
+  display: none;
+}
+@media (max-width: 800px) {
+  .small-filters {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    order: 1;
+  }
+}
+/* 手机端没有表头列菜单，状态和另外三个条件按两列配对。 */
+@container list-panel (max-width: 460px) {
+  .small-filters {
+    display: contents;
+  }
+  .filter-panel :deep(.panel-filters) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .filter-panel :deep(.panel-filters .es-input) {
+    grid-column: 1 / -1;
+  }
+}
+</style>
