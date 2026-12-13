@@ -6,6 +6,10 @@ public sealed record ExecutionQuery(Guid? JobId = null, ExecutionStatus? Status 
     int Page = 1, int PageSize = 15, Guid? TriggerId = null, long? MinDurationMs = null, long? MaxDurationMs = null,
     string? View = null, string? Analysis = null, DateTimeOffset? AsOfUtc = null, string? Cause = null, DateTimeOffset? AnalysisFromUtc = null)
 {
+    // 只有引擎可以开启批量投影，普通分页仍限制为 100。存储可在反序列化前丢弃大字段。
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ExportSummary { get; internal init; }
+    internal const int ExportLimit = 5000;
     internal bool IsBacklog => Analysis is "waiting" or "overdue" or "unlimited";
     internal bool IsRanking => Analysis is "cost" or "reasons" or "slow";
     // 仅由服务端授权逻辑赋值，不接受客户端提供的范围。
@@ -39,7 +43,7 @@ public sealed record ExecutionQuery(Guid? JobId = null, ExecutionStatus? Status 
     /// <returns>规范化后的查询参数。</returns>
     public ExecutionQuery Normalize()
     {
-        if (Page < 1 || PageSize is < 1 or > 100 || Search?.Length > 128 ||
+        if (Page < 1 || PageSize < 1 || PageSize > (ExportSummary ? ExportLimit : 100) || Search?.Length > 128 ||
             Status is { } status && !Enum.IsDefined(status) || FromUtc >= ToUtc || MinDurationMs is < 0 || MaxDurationMs is < 0
             || MinDurationMs > MaxDurationMs || View is not (null or "" or "failures" or "active"))
             throw new SchedulerValidationException("请检查分页参数、状态、耗时和起止时间。");

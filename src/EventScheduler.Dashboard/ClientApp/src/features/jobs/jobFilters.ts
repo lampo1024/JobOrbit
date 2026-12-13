@@ -22,10 +22,21 @@ const keys = Object.keys(fields) as Column[]
  */
 export function useJobFilters(jobs: Ref<Job[]>) {
   const query = ref('')
+  const tag = ref('')
+  const tags = computed(() =>
+    [...new Set(jobs.value.flatMap((job) => job.definition.tags ?? []))]
+      .sort((a, b) => a.localeCompare(b, 'zh-CN'))
+      .map((value) => ({ label: value, value })),
+  )
   const filters = ref<HysTableFilters>({})
   const searched = computed(() =>
-    jobs.value.filter(({ definition: d }) =>
-      contains([d.key, d.name, d.group, d.handlerKey].join(' '), query.value),
+    jobs.value.filter(
+      ({ definition: d }) =>
+        (!tag.value || d.tags?.includes(tag.value)) &&
+        contains(
+          [d.key, d.name, d.group, d.handlerKey, d.owner, ...(d.tags ?? [])].join(' '),
+          query.value,
+        ),
     ),
   )
   const filtered = computed(() =>
@@ -74,17 +85,20 @@ export function useJobFilters(jobs: Ref<Job[]>) {
     }
   }
   const filterColumns = computed(() => [
-    column('group', '分组', 94),
-    column('handler', '处理器', 104),
-    column('status', '状态', 99),
-    column('policy', '并发策略', 114),
+    column('group', '分组', 82),
+    column('handler', '处理器', 92),
+    column('status', '状态', 88),
+    column('policy', '并发策略', 99),
   ])
   function resetFilters() {
+    tag.value = ''
     query.value = ''
     filters.value = {}
   }
   return {
     query,
+    tag,
+    tags,
     filters,
     filtered,
     searched,

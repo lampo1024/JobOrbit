@@ -1,5 +1,13 @@
 namespace EventScheduler;
 
+/// <summary>任务组的共享并发上限与专属槽位。专属槽位包含在组上限和全局 Worker 总数中。</summary>
+public sealed class WorkerGroupOptions
+{
+    public int MaxConcurrency { get; set; }
+    public int ReservedWorkers { get; set; }
+}
+
+/// <summary>由宿主配置并在调度器启动前校验的调度、告警和清理选项。</summary>
 public sealed class SchedulerOptions
 {
     // 零保留既有不设限行为。容量包括等待重试的记录，避免重试重新入队突破上限。
@@ -7,6 +15,10 @@ public sealed class SchedulerOptions
     public int PauseAfterFailures { get; set; }
     public bool SkipOnOverflow { get; set; }
     public int MaxWorkers { get; set; } = 8;
+    // 0 表示不限制派发频率，停机宽限期为 0 时沿用立即发起取消的行为。
+    public int DispatchesPerSecond { get; set; }
+    public int DrainTimeoutSeconds { get; set; }
+    public Dictionary<string, WorkerGroupOptions> WorkerGroups { get; set; } = new(StringComparer.Ordinal);
     public int CommandCapacity { get; set; } = 2048;
     public int CommandBatchSize { get; set; } = 64;
     public int DueBatchSize { get; set; } = 64;
@@ -33,6 +45,14 @@ public sealed class SchedulerOptions
     public string? AlertWebhook { get; set; }
     internal void Validate()
     {
+        if (DispatchesPerSecond is < 0 or > 100000 || DrainTimeoutSeconds is < 0 or > 3600)
+            throw new ArgumentException("每秒派发上限应为 0 至 100000，停机宽限期应为 0 至 3600 秒。");
+        // 至少保留一个共享槽位，避免未配置专属额度的任务永久排队。
+        if (WorkerGroups.Any(p => string.IsNullOrWhiteSpace(p.Key) || p.Key.Length > 100 || p.Value == null ||
+            p.Value.MaxConcurrency < 0 || p.Value.MaxConcurrency > MaxWorkers || p.Value.ReservedWorkers < 0 ||
+            p.Value.MaxConcurrency > 0 && p.Value.ReservedWorkers > p.Value.MaxConcurrency) ||
+            WorkerGroups.Sum(p => (long)p.Value.ReservedWorkers) >= MaxWorkers)
+            throw new ArgumentException("分组并发和专属槽位应在 Worker 总量内，并留出至少一个共享槽位。");
         if (SensitiveFields.Length > 128 || SensitiveFields.Any(f => string.IsNullOrWhiteSpace(f) || f.Length > 100 || !f.Any(char.IsLetterOrDigit)))
             throw new ArgumentException("请检查额外脱敏字段。");
         foreach (var channel in Channels) channel.Validate();

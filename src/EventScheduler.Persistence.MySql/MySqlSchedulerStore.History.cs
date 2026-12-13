@@ -55,7 +55,7 @@ public sealed partial class MySqlSchedulerStore : IExecutionHistoryStore, IExecu
         cmd.CommandText = "SELECT COUNT(*) FROM es_executions" + clause;
         var total = Convert.ToInt64(await cmd.ExecuteScalarAsync(ct));
         var page = ExecutionPage.Clamp(q, total);
-        cmd.CommandText = "SELECT document FROM es_executions" + clause +
+        cmd.CommandText = "SELECT " + HistoryDocument(q) + " FROM es_executions" + clause +
             " ORDER BY created_ticks DESC,id DESC LIMIT @size OFFSET @offset";
         cmd.Parameters.AddWithValue("@size", q.PageSize);
         cmd.Parameters.AddWithValue("@offset", q.OffsetForPage(page));
@@ -66,6 +66,11 @@ public sealed partial class MySqlSchedulerStore : IExecutionHistoryStore, IExecu
         await tx.CommitAsync(ct);
         return new(rows, total, page, q.PageSize);
     }
+
+    // 导出只读取元数据。一次快照内跨页取数，防止高频写入造成 OFFSET 漂移。
+    private static string HistoryDocument(ExecutionQuery query) => query.ExportSummary
+        ? "JSON_REMOVE(document,'$.Attempts','$.Snapshot.PayloadJson','$.LiveReport','$.Error','$.Review')"
+        : "document";
 
     // 排名与普通分页必须在同一层应用状态、时间、搜索等筛选，然后才取对应页。
     private static List<string> HistoryFilters(ExecutionQuery q, MySqlCommand cmd)

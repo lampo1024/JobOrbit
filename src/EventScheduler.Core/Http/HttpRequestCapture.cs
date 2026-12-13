@@ -55,8 +55,9 @@ internal static class HttpRequestCapture
             media, url.Length > UrlLimit, headersTruncated, body?.Length > BodyLimit));
     }
 
-    // URI 逐段检查敏感命名和值，未修改的段保留原始编码。查询参数逐项处理，重复参数也不会丢失。
-    private static string Address(Uri uri)
+    /// <summary>请求现场与任务导出共用路径和查询参数脱敏，不丢失重复参数。</summary>
+    /// <param name="uri">已通过白名单校验的请求地址。</param><returns>脱敏后的绝对地址。</returns>
+    internal static string Address(Uri uri)
     {
         var segments = uri.AbsolutePath.Split('/');
         var hideNext = false;

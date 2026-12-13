@@ -72,6 +72,12 @@ onMounted(reload)
         <dd>{{ definition.key }}</dd>
         <dt>分组</dt>
         <dd>{{ definition.group }}</dd>
+        <dt>负责人</dt>
+        <dd>{{ definition.owner || '未指派' }}</dd>
+        <dt>标签</dt>
+        <dd>{{ definition.tags?.join('、') || '无' }}</dd>
+        <dt>优先级</dt>
+        <dd>{{ definition.priority ?? 0 }}</dd>
         <dt>处理器</dt>
         <dd>{{ definition.handlerKey }}</dd>
         <dt>超时</dt>

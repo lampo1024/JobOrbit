@@ -4,6 +4,8 @@ import RunDialog from '../jobs/RunDialog.vue'
 import HttpRequestDetails from './HttpRequestDetails.vue'
 import ExecutionResult from './ExecutionResult.vue'
 import ReportPanel from './ReportPanel.vue'
+import UiInput from '../../shared/components/UiInput.vue'
+import UiSelect from '../../shared/components/UiSelect.vue'
 import { Ban, RefreshCw, RotateCcw } from '@lucide/vue'
 import { useDashboard, useDashboardChange } from '../../shared/dashboard'
 import { api } from '../../shared/api'
@@ -35,6 +37,35 @@ const props = defineProps<{ record: Execution; archived?: boolean }>()
 defineEmits<{ close: [] }>()
 const { busy, can, confirmAction, jobs } = useDashboard()
 const record = shallowRef(props.record)
+const keyword = ref(''),
+  level = ref('')
+const logs = computed(() => [
+  ...record.value.attempts.flatMap((attempt) => attempt.report?.logs ?? []),
+  ...(record.value.liveReport?.logs ?? []),
+])
+const levels = computed(() => [
+  { label: '全部级别', value: '' },
+  ...Array.from(new Set(logs.value.map((entry) => entry.level))).map((value) => ({
+    label: value,
+    value,
+  })),
+])
+const matchCount = computed(
+  () =>
+    logs.value.filter(
+      (log) =>
+        (!level.value || level.value === log.level) &&
+        log.message.toLowerCase().includes(keyword.value.trim().toLowerCase()),
+    ).length,
+)
+function diffTime(start: string | null | undefined, end: string) {
+  return elapsed(start ? Math.max(0, Date.parse(end) - Date.parse(start)) : null)
+}
+function precise(time?: string | null) {
+  return time
+    ? dateTime(time) + '.' + String(new Date(time).getMilliseconds()).padStart(3, '0')
+    : '—'
+}
 // 最终结果置顶，之前各次尝试的响应保留在各自的日志上方。
 const latest = computed(() => record.value.attempts.at(-1))
 const completed = computed(() => (record.value.isTerminal ? latest.value : undefined))
@@ -160,7 +191,23 @@ function cancel() {
       :attempt="completed.number"
     />
     <ExecutionResult v-if="record.liveReport" :report="record.liveReport" />
-    <ReportPanel v-if="record.liveReport" :report="record.liveReport" />
+    <div v-if="logs.length" class="log-filter">
+      <strong role="status">过程日志 · {{ matchCount }} / {{ logs.length }} 条</strong>
+      <UiSelect v-model="level" label="日志级别" :options="levels" />
+      <UiInput
+        v-model="keyword"
+        search
+        label="搜索过程日志"
+        placeholder="搜索所有尝试的日志"
+        :max-length="128"
+      />
+    </div>
+    <ReportPanel
+      v-if="record.liveReport"
+      :report="record.liveReport"
+      :keyword="keyword"
+      :level="level"
+    />
     <dl>
       <dt>执行来源</dt>
       <dd>{{ source }}</dd>
@@ -208,10 +255,36 @@ function cancel() {
         <StatusBadge :state="enumName(attempt.outcome, outcomes)" />
       </header>
       <dl>
-        <dt>开始时间</dt>
-        <dd>{{ dateTime(attempt.startedAtUtc) }}</dd>
+        <dt>{{ attempt.number > 1 ? '重试计划' : '计划时间' }}</dt>
+        <dd>
+          {{
+            precise(attempt.plannedAtUtc ?? (attempt.number === 1 ? record.scheduledAtUtc : null))
+          }}
+        </dd>
+        <dt>入队时间</dt>
+        <dd>{{ precise(attempt.enqueuedAtUtc) }}</dd>
+        <dt>派发时间</dt>
+        <dd>{{ precise(attempt.startedAtUtc) }}</dd>
+        <dt>调度延迟</dt>
+        <dd>
+          {{
+            diffTime(
+              attempt.plannedAtUtc ?? (attempt.number === 1 ? record.scheduledAtUtc : null),
+              attempt.startedAtUtc,
+            )
+          }}
+          · {{ attempt.number > 1 ? '重试' : source }}
+        </dd>
+        <dt>排队耗时</dt>
+        <dd>{{ diffTime(attempt.enqueuedAtUtc, attempt.startedAtUtc) }}</dd>
         <dt>结束时间</dt>
-        <dd>{{ dateTime(attempt.finishedAtUtc) }}</dd>
+        <dd>{{ precise(attempt.finishedAtUtc) }}</dd>
+        <dt>Trace ID</dt>
+        <dd>{{ attempt.traceId || '无链路（未采样或未记录）' }}</dd>
+        <template v-if="attempt.stackTrace">
+          <dt>异常堆栈</dt>
+          <dd class="stack">{{ attempt.stackTrace }}</dd>
+        </template>
         <template v-if="attempt.error">
           <dt>异常信息</dt>
           <dd class="failure">{{ attempt.error }}</dd>
@@ -225,7 +298,12 @@ function cancel() {
         v-if="attempt.report && completed?.number !== attempt.number"
         :report="attempt.report"
       />
-      <ReportPanel v-if="attempt.report" :report="attempt.report" />
+      <ReportPanel
+        v-if="attempt.report"
+        :report="attempt.report"
+        :keyword="keyword"
+        :level="level"
+      />
     </section>
     <RunDialog
       v-if="replay"
@@ -323,6 +401,24 @@ h2 {
 .attempt dl {
   gap: 8px 14px;
   margin: 14px 0 0;
+}
+.log-filter {
+  display: grid;
+  grid-template-columns: minmax(104px, 1fr) minmax(0, 2fr);
+  gap: 10px;
+  margin-top: 16px;
+  font-size: 13px;
+}
+.log-filter strong {
+  grid-column: 1/-1;
+}
+.stack {
+  max-height: 180px;
+  overflow: auto;
+  background: var(--canvas);
+  border-radius: 6px;
+  padding: 8px;
+  font: 12px/1.6 monospace;
 }
 .failure {
   color: var(--danger);

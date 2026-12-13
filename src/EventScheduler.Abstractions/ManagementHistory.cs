@@ -14,4 +14,8 @@ public interface IManagementHistory
 
 /// <summary>配置版本按记录 ID 读取，审计检索最多返回一百项。</summary>
 public sealed record ManagementFilter(Guid? Target = null, string? Actor = null, string? Action = null,
-    DateTimeOffset? FromUtc = null, DateTimeOffset? ToUtc = null, Guid? EntryId = null, bool Revisions = false, string? ReasonContains = null, bool? Acknowledged = null);
+    DateTimeOffset? FromUtc = null, DateTimeOffset? ToUtc = null, Guid? EntryId = null, bool Revisions = false, string? ReasonContains = null, bool? Acknowledged = null)
+{
+    // 只向更早的版本翻页，避免新提交导致跨页重复。
+    public long? BeforeVersion { get; init; }
+}

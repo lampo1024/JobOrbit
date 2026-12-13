@@ -8,7 +8,7 @@ using Xunit;
 
 namespace EventScheduler.Tests;
 
-public sealed class SchedulerTests
+public sealed partial class SchedulerTests
 {
     private static readonly DateTimeOffset Start = new(2026, 1, 1, 17, 59, 0, TimeSpan.Zero);
     private static JobDefinition Job(string key, ConcurrencyPolicy policy = ConcurrencyPolicy.DisallowConcurrent,
@@ -429,6 +429,11 @@ public sealed class SchedulerTests
         var row = Assert.Single(await engine.StatisticsAsync(null, null), x => x.JobId == restored.JobId);
         Assert.Equal(1, row.Succeeded);
         Assert.Equal(id, row.LastId);
+        Assert.Equal(id, Assert.Single(await engine.ExportHistoryAsync(new(JobId: restored.JobId))).ExecutionId);
+        var original = Assert.Single(await engine.RevisionsAsync(restored.JobId, default));
+        await engine.UpdateJobAsync(restored.JobId, original.Definition with { Owner = "测试", Tags = ["归档"] });
+        Assert.Equal(3, await engine.RestoreAsync(restored.JobId, original.Id, 2, default));
+        Assert.Equal("回滚自 v1", (await engine.RevisionsAsync(restored.JobId, default))[0].Action);
         Assert.Equal(1, (await engine.QueryHistoryAsync(new(JobId: restored.JobId, MinDurationMs: 0, MaxDurationMs: 0))).Total);
         Assert.Equal(0, (await engine.QueryHistoryAsync(new(JobId: restored.JobId, View: "failures"))).Total);
         Assert.Contains("9007199254740993", Assert.Single(restored.Attempts).Report!.Result);

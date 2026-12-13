@@ -13,9 +13,11 @@ public sealed partial class SchedulerEngine
         if (!skip && IsFull(reserved)) { skip = true; reason = "队列容量不足，已跳过"; }
         var id = Guid.NewGuid();
         var snapshot = _httpPayload?.Protect(id, job.Definition) ?? job.Definition;
-        return new(id, job.Id, triggerId, 1, key, snapshot, at, Now,
+        var created = Now;
+        return new(id, job.Id, triggerId, 1, key, snapshot, at, created,
             skip ? ExecutionStatus.Skipped : ExecutionStatus.Pending,
-            CompletedAtUtc: skip ? Now : null, Error: reason, Attempts: []);
+            CompletedAtUtc: skip ? created : null, Error: reason, Attempts: [])
+            { EnqueuedAtUtc = skip ? null : created, AttemptDueAtUtc = at };
     }
 
     private bool SkipBusy(JobRecord job, int accepted = 0) => job.Definition.Concurrency == ConcurrencyPolicy.SkipIfRunning
@@ -87,7 +89,9 @@ public sealed partial class SchedulerEngine
 
     private Task ActivateRetryAsync(ExecutionRecord e) => CommitAsync(new(Executions: [e with
     {
-        Version = e.Version + 1, Status = ExecutionStatus.Pending, NextRetryAtUtc = null
+        // 仅重试闹钟到期后重新入队，计划时间仍取闹钟目标以便发现调度器唤醒延迟。
+        Version = e.Version + 1, Status = ExecutionStatus.Pending, NextRetryAtUtc = null,
+        AttemptDueAtUtc = e.NextRetryAtUtc, EnqueuedAtUtc = Now
     }]));
 
     private async Task<Guid> AcceptAsync(JobRecord job, Guid? triggerId, string fireKey, DateTimeOffset at)
@@ -202,7 +206,8 @@ public sealed partial class SchedulerEngine
             NextRetryAtUtc = now,
             Error = "Previous process interrupted",
             Attempts = e.Attempts.Add(new(e.Attempt, e.StartedAtUtc ?? e.CreatedAtUtc, now,
-                AttemptOutcome.Interrupted, "Previous process interrupted"))
+                AttemptOutcome.Interrupted, "Previous process interrupted")
+                { EnqueuedAtUtc = e.EnqueuedAtUtc, PlannedAtUtc = e.AttemptDueAtUtc })
         };
         if (e.CancelRequested)
             result = result with { Status = ExecutionStatus.Cancelled, CompletedAtUtc = now, NextRetryAtUtc = null };

@@ -35,7 +35,16 @@ public static class AdminEndpoints
         api.MapGet("/audit", async ([AsParameters] ManagementFilter filter, ISchedulerStore store, CancellationToken ct) =>
             store is IManagementHistory history ? await history.ReadManagementAsync(filter with { Revisions = false }, ct) : []);
         api.MapGet("/triggers/{id:guid}/versions", (Guid id, SchedulerEngine engine, CancellationToken ct) => engine.TriggerRevisionsAsync(id, ct));
-        api.MapGet("/jobs/{id:guid}/versions", (Guid id, SchedulerEngine engine, CancellationToken ct) => engine.RevisionsAsync(id, ct));
+        api.MapGet("/jobs/{id:guid}/versions", (Guid id, long? beforeVersion, SchedulerEngine engine, CancellationToken ct) =>
+            engine.RevisionsAsync(id, ct, beforeVersion));
+        api.MapPost("/jobs/export", (JobSelection request, SchedulerEngine engine, CancellationToken ct) =>
+            engine.ExportJobsAsync(request.Ids, ct));
+        api.MapPost("/jobs/import-preview", (JobPackage package, SchedulerEngine engine, CancellationToken ct) =>
+            engine.ImportJobsAsync(package, preview: true, ct));
+        api.MapPost("/jobs/import", (JobPackage package, SchedulerEngine engine, CancellationToken ct) =>
+            engine.ImportJobsAsync(package, preview: false, ct));
+        api.MapPost("/jobs/{id:guid}/recover", (Guid id, long expectedVersion, SchedulerEngine engine, CancellationToken ct) =>
+            engine.RecoverJobAsync(id, expectedVersion, ct));
         api.MapPost("/jobs/{id:guid}/restore", (Guid id, RestoreRequest request, SchedulerEngine engine, CancellationToken ct) =>
             engine.RestoreAsync(id, request.EntryId, request.ExpectedVersion, ct));
         // 所有运维操作都在现有授权组内，面板的写请求仍须通过只读和防伪校验。
@@ -56,6 +65,8 @@ public static class AdminEndpoints
             }
             return page with { Items = ForDisplay(page.Items, compact == true) };
         });
+        api.MapPost("/executions/export", ([AsParameters] ExecutionQuery query, SchedulerEngine engine, CancellationToken ct) =>
+            engine.ExportHistoryAsync(query, ct));
         api.MapPost("/executions/prune", (PruneRequest request, SchedulerEngine engine, CancellationToken ct) =>
             engine.PruneHistoryAsync(request.Days, request.Preview, ct, request.Category, request.Archive));
         api.MapGet("/space/baseline", async (ISchedulerStore store, CancellationToken ct) =>
@@ -240,6 +251,8 @@ public static class AdminEndpoints
         return row with
         {
             Snapshot = row.Snapshot with { PayloadJson = null },
+            Attempts = row.Attempts.IsDefaultOrEmpty || SchedulerAccess.Current?.Allows("audit") == true
+                ? row.Attempts : [.. row.Attempts.Select(a => a with { StackTrace = null })],
             FailureKind = fact.Cause, WorkMs = fact.WorkMs, RetryWorkMs = fact.RetryMs
         };
     }
@@ -260,6 +273,8 @@ public static class AdminEndpoints
 public sealed record PruneRequest(int Days, bool Preview = true, HistoryCategory Category = HistoryCategory.All, bool Archive = false);
 /// <summary>从任务列表提交的批量状态变更。</summary>
 public sealed record BatchStatusRequest(Guid[] Ids, JobStatus Status);
+/// <summary>导出只接受任务标识，实际配置由调度器按分组授权读取。</summary>
+public sealed record JobSelection(Guid[] Ids);
 /// <summary>受宿主服务地址限制的单次 HTTP 测试。</summary>
 public sealed record HttpTestRequest(string PayloadJson, string? Key = null);
 

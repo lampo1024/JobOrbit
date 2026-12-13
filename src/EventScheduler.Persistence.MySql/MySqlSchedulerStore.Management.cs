@@ -37,11 +37,13 @@ public sealed partial class MySqlSchedulerStore : IManagementHistory
             AND (@id IS NULL OR entry_id=@id) AND (@actor IS NULL OR actor=@actor)
             AND (@action IS NULL OR action_name=@action) AND (@start IS NULL OR at_ticks>=@start)
             AND (@end IS NULL OR at_ticks<@end) AND (@revisions=0 OR protected_config IS NOT NULL)
+            AND (@before IS NULL OR object_version < @before)
             AND (@keyword IS NULL OR LOCATE(@keyword,reason)>0)
             HAVING @ack IS NULL OR acknowledged=@ack
             ORDER BY sequence_id DESC LIMIT 100
             """;
         cmd.Parameters.AddWithValue("@keyword", string.IsNullOrWhiteSpace(filter.ReasonContains) ? null : filter.ReasonContains);
+        cmd.Parameters.AddWithValue("@before", filter.BeforeVersion);
         cmd.Parameters.AddWithValue("@ack", filter.Acknowledged);
         cmd.Parameters.AddWithValue("@target", filter.Target?.ToString("N"));
         cmd.Parameters.AddWithValue("@id", filter.EntryId?.ToString("N"));

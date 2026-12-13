@@ -16,18 +16,15 @@ public sealed partial class SchedulerEngine
     private void MarkReady(Guid jobId)
     {
         if (_pending.ContainsKey(jobId) && _runningByJob.GetValueOrDefault(jobId) < JobLimit(jobId)
-            && _readyJobSet.Add(jobId)) _readyJobs.Enqueue(jobId);
+            && _readySince.TryAdd(jobId, _dispatched)) _readyJobs.AddLast(jobId);
     }
     private async Task DispatchAsync()
     {
-        // 每个 Job 一个 FIFO 队列，按 Job 轮转，避免一个积压任务饿死其他任务。
-        while (_running.Count < _options.MaxWorkers && _readyJobs.TryDequeue(out var jobId))
+        _rateWakeAt = null;
+        while (_running.Count < _options.MaxWorkers && _readyJobs.Count > 0 && !_stop.IsCancellationRequested)
         {
-            _readyJobSet.Remove(jobId);
-            if (!_pending.TryGetValue(jobId, out var queue) || _runningByJob.GetValueOrDefault(jobId) >= JobLimit(jobId)) continue;
-            // 同批等待重试时继续寻找其他可派发实例，当前任务没有可运行项时等待状态变化唤醒。
-            var e = queue.Select(id => _active[id]).FirstOrDefault(CanDispatch);
-            if (e == null) continue;
+            if (!RateAvailable() || PickReady() is not { } e) break;
+            var jobId = e.JobId;
             var running = e with
             {
                 Version = e.Version + 1,
@@ -49,6 +46,9 @@ public sealed partial class SchedulerEngine
                 })
             };
             _running.Add(e.Id, new(source, journal));
+            _dispatched++;
+            if (_options.DispatchesPerSecond > 0) _dispatchTimes.Enqueue(_clock.GetTimestamp());
+            AccountWorker(e.Snapshot.Group, 1);
             ChangeCount(_runningByJob, jobId, 1);
             if (!_work.Writer.TryWrite(new(running, source.Token, journal))) throw new InvalidOperationException("Worker channel invariant violated.");
             MarkReady(jobId);
@@ -70,6 +70,7 @@ public sealed partial class SchedulerEngine
                 string? error = null;
                 var canRetry = true;
                 string? failureKind = null;
+                string? stackTrace = null;
                 int? httpStatus = null;
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(e.Snapshot.TimeoutSeconds), _clock);
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(stop, item.CancelToken, timeout.Token);
@@ -126,6 +127,8 @@ public sealed partial class SchedulerEngine
                         canRetry = http.Retry;
                         item.Journal.Log(canRetry ? "HTTP 策略允许重试，仍受最大尝试次数限制" : "HTTP 策略禁止重试");
                     }
+                    // 只保存调用帧，不记录文件路径、参数值、内部异常的消息或 Exception.Data。
+                    stackTrace = SafeStack(ex);
                     error = ex.GetType().Name + ": " + ExecutionRedaction.Text(ex.Message);
                     if (error.Length > 2000) error = error[..2000];
                     activity?.SetStatus(ActivityStatusCode.Error, outcome.ToString());
@@ -133,7 +136,8 @@ public sealed partial class SchedulerEngine
                     _log.LogWarning("Execution {ExecutionId} attempt {Attempt}: {Outcome}", e.Id, e.Attempt, outcome);
                 }
                 finally { SchedulerTelemetry.Duration.Record(_clock.GetElapsedTime(startStamp).TotalMilliseconds); }
-                await _mailbox.Writer.WriteAsync(new Completed(item, outcome, error, Now, canRetry, failureKind, httpStatus), stop);
+                var trace = activity is { Recorded: true, IdFormat: ActivityIdFormat.W3C } ? activity.TraceId.ToHexString() : null;
+                await _mailbox.Writer.WriteAsync(new Completed(item, outcome, error, Now, canRetry, failureKind, httpStatus, trace, stackTrace), stop);
             }
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
@@ -146,6 +150,14 @@ public sealed partial class SchedulerEngine
             throw;
         }
     }
+    private static string? SafeStack(Exception error)
+    {
+        var frames = new StackTrace(error, false).GetFrames().Take(32).Select(frame => frame.GetMethod())
+            .Where(method => method != null).Select(method => $"{method!.DeclaringType?.FullName}.{method.Name}");
+        var value = ExecutionRedaction.Text(string.Join("\n", frames));
+        return value.Length == 0 ? null : value[..Math.Min(4096, value.Length)];
+    }
+
     private async Task CompleteAsync(Completed message)
     {
         var id = message.Item.Execution.Id;
@@ -167,7 +179,11 @@ public sealed partial class SchedulerEngine
             NextRetryAtUtc = null,
             Attempts = e.Attempts.Add(new(e.Attempt, e.StartedAtUtc!.Value,
                 finished, outcome, message.Error, slot.Journal.Snapshot())
-                { FailureKind = outcome == AttemptOutcome.Cancelled ? null : message.FailureKind, HttpStatusCode = message.HttpStatusCode })
+                {
+                    FailureKind = outcome == AttemptOutcome.Cancelled ? null : message.FailureKind,
+                    HttpStatusCode = message.HttpStatusCode, EnqueuedAtUtc = e.EnqueuedAtUtc,
+                    PlannedAtUtc = e.AttemptDueAtUtc, TraceId = message.TraceId, StackTrace = message.StackTrace
+                })
         };
         switch (outcome)
         {
@@ -197,6 +213,7 @@ public sealed partial class SchedulerEngine
         await FinishAsync(result, finished);
         _alerts.Observe(result, finished);
         _running.Remove(id);
+        AccountWorker(e.Snapshot.Group, -1);
         ChangeCount(_runningByJob, e.JobId, -1);
         _ = DisposeSlotAsync(slot);
         MarkReady(e.JobId);

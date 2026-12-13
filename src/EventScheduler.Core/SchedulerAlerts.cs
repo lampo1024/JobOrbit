@@ -13,6 +13,7 @@ public sealed record SchedulerAlert(Guid JobId, string JobKey, Guid ExecutionId,
 public sealed class SchedulerAlerts(SchedulerOptions options, ILogger<SchedulerAlerts> logger, IEnumerable<ISchedulerAlertSink> sinks) : BackgroundService
 {
     private readonly Dictionary<Guid, JobAlerts> _rules = new();
+    private readonly Dictionary<Guid, string> _owners = new();
     private readonly HashSet<Guid> _watched = [];
     private readonly Dictionary<(Guid, string), (DateTimeOffset First, int Count)> _incidents = new();
     private static readonly JsonSerializerOptions AlertJson = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
@@ -22,6 +23,8 @@ public sealed class SchedulerAlerts(SchedulerOptions options, ILogger<SchedulerA
     /// <param name="job">最新任务。</param>
     internal void Configure(JobRecord job)
     {
+        if (job.Definition.Owner is { } owner) _owners[job.Id] = owner;
+        else _owners.Remove(job.Id);
         _rules.Remove(job.Id);
         _watched.Remove(job.Id);
         if (job.Definition.Alerts is { } rule)
@@ -94,7 +97,8 @@ public sealed class SchedulerAlerts(SchedulerOptions options, ILogger<SchedulerA
     private readonly Dictionary<Guid, int> _failures = new();
     private readonly Dictionary<(Guid, string), DateTimeOffset> _last = new();
     private readonly Queue<SchedulerAlert> _recent = new();
-    private readonly Channel<(SchedulerAlert Alert, string? Channel)> _outbox = Channel.CreateBounded<(SchedulerAlert, string?)>(256);
+    private readonly Channel<(SchedulerAlert Alert, string? Channel, string? Owner)> _outbox =
+        Channel.CreateBounded<(SchedulerAlert, string?, string?)>(256);
 
     /// <summary>获取当前进程最近的告警，重启后从新的执行结果开始累计。</summary>
     public SchedulerAlert[] Recent { get { lock (_recent) return _recent.Reverse().ToArray(); } }
@@ -161,7 +165,7 @@ public sealed class SchedulerAlerts(SchedulerOptions options, ILogger<SchedulerA
             _recent.Enqueue(alert);
         }
         _pending.Enqueue(new(Guid.NewGuid(), alert.AtUtc, "system", "告警", alert.JobId, true, JsonSerializer.Serialize(alert, AlertJson)));
-        if (!alert.Muted && !_outbox.Writer.TryWrite((alert, rule?.Channel)))
+        if (!alert.Muted && !_outbox.Writer.TryWrite((alert, rule?.Channel, _owners.GetValueOrDefault(alert.JobId))))
             logger.LogWarning("通知队列已满，告警仍保留在管理面板。");
     }
 
@@ -173,7 +177,7 @@ public sealed class SchedulerAlerts(SchedulerOptions options, ILogger<SchedulerA
         if (!string.IsNullOrEmpty(options.AlertWebhook)) channels.Add(new() { Name = "默认 Webhook", Address = options.AlertWebhook });
         using var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
         { Timeout = TimeSpan.FromSeconds(8) };
-        await foreach (var (alert, selected) in _outbox.Reader.ReadAllAsync(stoppingToken))
+        await foreach (var (alert, selected, owner) in _outbox.Reader.ReadAllAsync(stoppingToken))
         {
             async Task Send(string name, Func<CancellationToken, Task> send)
             {
@@ -185,7 +189,8 @@ public sealed class SchedulerAlerts(SchedulerOptions options, ILogger<SchedulerA
                     logger.LogWarning("执行 {ExecutionId} 的告警渠道 {Channel} 投递失败。", alert.ExecutionId, name);
                 }
             }
-            await Task.WhenAll(channels.Where(c => c.Available && (selected == null || selected == c.Name) && (c.JobKey == null || c.JobKey == alert.JobKey))
+            await Task.WhenAll(channels.Where(c => c.Available && (selected == null || selected == c.Name) &&
+                    (c.JobKey == null || c.JobKey == alert.JobKey) && (c.Owner == null || c.Owner == owner))
                 .Select(c => Send(c.Name, ct => c.SendAsync(client, alert, ct)))
                 .Concat(sinks.Where(_ => selected == null).Select(s => Send(s.GetType().Name, ct => s.SendAsync(alert, ct)))));
         }

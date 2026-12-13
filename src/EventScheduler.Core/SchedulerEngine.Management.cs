@@ -20,14 +20,23 @@ public sealed partial class SchedulerEngine
         if (d is null) throw new SchedulerValidationException("Job definition required.");
         TriggerCalculator.ValidateKey(d.Key, "JobKey");
         TriggerCalculator.ValidateKey(d.HandlerKey, "HandlerKey");
-        if (!_registry.Contains(d.HandlerKey)) throw new SchedulerValidationException("HandlerKey is not registered.");
+        if (!_registry.Contains(d.HandlerKey)) throw new SchedulerValidationException("处理器未注册。");
+        if (d.Tags is null || d.Tags.Count > 20 || d.Tags.Any(tag => string.IsNullOrWhiteSpace(tag) ||
+            tag.Length > 32 || tag != tag.Trim() || tag.IndexOfAny([',', '，']) >= 0 || tag.Any(char.IsControl)) ||
+            d.Tags.Distinct(StringComparer.OrdinalIgnoreCase).Count() != d.Tags.Count)
+            throw new SchedulerValidationException("最多 20 个不同标签，每个 1 至 32 字，不能含逗号或首尾空格。");
+        if (d.Owner is { } owner && (string.IsNullOrWhiteSpace(owner) || owner.Length > 100 ||
+            owner != owner.Trim() || owner.Any(char.IsControl)))
+            throw new SchedulerValidationException("负责人应为 1 至 100 字，不能含控制字符或首尾空格。");
+        if (d.Priority is < 0 or > 10) throw new SchedulerValidationException("优先级应为 0 至 10。");
         if (d.Group is null || d.Group.Length > 100 || d.Name?.Length > 200 || !Enum.IsDefined(d.Concurrency)
             || d.MaxConcurrency is < 1 or > 1024 || d.TimeoutSeconds is < 1 or > 86400)
             throw new SchedulerValidationException("Invalid job options.");
         if (d.Alerts is { } rule && (rule.AfterFailures is < 1 or > 100000 || rule.NoSuccessMinutes is < 0 or > 525600 ||
             rule.DelaySeconds is < 0 or > 86400 || rule.QuietStart.HasValue != rule.QuietEnd.HasValue ||
             string.IsNullOrWhiteSpace(rule.TimeZoneId) || !TimeZoneInfo.TryFindSystemTimeZoneById(rule.TimeZoneId, out _) ||
-            rule.Channel != null && !_options.Channels.Any(c => c.Name == rule.Channel && c.Enabled && (c.JobKey == null || c.JobKey == d.Key))))
+            rule.Channel != null && !_options.Channels.Any(c => c.Name == rule.Channel && c.Enabled &&
+                (c.JobKey == null || c.JobKey == d.Key) && (c.Owner == null || c.Owner == d.Owner))))
             throw new SchedulerValidationException("请核对通知渠道、静默时段、时区与告警阈值。");
         TriggerCalculator.ValidateJson(d.PayloadJson);
         _registry.ValidatePayload(d.HandlerKey, d.PayloadJson);
@@ -51,16 +60,7 @@ public sealed partial class SchedulerEngine
         // 分组管理员不能通过成功依赖观察无权查看的任务。
         if (SchedulerAccess.Current is { Global: false } && (!_jobKeys.TryGetValue(source, out var id) || !Visible(_jobs[id])))
             throw new SchedulerAccessDeniedException();
-        var edges = _triggers.Values.Where(t => t.Id != replacing && t.Status != TriggerStatus.Deleted &&
-            t.Definition.Kind == TriggerKind.AfterSuccess && _jobs[t.JobId].Status != JobStatus.Deleted)
-            .ToLookup(t => t.Definition.EventKey!, t => _jobs[t.JobId].Definition.Key, StringComparer.Ordinal);
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var stack = new Stack<string>(); stack.Push(target);
-        while (stack.TryPop(out var current))
-        {
-            if (current == source) throw new SchedulerValidationException("Dependency cycle detected.");
-            if (seen.Add(current)) foreach (var child in edges[current]) stack.Push(child);
-        }
+        AddDependencyEdge(DependencyGraph(replacing), source, target);
     }
 
     public Task<JobRecord> RegisterAsync(JobDefinition definition, TriggerDefinition? trigger = null, CancellationToken ct = default)
@@ -97,17 +97,21 @@ public sealed partial class SchedulerEngine
     /// <param name="jobId">任务。</param><param name="definition">新配置。</param>
     /// <param name="expectedVersion">表单版本。</param><param name="ct">取消令牌。</param><returns>保存结果。</returns>
     public Task<JobRecord> UpdateJobCheckedAsync(Guid jobId, JobDefinition definition, long? expectedVersion, CancellationToken ct = default)
-        => SendAsync<JobRecord>(async s =>
-        {
-            var j = s.ExistingJob(jobId);
-            s.ValidateJob(definition);
-            CheckGroup(definition.Group);
-            if (expectedVersion.HasValue && expectedVersion != j.Version) throw new SchedulerValidationException("任务已被其他人修改，请刷新后对比版本。");
-            if (j.Definition.Key != definition.Key) throw new SchedulerValidationException("Job key is immutable.");
-            j = j with { Version = j.Version + 1, Definition = definition, UpdatedAtUtc = s.Now };
-            await s.CommitAsync(new(Jobs: [j]));
-            return j;
-        }, ct);
+        => SendAsync<JobRecord>(s => s.SaveDefinitionAsync(jobId, definition, expectedVersion, null), ct);
+
+    // 编辑和回滚在同一写入边界复查当前归属与目标分组，旧版本不能绕过新的宿主校验。
+    private async ValueTask<JobRecord> SaveDefinitionAsync(Guid jobId, JobDefinition definition, long? expectedVersion, long? restoredFrom)
+    {
+        var job = ExistingJob(jobId);
+        if (expectedVersion.HasValue && expectedVersion != job.Version)
+            throw new SchedulerValidationException("任务已被其他人修改，请刷新后对比版本。");
+        if (definition == null || job.Definition.Key != definition.Key) throw new SchedulerValidationException("Job key is immutable.");
+        CheckGroup(definition.Group);
+        ValidateJob(definition);
+        job = job with { Version = job.Version + 1, Definition = definition, UpdatedAtUtc = Now };
+        await CommitAsync(new(Jobs: [job]), restoredFrom);
+        return job;
+    }
     public Task<JobRecord> SetJobStatusAsync(Guid jobId, JobStatus status, CancellationToken ct = default)
         => SendAsync<JobRecord>(async s =>
         {

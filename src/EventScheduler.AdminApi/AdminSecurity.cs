@@ -56,6 +56,11 @@ internal static class AdminSecurity
                 return ("execute", "执行工作流", true);
             return ("edit", "编辑工作流", true);
         }
+        if (path.EndsWith("/executions/export")) return ("export", "导出执行记录", false);
+        if (path.EndsWith("/jobs/export")) return ("edit", "导出任务", false);
+        if (path.EndsWith("/jobs/import-preview")) return ("edit", "预览导入", false);
+        if (path.EndsWith("/jobs/import")) return ("edit", "导入任务", false);
+        if (path.EndsWith("/recover")) return ("edit", "从回收站恢复", false);
         if (path.EndsWith("/configuration")) return ("edit", "读取配置", false);
         if (path.EndsWith("/space/baseline")) return http.Request.Method == "GET" ? ("audit", "查看空间基线", true) : ("admin", "空间采样", true);
         if (path.EndsWith("/channels/status")) return ("admin", "调整通知渠道", true);

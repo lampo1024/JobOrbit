@@ -17,6 +17,8 @@ public sealed class AlertChannel
     public string? Recipient { get; set; }
     public int Port { get; set; } = 587;
     public string? JobKey { get; set; }
+    // 仅用于本地路由匹配，负责人不会作为收件地址或请求目标。
+    public string? Owner { get; set; }
     public bool Enabled { get; set; } = true;
     // 宿主停用是最高优先级，面板只能暂停和恢复已获准使用的渠道。
     internal volatile bool Suspended;
@@ -26,6 +28,8 @@ public sealed class AlertChannel
     /// <summary>配置时限制目标格式，避免向不支持的地址误发通知。</summary>
     internal void Validate()
     {
+        if (Owner != null && (string.IsNullOrWhiteSpace(Owner) || Owner.Length > 100 || Owner != Owner.Trim()))
+            throw new ArgumentException("请检查渠道绑定的任务负责人。");
         if (string.IsNullOrWhiteSpace(Name) || Name.Length > 80 || Kind is not ("Webhook" or "WeCom" or "DingTalk" or "Feishu" or "Email"))
             throw new ArgumentException("请检查通知渠道名称和类型。");
         if (Kind == "Email")

@@ -26,6 +26,29 @@ public sealed partial class SchedulerEngine
         return await HistoryStore.QueryAsync(scoped, ct);
     }
 
+    /// <summary>导出当前筛选的全部记录，沿用历史与概览下钻的排序及可见范围。</summary>
+    /// <param name="query">忽略当前页码和每页条数。</param><param name="ct">取消令牌。</param>
+    /// <returns>仅保留可导出的执行摘要，超过上限时整批拒绝，避免误以为导出完整。</returns>
+    public async Task<ExecutionSummary[]> ExportHistoryAsync(ExecutionQuery query, CancellationToken ct = default)
+    {
+        var result = await QueryHistoryAsync(query with
+        {
+            Page = 1, PageSize = ExecutionQuery.ExportLimit, ExportSummary = true, WindowOffset = null
+        }, ct);
+        if (result.Total > ExecutionQuery.ExportLimit)
+            throw new SchedulerValidationException($"共 {result.Total} 条，单次最多导出 {ExecutionQuery.ExportLimit} 条，请缩小筛选范围。");
+        if (result.Total != result.Items.Count)
+            throw new SchedulerValidationException("导出期间记录发生变化，请刷新后重试。");
+        // 即使存储实现返回了完整对象，也只按字段白名单生成导出数据。
+        if (SchedulerAccess.Current is { Global: false })
+        {
+            var visible = (await ListJobsAsync(ct)).Select(j => j.Id).ToHashSet();
+            if (result.Items.Any(e => !visible.Contains(e.JobId))) throw new SchedulerAccessDeniedException();
+        }
+        return result.Items.Select(e => new ExecutionSummary(e.Id, e.JobId, e.Snapshot.Key, e.TriggerId,
+            e.Status.ToString(), e.Attempt, e.CreatedAtUtc, e.ScheduledAtUtc, e.StartedAtUtc, e.CompletedAtUtc, e.DurationMs)).ToArray();
+    }
+
     // 历史和任务量同时检查当前任务归属与执行快照分组，避免跨组迁移后泄露旧记录。
     private async Task<ExecutionQuery> HistoryScopeAsync(ExecutionQuery query, CancellationToken ct)
     {

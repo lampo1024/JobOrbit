@@ -1,7 +1,17 @@
 <script setup lang="ts">
 import type { AttemptReport } from '../../shared/models'
 import { dateTime } from '../../shared/display'
-defineProps<{ report: AttemptReport }>()
+import { computed } from 'vue'
+const props = defineProps<{ report: AttemptReport; keyword: string; level: string }>()
+// 按原始行序号保留日志定位，关键字作为普通文本处理，模板负责转义。
+const lines = computed(() => {
+  const term = props.keyword.trim().toLowerCase()
+  return props.report.logs.flatMap((entry, index) => {
+    const at = term ? entry.message.toLowerCase().indexOf(term) : 0
+    if ((props.level && entry.level !== props.level) || at < 0) return []
+    return [{ ...entry, index, at, end: at + term.length }]
+  })
+})
 </script>
 <template>
   <div class="journal">
@@ -15,10 +25,14 @@ defineProps<{ report: AttemptReport }>()
     >
       <div :style="{ width: report.progress + '%' }" />
     </div>
-    <strong v-if="report.logs.length">过程日志</strong>
-    <div v-for="(log, index) in report.logs" :key="index" class="line">
-      <small>{{ dateTime(log.atUtc) }} · {{ log.level }}</small>
-      <p>{{ log.message }}</p>
+    <strong v-if="lines.length">过程日志</strong>
+    <div v-for="log in lines" :key="log.index" class="line">
+      <small>#{{ log.index + 1 }} · {{ dateTime(log.atUtc) }} · {{ log.level }}</small>
+      <p>
+        {{ log.message.slice(0, log.at) }}
+        <mark v-if="log.end > log.at">{{ log.message.slice(log.at, log.end) }}</mark>
+        {{ log.message.slice(log.end) }}
+      </p>
     </div>
   </div>
 </template>

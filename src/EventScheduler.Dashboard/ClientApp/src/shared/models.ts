@@ -53,6 +53,9 @@ export interface JobDefinition {
   handlerKey: string
   name?: string | null
   group: string
+  tags?: string[]
+  owner?: string | null
+  priority?: number
   payloadJson?: string | null
   concurrency: EnumValue
   maxConcurrency: number
@@ -142,6 +145,10 @@ export interface ExecutionPage {
 }
 /** 由宿主的 AttemptRecord 序列化，单次尝试的结果枚举与整次执行状态不同。 */
 export interface ExecutionAttempt {
+  plannedAtUtc?: string | null
+  enqueuedAtUtc?: string | null
+  traceId?: string | null
+  stackTrace?: string | null
   report?: AttemptReport | null
   number: number
   startedAtUtc: string

@@ -22,7 +22,13 @@ public sealed record JobAlerts(bool Enabled = true, int AfterFailures = 1, int N
 public sealed record JobDefinition(string Key, string HandlerKey,
     string? Name = null, string Group = "default", string? PayloadJson = null,
     ConcurrencyPolicy Concurrency = ConcurrencyPolicy.DisallowConcurrent,
-    int MaxConcurrency = 1, int TimeoutSeconds = 1800, RetryPolicy? Retry = null, JobAlerts? Alerts = null);
+    int MaxConcurrency = 1, int TimeoutSeconds = 1800, RetryPolicy? Retry = null, JobAlerts? Alerts = null)
+{
+    // 保持原构造签名，旧版本存储的任务和重放快照默认没有归属信息，优先级相同。
+    public ImmutableList<string> Tags { get; init; } = [];
+    public string? Owner { get; init; }
+    public int Priority { get; init; }
+}
 
 /// <summary>所有绝对时间内部归一化为 UTC；Cron 的时区只参与规则计算。</summary>
 public sealed record TriggerDefinition(TriggerKind Kind,
@@ -55,6 +61,11 @@ public sealed record AttemptRecord(int Number, DateTimeOffset StartedAtUtc, Date
     // 结构化字段随尝试保存，聚合无需解析可能含敏感信息的异常或响应正文。
     public string? FailureKind { get; init; }
     public int? HttpStatusCode { get; init; }
+    // 派发时间沿用 StartedAtUtc。旧记录不推测入队时间，避免把重试休眠算入排队。
+    public DateTimeOffset? EnqueuedAtUtc { get; init; }
+    public DateTimeOffset? PlannedAtUtc { get; init; }
+    public string? TraceId { get; init; }
+    public string? StackTrace { get; init; }
 }
 
 /// <summary>执行快照：修改任务不改变已接受执行的处理器、参数、重试及超时设置。</summary>
@@ -67,6 +78,8 @@ public sealed record ExecutionRecord(Guid Id, Guid JobId, Guid? TriggerId, long 
 {
     // 仅查询运行中的执行详情时附加实时报告；终态报告归入各次尝试。
     public AttemptReport? LiveReport { get; init; }
+    public DateTimeOffset? EnqueuedAtUtc { get; init; }
+    public DateTimeOffset? AttemptDueAtUtc { get; init; }
     // 补跑批次约束随执行快照持久化，重启或跨重试后继续按相同顺序派发。
     public Guid? WorkflowId { get; init; }
     public string? NodeKey { get; init; }

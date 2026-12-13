@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, onDeactivated } from 'vue'
 import { causeLabels, filterLabels, type AnalysisFilter } from '../overview/analysis'
-import { dateTime } from '../../shared/display'
-import { ArrowLeft, BellRing, ListFilter, X } from '@lucide/vue'
+import { dateTime, errorMessage } from '../../shared/display'
+import { downloadJson } from '../../shared/download'
+import { ArrowLeft, BellRing, Download, ListFilter, X } from '@lucide/vue'
 import { useFilterSearch } from '../../shared/useFilterSearch'
 import { api, loadExecutionWindow } from '../../shared/api'
 import { compact, mergeRows } from '../../shared/liveUpdates'
@@ -99,6 +100,24 @@ const analysisName = computed(() => {
     .join(' · ')
 })
 const listKey = ref('')
+const exporting = ref(false),
+  exported = ref(''),
+  exportError = ref('')
+async function exportHistory() {
+  if (exporting.value) return
+  exporting.value = true
+  exportError.value = exported.value = ''
+  try {
+    const params = queryParams()
+    const rows = await api<unknown[]>('executions/export?' + params, 'POST')
+    downloadJson('scheduler-executions.json', rows)
+    exported.value = '已导出 ' + rows.length + ' 条'
+  } catch (e) {
+    exportError.value = errorMessage(e)
+  } finally {
+    exporting.value = false
+  }
+}
 const page = ref(1),
   pageSize = ref(15)
 const result = shallowRef<ExecutionPage>({ page: 1, total: 0, pageSize: 15, items: [] })
@@ -135,6 +154,10 @@ const {
   if (invalid.value || durationError.value) return
   if (live) snapshot.value = await api('snapshot')
   else rules.value = await api<Trigger[]>('triggers')
+  await loadPage()
+})
+// 列表与导出共享构造函数，保持概览下钻、日期和组合筛选完全一致。
+function queryParams() {
   const params = new URLSearchParams({
     compact: 'true',
     page: String(page.value),
@@ -163,6 +186,10 @@ const {
     )
   if (to)
     params.set('toUtc', new Date(to.getFullYear(), to.getMonth(), to.getDate() + 1).toISOString())
+  return params
+}
+async function loadPage() {
+  const params = queryParams()
   result.value = await loadExecutionWindow(params)
   page.value = result.value.page
   // 查询条件或页码变动后回到首行，原条件刷新以及 KeepAlive 切换继续保留滚动位置。
@@ -171,7 +198,7 @@ const {
   checked.value = checked.value.filter((id) => result.value.items.some((e) => e.id === id))
   listKey.value = params.toString()
   if (!result.value.items.some((e) => e.id === selected.value)) selected.value = ''
-})
+}
 useDashboardChange(({ triggers, executions, history }) => {
   if (!live) rules.value = mergeRows(rules.value, triggers)
   const current = result.value
@@ -225,6 +252,16 @@ onDeactivated(() => {
 <template>
   <div class="es-page es-history">
     <PageHeading :title="label">
+      <span v-if="exported" role="status">{{ exported }}</span>
+      <UiButton
+        v-if="can('export')"
+        :icon="Download"
+        :loading="exporting"
+        :disabled="busy || invalid || !!durationError"
+        @click="exportHistory"
+      >
+        导出记录
+      </UiButton>
       <UiButton
         v-if="!live && !failures && allows('audit') && access?.global"
         @click="audit = true"
@@ -359,6 +396,7 @@ onDeactivated(() => {
             </div>
           </template>
         </div>
+        <span v-if="exportError" role="alert">{{ exportError }}</span>
         <span v-if="durationError" role="alert">{{ durationError }}</span>
         <span v-if="invalid" role="alert">结束日期不能早于开始日期</span>
         <div v-if="live && snapshot" class="capacity">

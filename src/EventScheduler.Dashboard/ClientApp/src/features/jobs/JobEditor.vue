@@ -60,7 +60,10 @@ const handlerOptions = computed(() =>
   })),
 )
 // 重试策略也需要独立副本，取消编辑时不能改变缓存列表的快照。
+const tags = ref(existing?.tags?.join('，') ?? '')
 const model = reactive({
+  owner: existing?.owner ?? '',
+  priority: existing?.priority ?? 0,
   key: props.source ? '' : (existing?.key ?? ''),
   name: props.source
     ? ((existing?.name || existing?.key) + ' 副本').slice(0, 200)
@@ -156,6 +159,11 @@ async function submit() {
   }
   const definition: JobDefinition = {
     ...model,
+    owner: model.owner.trim() || null,
+    tags: tags.value
+      .split(/[,，]/)
+      .map((tag) => tag.trim())
+      .filter(Boolean),
     payloadJson,
     alerts:
       alertMode.value === 'inherit'
@@ -212,6 +220,20 @@ async function submit() {
       </UiField>
       <UiField label="处理器" required>
         <UiSelect v-model="model.handlerKey" label="处理器" :options="handlerOptions" />
+      </UiField>
+      <UiField label="负责人">
+        <UiInput v-model="model.owner" label="负责人" placeholder="姓名或账号" :max-length="100" />
+      </UiField>
+      <UiField class="tag-field" label="标签">
+        <UiInput
+          v-model="tags"
+          label="标签"
+          placeholder="多个标签用逗号分隔，最多 20 个"
+          :max-length="660"
+        />
+      </UiField>
+      <UiField label="优先级（越高越先）">
+        <UiNumber v-model="model.priority" :min="0" :max="10" label="优先级" />
       </UiField>
     </div>
     <UiTabs v-model="section" label="任务配置" :items="sections">
@@ -362,6 +384,11 @@ async function submit() {
 .job-fields {
   grid-template-columns: 1.1fr 1.1fr 0.8fr 1fr;
   margin-bottom: 12px;
+}
+@media (min-width: 821px) {
+  .tag-field {
+    grid-column: span 2;
+  }
 }
 .policy-fields.limited {
   grid-template-columns: repeat(4, minmax(0, 1fr));

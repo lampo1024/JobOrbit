@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, onDeactivated, watch } from 'vue'
-import { Plus, Play, Eye } from '@lucide/vue'
+import { Plus, Play, Eye, Upload, Download, Trash2 } from '@lucide/vue'
+import JobImport from './JobImport.vue'
+import { downloadJson } from '../../shared/download'
 import { usePage } from '../../shared/dashboard'
 import { api } from '../../shared/api'
 import { concurrencyPolicies, jobStatuses, type Job } from '../../shared/models'
@@ -12,6 +14,7 @@ import BatchRunButton from '../../shared/components/BatchRunButton.vue'
 import type { Execution } from '../../shared/models'
 import {
   executionState,
+  errorMessage,
   dateTime,
   jobState,
   policyLabel,
@@ -28,6 +31,7 @@ import JobIdentity from '../../shared/components/JobIdentity.vue'
 import RecordActions from '../../shared/components/RecordActions.vue'
 import UiCheck from '../../shared/components/UiCheck.vue'
 import JobDetails from './JobDetails.vue'
+import JobVersions from './JobVersions.vue'
 import RunDialog from './RunDialog.vue'
 import JobEditor from './JobEditor.vue'
 import EventPublisher from './EventPublisher.vue'
@@ -65,6 +69,8 @@ const { jobs, snapshot, busy, readOnly, confirmAction, refreshTable, error, can,
 )
 const {
   query,
+  tag,
+  tags,
   filters,
   filtered,
   searched,
@@ -77,9 +83,32 @@ const {
   resetFilters,
 } = useJobFilters(jobs)
 const current = computed(() => jobs.value.find((j) => j.id === details.value))
+const versionId = ref('')
+const versionJob = computed(() => jobs.value.find((j) => j.id === versionId.value))
+const importing = ref(false),
+  exporting = ref(false)
+async function exportJobs() {
+  if (exporting.value) return
+  exporting.value = true
+  try {
+    const data = await api('jobs/export', 'POST', { ids: checked.value.slice() })
+    downloadJson('scheduler-jobs.json', data)
+  } catch (e) {
+    error.value = errorMessage(e)
+  } finally {
+    exporting.value = false
+  }
+}
+function recycle() {
+  const deleted = state.value === 'Deleted'
+  resetFilters()
+  if (!deleted) state.value = 'Deleted'
+}
 let editTicket = 0
 onDeactivated(() => {
   ++editTicket
+  importing.value = false
+  versionId.value = ''
   last.value = undefined
   details.value = ''
   running.value = undefined
@@ -92,13 +121,13 @@ watch(filtered, (list) => {
   checked.value = checked.value.filter((id) => visible.has(id))
 })
 const columns = computed(() => [
-  ...(readOnly.value ? [] : [{ key: 'select', label: '选择', width: 56 }]),
-  { key: 'job', label: '任务名称', minWidth: 190 },
+  ...(readOnly.value ? [] : [{ key: 'select', label: '选择', width: 46 }]),
+  { key: 'job', label: '任务名称 / 版本', minWidth: 198 },
   ...filterColumns.value,
-  { key: 'schedule', label: '触发器 / 下次执行', minWidth: 176 },
-  { key: 'last', label: '最近结果', minWidth: 164 },
-  { key: 'rate', label: '成功率', width: 86 },
-  { key: 'actions', label: '操作', width: readOnly.value ? 105 : 140 },
+  { key: 'schedule', label: '触发器 / 下次执行', minWidth: 132 },
+  { key: 'last', label: '最近结果', minWidth: 131 },
+  { key: 'rate', label: '成功率', width: 72 },
+  { key: 'actions', label: '操作', width: readOnly.value ? 82 : 112, fixed: 'right' as const },
 ])
 function batch(status: number) {
   const ids = checked.value.slice()
@@ -116,7 +145,7 @@ function batch(status: number) {
       ' 个任务吗？' +
       names.slice(0, 5).join('、') +
       (ids.length > 5 ? ' 等。' : '。') +
-      (status === 2 ? '删除后无法恢复。' : ''),
+      (status === 2 ? '可从回收站恢复。' : ''),
     submit: async () => {
       await api('jobs/batch-status', 'POST', { ids, status })
       checked.value = []
@@ -154,6 +183,12 @@ function copy(job: Job) {
 <template>
   <div class="es-page">
     <PageHeading title="任务管理">
+      <UiButton :variant="state === 'Deleted' ? 'text' : 'default'" :icon="Trash2" @click="recycle">
+        {{ state === 'Deleted' ? '退出回收站' : '回收站' }}
+      </UiButton>
+      <UiButton v-if="can('edit')" :icon="Upload" :disabled="busy" @click="importing = true">
+        导入
+      </UiButton>
       <UiButton
         v-if="can('edit')"
         variant="primary"
@@ -164,15 +199,21 @@ function copy(job: Job) {
         新建任务
       </UiButton>
     </PageHeading>
-    <UiTablePanel title="任务列表" :count="filtered.length" @reset="resetList">
+    <JobImport v-if="importing" @close="importing = false" />
+    <UiTablePanel
+      :title="state === 'Deleted' ? '回收站' : '任务列表'"
+      :count="filtered.length"
+      @reset="resetList"
+    >
       <template #filters>
-        <UiInput
-          v-model="query"
-          label="搜索任务"
-          placeholder="搜索名称、标识、分组或处理器"
-          search
-        />
+        <UiInput v-model="query" label="搜索任务" placeholder="搜索任务、负责人或处理器" search />
         <UiSelect v-model="state" label="任务状态" :options="statusOptions(jobStatuses)" />
+        <UiSelect
+          v-model="tag"
+          label="任务标签"
+          searchable
+          :options="[{ label: '全部标签', value: '' }, ...tags]"
+        />
         <div class="small-filters">
           <UiSelect
             v-model="group"
@@ -203,6 +244,16 @@ function copy(job: Job) {
       <div v-if="checked.length" class="es-filters">
         <BatchRunButton v-if="can('execute')" :items="batchItems" @done="checked = []" />
         <strong>已选 {{ checked.length }} / 100</strong>
+        <UiButton
+          v-if="can('edit')"
+          variant="text"
+          :icon="Download"
+          :loading="exporting"
+          :disabled="busy"
+          @click="exportJobs"
+        >
+          导出 JSON
+        </UiButton>
         <UiButton v-if="can('edit')" variant="text" :disabled="busy" @click="batch(1)">
           批量暂停
         </UiButton>
@@ -217,11 +268,11 @@ function copy(job: Job) {
       <UiTable
         v-model:filters="filters"
         :rows="searched"
-        :filter-search="query"
+        :filter-search="JSON.stringify([query, tag])"
         :columns="columns"
         :selected="selected"
         paginate
-        :min-width="readOnly ? 1125 : 1228"
+        :min-width="readOnly ? 976 : 1052"
         empty="没有符合条件的任务"
         @select="selected = $event.id"
       >
@@ -240,7 +291,16 @@ function copy(job: Job) {
           </div>
         </template>
         <template #job="{ row }">
-          <JobIdentity :job="row.definition" :running="snapshot?.runningByJob?.[row.id]" />
+          <div class="job-version">
+            <JobIdentity :job="row.definition" :running="snapshot?.runningByJob?.[row.id]" />
+            <UiButton
+              variant="text"
+              :label="'版本历史 · ' + row.definition.key"
+              @click.stop="versionId = row.id"
+            >
+              v{{ row.version }}
+            </UiButton>
+          </div>
         </template>
         <template #group="{ row }">{{ row.definition.group }}</template>
         <template #handler="{ row }">{{ row.definition.handlerKey }}</template>
@@ -281,9 +341,9 @@ function copy(job: Job) {
             <strong>
               <UiAnimatedNumber :value="successRate(row.id)" :precision="2" suffix="%" />
             </strong>
-            <small>
+            <small :data-es-tooltip="period + ' · ' + (stats.get(row.id)?.total ?? 0) + ' 次终态'">
               <UiAnimatedNumber :value="stats.get(row.id)?.total ?? 0" />
-              次终态
+              次
             </small>
           </div>
         </template>
@@ -300,9 +360,11 @@ function copy(job: Job) {
             />
             <RecordActions
               type="jobs"
+              :version="row.version"
               :id="row.id"
               :state="jobState(row.status)"
               :name="row.definition.name || row.definition.key"
+              @versions="versionId = row.id"
               @edit="openEditor(row)"
               @copy="copy(row)"
             />
@@ -312,6 +374,7 @@ function copy(job: Job) {
     </UiTablePanel>
     <EventPublisher v-if="can('execute') && access?.global" />
     <ExecutionDetails v-if="last" :record="last" @close="last = undefined" />
+    <JobVersions v-if="versionJob" :job="versionJob" @close="versionId = ''" />
     <JobDetails
       v-if="current"
       :statistics="stats.get(current.id)"
@@ -341,6 +404,59 @@ function copy(job: Job) {
   </div>
 </template>
 <style scoped>
+.filter-panel :deep(.panel-filters) {
+  grid-template-columns: minmax(0, 1fr) 112px 120px minmax(240px, 1fr);
+}
+@container list-panel (max-width: 790px) {
+  .filter-panel :deep(.panel-filters) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .filter-panel :deep(.panel-filters .es-date) {
+    grid-column: auto;
+  }
+}
+@container list-panel (max-width: 620px) {
+  .filter-panel :deep(.panel-filters .es-date),
+  .filter-panel :deep(.panel-filters .es-input) {
+    grid-column: 1/-1;
+  }
+}
+@container list-panel (max-width: 1250px) {
+  .filter-panel :deep(.es-table.hys-ui-table :is(td, th)) {
+    padding-inline: 6px;
+  }
+  .filter-panel :deep(.es-table.hys-ui-table :is(td, th):first-child) {
+    padding-left: 12px;
+  }
+  .filter-panel :deep(.es-identity) {
+    gap: 5px;
+  }
+  .filter-panel :deep(.es-job-icon) {
+    width: 24px;
+    height: 24px;
+    flex-shrink: 0;
+  }
+  .filter-panel :deep(.es-identity strong) {
+    font-size: 12px;
+  }
+  .filter-panel .pair small {
+    font-size: 11px;
+  }
+}
+.job-version {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+.job-version :deep(.es-button) {
+  height: 23px;
+  min-height: 0;
+  padding: 0 6px;
+  background: var(--tint);
+  font-size: 12px;
+  border-radius: 6px;
+}
 .pair {
   display: grid;
   gap: 2px;

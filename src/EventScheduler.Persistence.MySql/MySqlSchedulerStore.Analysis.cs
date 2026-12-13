@@ -72,7 +72,7 @@ public sealed partial class MySqlSchedulerStore : IExecutionAnalysisStore
             cmd.Parameters.AddWithValue(names[i], keys[i].ToString("N"));
         }
         filters.Add("id IN (" + string.Join(",", names) + ")");
-        cmd.CommandText = "SELECT document FROM es_executions WHERE " + string.Join(" AND ", filters);
+        cmd.CommandText = "SELECT " + HistoryDocument(scope) + " FROM es_executions WHERE " + string.Join(" AND ", filters);
         var rows = new Dictionary<Guid, ExecutionRecord>();
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))

@@ -36,7 +36,12 @@ public sealed record SchedulerAccess(string Actor, string[] Groups, string[] Per
 public sealed class SchedulerAccessDeniedException : Exception;
 
 /// <summary>配置历史仅暴露脱敏副本，回滚使用受保护的服务端原件。</summary>
-public sealed record JobRevision(Guid Id, long? Version, DateTimeOffset AtUtc, string Actor, JobDefinition Definition, bool ParametersChanged, int ParameterSet);
+public sealed record JobRevision(Guid Id, long? Version, DateTimeOffset AtUtc, string Actor, JobDefinition Definition, bool ParametersChanged, int ParameterSet)
+{
+    public string Action { get; init; } = "";
+    public long CurrentVersion { get; init; }
+    public long? OlderThan { get; init; }
+}
 
 /// <summary>触发器版本只返回可展示的规则，自定义配置使用本次查询内的编号对比。</summary>
 public sealed record TriggerRevision(Guid Id, long? Version, DateTimeOffset AtUtc, string Actor, TriggerDefinition Definition, int ParameterSet);
@@ -60,7 +65,10 @@ public sealed partial class SchedulerEngine
         return row;
     }
 
-    private StoreChange CaptureChanges(StoreChange change)
+    // 仅在接管旧存储后首次变更时补存旧定义，后续版本已经随上一次提交保存。
+    private readonly HashSet<Guid> _versionedJobs = [];
+
+    private StoreChange CaptureChanges(StoreChange change, long? restoredFrom)
     {
         if (_store is not IManagementHistory || _configKeys is null ||
             (change.Jobs == null && change.Triggers == null)) return change;
@@ -70,17 +78,16 @@ public sealed partial class SchedulerEngine
         foreach (var job in change.Jobs ?? [])
         {
             var old = _jobs.GetValueOrDefault(job.Id);
-            if (old?.Definition != job.Definition)
-            {
-                var protector = _configKeys.CreateProtector(job.Id.ToString("N"));
-                if (old != null)
-                    entries.Add(new(Guid.NewGuid(), Now, actor, "修改前", job.Id, true, Version: old.Version,
-                        ProtectedConfig: protector.Protect(JsonSerializer.Serialize(old.Definition))));
-                entries.Add(new(Guid.NewGuid(), Now, actor, old == null ? "创建任务" : "修改任务", job.Id, true,
-                    Version: job.Version, ProtectedConfig: protector.Protect(JsonSerializer.Serialize(job.Definition))));
-            }
-            else if (old.Status != job.Status)
-                entries.Add(new(Guid.NewGuid(), Now, actor, "任务状态 " + job.Status, job.Id, true, job.PauseReason, job.Version));
+            var protector = _configKeys.CreateProtector(job.Id.ToString("N"));
+            if (_versionedJobs.Add(job.Id) && old != null)
+                entries.Add(new(Guid.NewGuid(), old.UpdatedAtUtc, "system", "修改前", job.Id, true, Version: old.Version,
+                    ProtectedConfig: protector.Protect(JsonSerializer.Serialize(old.Definition))));
+            // 版本号也随状态变更递增。保存同一份定义便于连续比对，但回滚绝不改变启停状态。
+            var action = restoredFrom.HasValue ? $"回滚自 v{restoredFrom}" : old == null ? "创建任务" :
+                old.Status == JobStatus.Deleted ? "从回收站恢复" : old.Status == job.Status ? "修改任务" :
+                job.Status switch { JobStatus.Active => "启用任务", JobStatus.Deleted => "移入回收站", _ => "暂停任务" };
+            entries.Add(new(Guid.NewGuid(), Now, actor, action, job.Id, true, job.PauseReason, job.Version,
+                protector.Protect(JsonSerializer.Serialize(job.Definition))));
         }
         foreach (var rule in change.Triggers ?? [])
         {
@@ -135,23 +142,34 @@ public sealed partial class SchedulerEngine
             return true;
         }, CancellationToken.None);
 
-    /// <summary>读取脱敏历史，配置原件仅在确认回滚后解密使用。</summary>
-    /// <param name="jobId">目标任务。</param><param name="ct">取消令牌。</param><returns>按版本倒序的配置。</returns>
-    public async Task<JobRevision[]> RevisionsAsync(Guid jobId, CancellationToken ct)
+    /// <summary>按版本倒序返回已授权配置，历史参数只在服务端按内容分组。</summary>
+    /// <param name="jobId">目标任务。</param><param name="ct">取消令牌。</param>
+    /// <param name="beforeVersion">更早版本的排他上界。</param><returns>当前版本及一页脱敏历史。</returns>
+    public async Task<JobRevision[]> RevisionsAsync(Guid jobId, CancellationToken ct, long? beforeVersion = null)
     {
         var job = await SendAsync<JobRecord>(s => ValueTask.FromResult(s.GetJob(jobId)), ct);
-        if (_store is not IManagementHistory history) return [];
-        var rows = await history.ReadManagementAsync(new(Target: jobId, Revisions: true), ct);
+        if (_store is not IManagementHistory history || _configKeys == null) return [];
+        var rows = await history.ReadManagementAsync(new(Target: jobId, Revisions: true) { BeforeVersion = beforeVersion }, ct);
+        var current = await SendAsync<JobRecord>(s => ValueTask.FromResult(s.GetJob(jobId)), ct);
+        if (job.Version != current.Version) throw new SchedulerValidationException("任务已更新，请刷新版本历史。");
         var list = new List<JobRevision>();
-        var parameters = new List<string?>();
-        foreach (var group in rows.GroupBy(x => x.Version))
+        var parameters = new List<string?> { job.Definition.PayloadJson };
+        // 旧库没有当前快照，或正在浏览更早一页时，仍提供当前配置作为比较基准。
+        if (rows.All(x => x.Version != job.Version))
+            list.Add(new(Guid.Empty, job.Version, job.UpdatedAtUtc, "—", job.Definition with { PayloadJson = null }, false, 1)
+                { Action = "当前配置", CurrentVersion = job.Version });
+        foreach (var group in rows.GroupBy(x => x.Version).OrderByDescending(g => g.Key))
         {
             var entry = group.FirstOrDefault(r => r.Action != "修改前") ?? group.First();
             var d = ReadDefinition(entry, jobId);
             if (SchedulerAccess.Current?.Contains(d.Group) == false) continue;
             if (!parameters.Contains(d.PayloadJson)) parameters.Add(d.PayloadJson);
-            list.Add(new(entry.Id, entry.Version, entry.AtUtc, entry.Actor, d with { PayloadJson = null }, d.PayloadJson != job.Definition.PayloadJson, parameters.IndexOf(d.PayloadJson) + 1));
+            list.Add(new(entry.Id, entry.Version, entry.AtUtc, entry.Actor, d with { PayloadJson = null },
+                d.PayloadJson != job.Definition.PayloadJson, parameters.IndexOf(d.PayloadJson) + 1)
+                { Action = entry.Action, CurrentVersion = job.Version });
         }
+        if (rows.Length == 100 && list.Count > 0 && rows.Min(x => x.Version) is > 1 and var cursor)
+            list[0] = list[0] with { OlderThan = cursor };
         return list.ToArray();
     }
 
@@ -194,9 +212,14 @@ public sealed partial class SchedulerEngine
     /// <param name="expectedVersion">当前表单版本。</param><param name="ct">取消令牌。</param><returns>新版本号。</returns>
     public async Task<long> RestoreAsync(Guid id, Guid entryId, long expectedVersion, CancellationToken ct)
     {
-        if (_store is not IManagementHistory history) throw new SchedulerValidationException("当前存储不支持版本回滚。");
+        if (_store is not IManagementHistory history || _configKeys == null) throw new SchedulerValidationException("当前存储不支持版本回滚。");
+        await SendAsync<JobRecord>(s => ValueTask.FromResult(s.ExistingJob(id)), ct);
         var entry = (await history.ReadManagementAsync(new(Target: id, EntryId: entryId, Revisions: true), ct)).SingleOrDefault()
             ?? throw new SchedulerValidationException("找不到该配置版本。");
-        return (await UpdateJobCheckedAsync(id, ReadDefinition(entry, id), expectedVersion, ct)).Version;
+        if (entry.Version == null || entry.Version >= expectedVersion)
+            throw new SchedulerValidationException("请选取早于当前版本的历史配置。");
+        var definition = ReadDefinition(entry, id);
+        return await SendAsync<long>(async s =>
+            (await s.SaveDefinitionAsync(id, definition, expectedVersion, entry.Version)).Version, ct);
     }
 }

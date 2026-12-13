@@ -1,21 +1,35 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { HysContextMenuItem } from 'hys-ui'
-import { Pencil, Pause, Play, Trash2, Timer, History, Copy } from '@lucide/vue'
+import { Pencil, Pause, Play, Trash2, Timer, History, Copy, Undo2, GitBranch } from '@lucide/vue'
 import { useDashboard } from '../dashboard'
 import { api } from '../api'
 import UiActionMenu from './UiActionMenu.vue'
 import UiButton from './UiButton.vue'
-const props = defineProps<{ type: 'jobs' | 'triggers'; id: string; state: string; name: string }>()
-const emit = defineEmits<{ edit: []; copy: [] }>()
+const props = defineProps<{
+  type: 'jobs' | 'triggers'
+  id: string
+  state: string
+  name: string
+  version?: number
+}>()
+const emit = defineEmits<{ edit: []; copy: []; versions: [] }>()
 const { busy, confirmAction, readOnly, navigate, can } = useDashboard()
-// 只读用户仍可查看规则和历史。删除任务后只保留历史入口。
+function recover() {
+  confirmAction({
+    title: '从回收站恢复任务',
+    action: '恢复为暂停',
+    message: '确认恢复「' + props.name + '」吗？任务与关联触发器将保持暂停，请核对规则后分别启用。',
+    submit: () => api('jobs/' + props.id + '/recover?expectedVersion=' + props.version, 'POST'),
+  })
+}
 const actions = computed<HysContextMenuItem[]>(() => {
   const items: HysContextMenuItem[] = []
   if (can('edit')) items.push({ label: '编辑任务', value: 'edit', icon: Pencil })
   items.push(
     { label: '触发器', value: 'triggers', icon: Timer },
     { label: '执行历史', value: 'history', icon: History },
+    { label: '版本历史', value: 'versions', icon: GitBranch },
   )
   if (can('edit')) {
     items.push({ label: '复制任务', value: 'copy', icon: Copy }, { type: 'divider', label: '' })
@@ -34,6 +48,7 @@ function select(value: string) {
     navigate(value, { jobId: props.id })
     return
   }
+  if (value === 'versions') return emit('versions')
   if (readOnly.value) return
   switch (value) {
     case 'edit':
@@ -56,7 +71,12 @@ function select(value: string) {
 function change(status: number) {
   const action = ['恢复', '暂停', '删除'][status]
   const title = action + (props.type === 'jobs' ? '任务' : '触发器')
-  const extra = status === 2 ? '删除后无法恢复。' : ''
+  const extra =
+    status === 2
+      ? props.type === 'jobs'
+        ? '可从回收站恢复，标识仍保留。'
+        : '删除后无法恢复。'
+      : ''
   confirmAction({
     title,
     action,
@@ -68,6 +88,14 @@ function change(status: number) {
 </script>
 <template>
   <template v-if="type === 'jobs'">
+    <UiButton
+      v-if="state === 'Deleted' && can('edit')"
+      label="从回收站恢复"
+      :icon="Undo2"
+      variant="text"
+      :disabled="busy"
+      @click="recover"
+    />
     <UiButton
       v-if="state === 'Deleted'"
       label="执行历史"

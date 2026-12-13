@@ -130,6 +130,12 @@ public sealed partial class ConfigurationAndDashboardTests
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "jobs/" + a.Id + "/run-plan", new RunPlan(Guid.NewGuid(), ReplayId: hidden))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "jobs/" + a.Id + "/run-plan", new RunPlan(Guid.NewGuid(), FromDate: new(2025, 1, 1), ToDate: new(2025, 1, 1)))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "jobs/" + a.Id + "/configuration")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "jobs/export", new { ids = new[] { a.Id } })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync(root + "executions/export", null)).StatusCode);
+        var revisions = await client.GetFromJsonAsync<JobRevision[]>(root + "jobs/" + a.Id + "/versions");
+        Assert.Null(Assert.Single(revisions!).Definition.PayloadJson);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "jobs/" + a.Id + "/restore",
+            new { entryId = revisions![0].Id, expectedVersion = 1 })).StatusCode);
         client.DefaultRequestHeaders.Remove("X-Test-Group");
         var masked = await client.GetFromJsonAsync<JobRecord[]>(root + "jobs");
         Assert.Contains("***", masked!.Single(j => j.Id == a.Id).Definition.PayloadJson);
@@ -147,6 +153,11 @@ public sealed partial class ConfigurationAndDashboardTests
         Assert.Equal(2, versions.Length);
         Assert.All(versions, r => Assert.Null(r.Definition.PayloadJson));
         Assert.Equal(3, await engine.RestoreAsync(a.Id, versions[^1].Id, edited.Version, default));
+        var previous = await client.GetFromJsonAsync<JobRevision[]>(root + "jobs/" + a.Id + "/versions?beforeVersion=2");
+        Assert.Equal(new long?[] { 3, 1 }, previous!.Select(x => x.Version));
+        var summaries = await (await client.PostAsync(root + "executions/export?jobId=" + a.Id, null))
+            .Content.ReadFromJsonAsync<ExecutionSummary[]>();
+        Assert.Equal(a.Id, Assert.Single(summaries!).JobId);
     }
 
     [Fact]

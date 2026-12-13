@@ -23,6 +23,30 @@ public sealed class HttpJobTests
         Assert.Throws<ArgumentException>(() => builder.AddHttpJob("file:///data"));
     }
 
+    /// <summary>导出保留动态变量和宿主凭据别名，去掉查询中的密钥、请求头及正文。</summary>
+    /// <returns>验证导出配置可以作为暂停任务提交预览。</returns>
+    [Fact]
+    public async Task HttpTransferPreservesVariablesWithoutCredentials()
+    {
+        using var host = await StartScheduler("https://example.org");
+        var engine = host.Services.GetRequiredService<SchedulerEngine>();
+        const string payload = """
+            {"url":"https://example.org/${jobKey}?token=sensitive-query&date=${today}","method":"POST",
+             "credential":"orders","authType":"Bearer","headers":{"X-Custom":"sensitive-header"},
+             "body":{"info":"sensitive-body"}}
+            """;
+        var job = await engine.RegisterAsync(new("orders", "http", PayloadJson: payload));
+        var package = await engine.ExportJobsAsync([job.Id]);
+        var definition = Assert.Single(package.Jobs).Definition;
+        Assert.DoesNotContain("sensitive-", definition.PayloadJson);
+        Assert.Contains("${today}", definition.PayloadJson);
+        Assert.Contains("${jobKey}", definition.PayloadJson);
+        Assert.Contains("orders", definition.PayloadJson);
+        var preview = await engine.ImportJobsAsync(new(1, [new(definition with { Key = "copy" }, [])]));
+        Assert.Empty(preview.Errors);
+        await host.StopAsync();
+    }
+
     /// <summary>新建和修改使用同一校验，避免到定时执行时才发现无效请求。</summary>
     [Fact]
     public async Task ValidatesBeforeRegistrationAndUpdate()

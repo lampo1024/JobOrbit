@@ -31,8 +31,8 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
     private readonly Dictionary<Guid, RunningSlot> _running = new();
     private readonly Dictionary<Guid, LinkedList<Guid>> _pending = new();
     private readonly Dictionary<Guid, LinkedListNode<Guid>> _pendingNodes = new();
-    private readonly Queue<Guid> _readyJobs = new();
-    private readonly HashSet<Guid> _readyJobSet = new();
+    private readonly LinkedList<Guid> _readyJobs = new();
+    private readonly Dictionary<Guid, long> _readySince = new();
     private readonly Dictionary<Guid, int> _runningByJob = new();
     private readonly Dictionary<Guid, int> _activeByJob = new();
     private readonly Dictionary<Guid, HashSet<Guid>> _triggersByJob = new();
@@ -48,6 +48,7 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
         options.Validate();
         (_store, _options, _clock, _scopes, _log, _registry) = (store, options, clock, scopes, log, registry);
         _configKeys = dataProtection?.CreateProtector("EventScheduler.Management.v1");
+        _freeReserved = options.WorkerGroups.Values.Sum(group => group.ReservedWorkers);
         _calculator = new(customRules);
         _heap = timerQueue;
         _alerts = alerts;
@@ -80,7 +81,7 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
         public void Fail(Exception ex) => Completion.TrySetException(ex);
     }
     private sealed record Completed(WorkItem Item, AttemptOutcome Outcome, string? Error, DateTimeOffset At, bool CanRetry,
-        string? FailureKind, int? HttpStatusCode) : ICommand
+        string? FailureKind, int? HttpStatusCode, string? TraceId, string? StackTrace) : ICommand
     {
         public async ValueTask RunAsync(SchedulerEngine engine) => await engine.CompleteAsync(this);
         public void Fail(Exception ex) { }
@@ -94,7 +95,9 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
     }
     private async Task<T> SendAsync<T>(Func<SchedulerEngine, ValueTask<T>> action, CancellationToken ct)
     {
+        if (_closing) throw new SchedulerValidationException("调度器正在停机，已停止接单。");
         await _ready.Task.WaitAsync(ct);
+        if (_closing) throw new SchedulerValidationException("调度器正在停机，已停止接单。");
         var command = new Command<T>(action);
         await _mailbox.Writer.WriteAsync(command, ct);
         // 一旦进入邮箱，取消仅取消调用方等待，不撤销可能已经提交的操作。
@@ -148,7 +151,8 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
                 }
                 for (var i = 0; i < _options.CommandBatchSize && _mailbox.Reader.TryRead(out var cmd); i++)
                     await cmd.RunAsync(this);
-                for (var i = 0; i < _options.DueBatchSize; i++)
+                // 停机阶段只处理已受理队列和完成回执，不再激活新的定时触发与休眠重试。
+                for (var i = 0; !_closing && i < _options.DueBatchSize; i++)
                 {
                     if (!TryPeek(out var item, out var at) || at > Now) break;
                     _heap.TryDequeue(out _);
@@ -165,7 +169,9 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
                 if (alerts.Length > 0 && _store is IManagementHistory) await CommitAsync(new(Entries: alerts));
                 CompactHeap();
                 if (_mailbox.Reader.TryPeek(out _)) continue;
-                var next = TryPeek(out _, out var due) ? due : DateTimeOffset.MaxValue;
+                if (_closing && _running.Count == 0 && _pendingNodes.Count == 0) _drained.TrySetResult();
+                var next = !_closing && TryPeek(out _, out var due) ? due : DateTimeOffset.MaxValue;
+                if (_rateWakeAt is { } wake && wake < next) next = wake;
                 if (pulse < next) next = pulse;
                 if (_alerts.HasWatch && next > Now.AddMinutes(1)) next = Now.AddMinutes(1);
                 if (next == DateTimeOffset.MaxValue)
@@ -187,6 +193,7 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
         }
         finally
         {
+            _drained.TrySetResult();
             _ready.TrySetException(stopped);
             _mailbox.Writer.TryComplete();
             while (_mailbox.Reader.TryRead(out var cmd)) cmd.Fail(stopped);
@@ -262,6 +269,7 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
         var existed = _active.TryGetValue(e.Id, out var previous);
         if (previous?.Status == ExecutionStatus.Pending && _pendingNodes.Remove(e.Id, out var node))
         {
+            if (previous.Snapshot.Priority > 0) _prioritized--;
             var queue = _pending[e.JobId]; queue.Remove(node);
             if (queue.Count == 0) _pending.Remove(e.JobId);
         }
@@ -276,6 +284,7 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
         if (e.Status == ExecutionStatus.Pending)
         {
             if (!_pending.TryGetValue(e.JobId, out var queue)) _pending[e.JobId] = queue = new();
+            if (e.Snapshot.Priority > 0) _prioritized++;
             _pendingNodes[e.Id] = queue.AddLast(e.Id);
             MarkReady(e.JobId);
         }
@@ -300,9 +309,9 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
             return ValueTask.FromResult(rows.ToArray());
         }, ct);
 
-    private async Task CommitAsync(StoreChange change)
+    private async Task CommitAsync(StoreChange change, long? restoredFrom = null)
     {
-        change = CaptureChanges(change);
+        change = CaptureChanges(change, restoredFrom);
         await _store.CommitAsync(change, _stop);
         // 存储提交成功后才能通知界面。读取命令经同一邮箱串行执行，能看到本次提交的完整状态。
         if (change.Workflow != null)

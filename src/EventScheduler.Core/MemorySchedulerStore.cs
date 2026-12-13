@@ -23,6 +23,7 @@ public sealed partial class MemorySchedulerStore : ISchedulerStore, IManagementH
             (filter.Acknowledged == null || filter.Acknowledged == acknowledged.Contains(e.Id)) &&
             (filter.Target == null || filter.Target == e.Target) && (filter.EntryId == null || filter.EntryId == e.Id) &&
             (!filter.Revisions || e.ProtectedConfig != null) &&
+            (filter.BeforeVersion == null || e.Version < filter.BeforeVersion) &&
             (string.IsNullOrEmpty(filter.Actor) || e.Actor == filter.Actor) &&
             (string.IsNullOrEmpty(filter.Action) || e.Action == filter.Action) &&
             (filter.FromUtc == null || e.AtUtc >= filter.FromUtc) && (filter.ToUtc == null || e.AtUtc < filter.ToUtc)).Take(100)
