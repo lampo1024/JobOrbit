@@ -63,7 +63,11 @@ public sealed record StoreSnapshot(IReadOnlyList<JobRecord> Jobs, IReadOnlyList<
 
 /// <summary>一个变更集必须原子提交；新实体版本为 1，更新时必须校验旧版本。</summary>
 public sealed record StoreChange(IReadOnlyList<JobRecord>? Jobs = null,
-    IReadOnlyList<TriggerRecord>? Triggers = null, IReadOnlyList<ExecutionRecord>? Executions = null, IReadOnlyList<ManagementEntry>? Entries = null, WorkflowRecord? Workflow = null);
+    IReadOnlyList<TriggerRecord>? Triggers = null, IReadOnlyList<ExecutionRecord>? Executions = null, IReadOnlyList<ManagementEntry>? Entries = null, WorkflowRecord? Workflow = null)
+{
+    /// <summary>有变更时与任务版本一并落库，避免重命名后目录和成员不一致。</summary>
+    public ConsoleState? Console { get; init; }
+}
 
 /// <summary>单调度所有者。写入或提交结果不确定时必须抛异常，由宿主停止并从持久化恢复。</summary>
 public interface ISchedulerStore : IAsyncDisposable

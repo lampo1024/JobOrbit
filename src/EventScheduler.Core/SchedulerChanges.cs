@@ -44,8 +44,12 @@ internal sealed class SchedulerChanges
         internal readonly HashSet<Guid> Journals = [];
         internal readonly Dictionary<Guid, WorkflowRecord> Workflows = [];
         internal readonly List<ManagementEntry> Entries = [];
+        internal RuntimeSettings? Settings;
+        internal bool LimitsChanged;
+        internal GroupDirectory? Groups;
         internal bool Reset;
-        internal int Count => Jobs.Count + Triggers.Count + Executions.Count + Journals.Count + Workflows.Count + Entries.Count;
+        internal int Count => Jobs.Count + Triggers.Count + Executions.Count + Journals.Count + Workflows.Count + Entries.Count
+            + (Groups == null ? 0 : 1) + (LimitsChanged ? 1 : 0);
     }
 
     /// <summary>每个连接只保留一批待发送的记录，超出上限时用一次重新同步替代不完整的增量。</summary>
@@ -59,6 +63,8 @@ internal sealed class SchedulerChanges
         private Batch _batch = new();
         internal Guid Id { get; } = Guid.NewGuid();
         internal SchedulerAccess Access { get; } = access;
+        // 仅节点页保持名册基线，离开时释放，按现有 SSE 心跳发送增量。
+        internal SchedulerNode[]? Nodes;
         internal volatile LiveExecutionPage? Page;
         internal volatile string? Analysis;
         internal volatile AnalysisSummary? PreviousAnalysis;

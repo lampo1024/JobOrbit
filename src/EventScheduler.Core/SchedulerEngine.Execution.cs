@@ -47,7 +47,7 @@ public sealed partial class SchedulerEngine
             };
             _running.Add(e.Id, new(source, journal));
             _dispatched++;
-            if (_options.DispatchesPerSecond > 0) _dispatchTimes.Enqueue(_clock.GetTimestamp());
+            if (_limits.DispatchesPerSecond > 0) _dispatchTimes.Enqueue(_clock.GetTimestamp());
             AccountWorker(e.Snapshot.Group, 1);
             ChangeCount(_runningByJob, jobId, 1);
             if (!_work.Writer.TryWrite(new(running, source.Token, journal))) throw new InvalidOperationException("Worker channel invariant violated.");

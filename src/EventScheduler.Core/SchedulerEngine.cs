@@ -46,6 +46,8 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
         Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? dataProtection = null)
     {
         options.Validate();
+        _defaults = _limits = new(options.PendingLimit, options.DispatchesPerSecond, options.PauseAfterFailures,
+            options.DrainTimeoutSeconds, options.SkipOnOverflow);
         (_store, _options, _clock, _scopes, _log, _registry) = (store, options, clock, scopes, log, registry);
         _configKeys = dataProtection?.CreateProtector("EventScheduler.Management.v1");
         _freeReserved = options.WorkerGroups.Values.Sum(group => group.ReservedWorkers);
@@ -121,6 +123,8 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
         {
             using var mask = ExecutionRedaction.Enter(_options.SensitiveFields);
             var snapshot = await _store.OpenAsync(_stop);
+            _console = (_store as IConsoleStore)?.SavedConsole ?? ConsoleState.Empty;
+            ApplyLimits();
             foreach (var flow in snapshot.Workflows ?? []) ApplyWorkflow(flow);
             foreach (var j in snapshot.Jobs) ApplyJob(j);
             if (_alerts.HasWatch && _store is IJobStatisticsStore statistics)
@@ -179,9 +183,7 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
                     if (!await _mailbox.Reader.WaitToReadAsync(_stop)) break;
                     continue;
                 }
-                var delay = next - Now;
-                if (delay <= TimeSpan.Zero) continue;
-                await WaitAsync(delay > _options.MaxClockWait ? _options.MaxClockWait : delay);
+                await WaitAsync(next);
             }
         }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
@@ -207,12 +209,22 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
             }
         }
     }
-    private async Task WaitAsync(TimeSpan delay)
+    private async Task WaitAsync(DateTimeOffset due)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_stop);
-        var timer = Task.Delay(delay, _clock, cts.Token);
+        var start = Now;
+        var delay = due - start;
+        if (delay <= TimeSpan.Zero) return;
+        var timer = Task.Delay(delay > _options.MaxClockWait ? _options.MaxClockWait : delay, _clock, cts.Token);
         var change = _mailbox.Reader.WaitToReadAsync(cts.Token).AsTask();
-        try { await await Task.WhenAny(timer, change); }
+        try
+        {
+            // 计算剩余时间到注册定时器的间隙，线程可能被挂起或测试时钟已推进。
+            // 重新核对绝对期限，避免把已到期的派发再次推迟一整个窗口。
+            var registered = Now;
+            if (registered < due && registered - start < TimeSpan.FromMilliseconds(1))
+                await await Task.WhenAny(timer, change);
+        }
         finally
         {
             await cts.CancelAsync();
@@ -313,6 +325,23 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
     {
         change = CaptureChanges(change, restoredFrom);
         await _store.CommitAsync(change, _stop);
+        if (change.Console is { } saved)
+        {
+            var previousState = _console;
+            _console = saved;
+            if (previousState.SettingsVersion != saved.SettingsVersion)
+            {
+                ApplyLimits();
+                var view = SettingsView();
+                Changes.Publish((batch, access) =>
+                {
+                    batch.LimitsChanged = true;
+                    if (access.Global && (access.Allows("admin") || access.Allows("audit"))) batch.Settings = view;
+                });
+            }
+            if (previousState.GroupVersion != saved.GroupVersion)
+                Changes.Publish((batch, access) => batch.Groups = DirectoryFor(access));
+        }
         // 存储提交成功后才能通知界面。读取命令经同一邮箱串行执行，能看到本次提交的完整状态。
         if (change.Workflow != null)
         {

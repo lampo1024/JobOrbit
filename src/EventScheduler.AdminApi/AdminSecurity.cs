@@ -46,6 +46,11 @@ internal static class AdminSecurity
     {
         var http = ctx.HttpContext;
         var path = (http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "";
+        if (path.EndsWith("/groups") && http.Request.Method != "GET") return ("edit", "维护任务分组", false);
+        if (path.EndsWith("/nodes")) return ("view", "查看节点名册", true);
+        if (path.EndsWith("/settings"))
+            return http.Request.Method == "GET" && SchedulerAccess.Current?.Allows("admin") != true
+                ? ("audit", "查看系统配置", true) : ("admin", "调整系统配置", true);
         if (path.EndsWith("/alerts")) return ("view", "告警查询", true);
         if (path.EndsWith("/acknowledge")) return ("edit", "告警确认", true);
         if (path.EndsWith("/channels/test")) return ("admin", "渠道测试", true);
@@ -99,10 +104,10 @@ internal static class AdminSecurity
         var engine = http.RequestServices.GetRequiredService<SchedulerEngine>();
         var caller = await Resolve(http);
         if (caller == null || string.IsNullOrWhiteSpace(caller.Actor) || caller.Actor.Length > 200) return Results.StatusCode(403);
-        var (permission, action, global) = Required(ctx);
         // 只读面板同时收窄读取时的参数可见性，避免浏览器收到不可编辑的原始模板。
         var effective = Effective(caller, readOnly);
         using var scope = SchedulerAccess.Enter(effective);
+        var (permission, action, global) = Required(ctx);
         using var mask = ExecutionRedaction.Enter(http.RequestServices.GetRequiredService<SchedulerOptions>().SensitiveFields);
         var write = http.Request.Method != "GET";
         var id = Guid.TryParse(http.Request.RouteValues["id"]?.ToString(), out var target) ? target : (Guid?)null;

@@ -68,13 +68,15 @@ public sealed partial class SchedulerEngine
 
     private bool RateAvailable()
     {
-        if (_options.DispatchesPerSecond == 0) return true;
+        if (_limits.DispatchesPerSecond == 0) return true;
+        // 先取墙上时间，避免两次采样之间的时钟推进被重复计入唤醒期限。
+        var wall = Now;
         var now = _clock.GetTimestamp();
         while (_dispatchTimes.TryPeek(out var at) && _clock.GetElapsedTime(at, now) >= TimeSpan.FromSeconds(1))
             _dispatchTimes.Dequeue();
-        if (_dispatchTimes.Count < _options.DispatchesPerSecond) return true;
+        if (_dispatchTimes.Count < _limits.DispatchesPerSecond) return true;
         // 以单调时钟计算滑动窗口，只在最早的名额释放时唤醒一次。
-        _rateWakeAt = Now + (TimeSpan.FromSeconds(1) - _clock.GetElapsedTime(_dispatchTimes.Peek(), now));
+        _rateWakeAt = wall + (TimeSpan.FromSeconds(1) - _clock.GetElapsedTime(_dispatchTimes.Peek(), now));
         return false;
     }
 
@@ -86,11 +88,11 @@ public sealed partial class SchedulerEngine
     public override async Task StopAsync(CancellationToken cancellationToken)
     {
         _closing = true;
-        if (_options.DrainTimeoutSeconds > 0 && _ready.Task.IsCompletedSuccessfully)
+        if (_limits.DrainTimeoutSeconds > 0 && _ready.Task.IsCompletedSuccessfully)
         {
             // 邮箱满时主循环已有待处理命令，自然会观察到停机标记。
             _mailbox.Writer.TryWrite(new Command<bool>(_ => ValueTask.FromResult(true)));
-            try { await _drained.Task.WaitAsync(TimeSpan.FromSeconds(_options.DrainTimeoutSeconds), _clock, cancellationToken); }
+            try { await _drained.Task.WaitAsync(TimeSpan.FromSeconds(_limits.DrainTimeoutSeconds), _clock, cancellationToken); }
             catch (TimeoutException) { _log.LogWarning("排空超时，未完成执行随持久化存储在下次启动时恢复。"); }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
         }

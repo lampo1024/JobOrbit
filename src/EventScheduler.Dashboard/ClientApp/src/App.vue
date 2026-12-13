@@ -9,7 +9,15 @@ import JobsPage from './features/jobs/JobsPage.vue'
 import TriggersPage from './features/triggers/TriggersPage.vue'
 import HistoryPage from './features/history/HistoryPage.vue'
 import WorkflowPage from './features/workflows/WorkflowPage.vue'
+import GroupsPage from './features/groups/GroupsPage.vue'
+import BackfillsPage from './features/backfills/BackfillsPage.vue'
+import SettingsPage from './features/settings/SettingsPage.vue'
+import NodesPage from './features/nodes/NodesPage.vue'
 const pages = {
+  nodes: NodesPage,
+  settings: SettingsPage,
+  backfills: BackfillsPage,
+  groups: GroupsPage,
   workflows: WorkflowPage,
   overview: OverviewPage,
   jobs: JobsPage,

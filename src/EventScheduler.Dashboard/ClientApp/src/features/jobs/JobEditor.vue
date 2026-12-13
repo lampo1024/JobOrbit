@@ -16,6 +16,7 @@ import HttpJobFields from './HttpJobFields.vue'
 import { createHttpDraft, httpPayload } from './httpJob'
 import { createTriggerDraft, triggerPayload } from '../triggers/triggerDraft'
 import JobTriggers from './JobTriggers.vue'
+import GroupSelect from '../groups/GroupSelect.vue'
 const TriggerFields = defineAsyncComponent(() => import('../triggers/TriggerFields.vue'))
 const props = defineProps<{ job?: Job; source?: Job }>()
 const ruleMode = ref(props.source ? 'copy' : 'manual')
@@ -125,6 +126,8 @@ async function submit() {
   if (!/^[A-Za-z0-9_.:-]{1,128}$/.test(model.key))
     throw new Error('任务标识需为 1 到 128 位字母、数字或 _.:-')
   if (!model.handlerKey || !model.group.trim()) throw new Error('请选择处理器并填写任务分组')
+  if (model.group.length > 100 || model.group === '*')
+    throw new Error('分组名最多 100 个字符，不能使用通配符组名')
   // 跨页签提交时展示错误对应的字段，避免用户在隐藏的设置中寻找原因。
   if (model.retry.initialDelaySeconds > model.retry.maxDelaySeconds) {
     section.value = 'policy'
@@ -216,7 +219,7 @@ async function submit() {
         />
       </UiField>
       <UiField label="任务分组" required>
-        <UiInput v-model="model.group" label="任务分组" :max-length="100" />
+        <GroupSelect v-model="model.group" />
       </UiField>
       <UiField label="处理器" required>
         <UiSelect v-model="model.handlerKey" label="处理器" :options="handlerOptions" />

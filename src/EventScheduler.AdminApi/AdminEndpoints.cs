@@ -13,6 +13,20 @@ public static class AdminEndpoints
     {
         var api = endpoints.MapGroup(prefix).RequireAuthorization(policy);
         api.AddEndpointFilter((ctx, next) => AdminSecurity.InvokeAsync(ctx, next, readOnly));
+        api.MapGet("/backfills", (string? before, SchedulerEngine engine, CancellationToken ct) => engine.BackfillsAsync(before, ct));
+        api.MapGet("/nodes", async (HttpContext http, SchedulerEngine engine, ISchedulerStore store, CancellationToken ct) =>
+        {
+            var nodes = store is INodeDirectory directory ? await directory.ReadNodesAsync(ct) :
+                store is MemorySchedulerStore ? [new SchedulerNode("local", Environment.MachineName, "Local", "Standalone", null, null, null)] :
+                Array.Empty<SchedulerNode>();
+            if (store is INodeDirectory && Connection(http, engine) is { } subscription)
+                Interlocked.Exchange(ref subscription.Nodes, nodes);
+            return nodes;
+        });
+        api.MapGet("/settings", (SchedulerEngine engine, CancellationToken ct) => engine.SettingsAsync(ct));
+        api.MapPost("/settings", (SettingsCommand request, SchedulerEngine engine, CancellationToken ct) => engine.ChangeSettingsAsync(request, ct));
+        api.MapGet("/groups", (SchedulerEngine engine, CancellationToken ct) => engine.GroupsAsync(ct));
+        api.MapPost("/groups", (GroupCommand request, SchedulerEngine engine, CancellationToken ct) => engine.ChangeGroupAsync(request, ct));
         api.MapGet("/workflows", (SchedulerEngine engine, CancellationToken ct) => engine.WorkflowsAsync(ct));
         api.MapPost("/workflows", (WorkflowSave request, SchedulerEngine engine, CancellationToken ct) =>
             engine.SaveWorkflowAsync(request.Definition, request.Id, request.Version, ct));
@@ -27,6 +41,7 @@ public static class AdminEndpoints
             if (Connection(http, engine) is { } subscription)
             {
                 subscription.Page = null;
+                Interlocked.Exchange(ref subscription.Nodes, null);
                 subscription.Analysis = null;
                 subscription.PreviousAnalysis = null;
             }

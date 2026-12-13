@@ -30,6 +30,10 @@ const {
 const names: Record<Page, string> = {
   overview: '运行概览',
   jobs: '任务管理',
+  groups: '任务分组',
+  nodes: '节点管理',
+  settings: '系统配置',
+  backfills: '补跑管理',
   triggers: '触发器',
   active: '运行中任务',
   failures: '失败与死信',

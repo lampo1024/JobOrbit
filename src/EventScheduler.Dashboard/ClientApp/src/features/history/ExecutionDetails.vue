@@ -33,7 +33,7 @@ async function openFollow(id: string) {
     error.value = errorMessage(e)
   }
 }
-const props = defineProps<{ record: Execution; archived?: boolean }>()
+const props = defineProps<{ record: Execution; archived?: boolean; fullRecord?: boolean }>()
 defineEmits<{ close: [] }>()
 const { busy, can, confirmAction, jobs } = useDashboard()
 const record = shallowRef(props.record)
@@ -92,7 +92,7 @@ const sources: Record<string, string> = {
   manual: '手动执行',
   workflow: '工作流',
   replay: '历史重放',
-  backfill: '按日期补跑',
+  backfill: props.record.triggerId ? '按触发器补跑' : '按日期补跑',
   event: '业务事件',
   dependency: '成功依赖',
 }
@@ -137,7 +137,8 @@ async function reload() {
   }
 }
 onMounted(() => {
-  if (!props.archived) void reload()
+  // 批次明细已单独请求完整记录，终态无需再次加载。进行中的记录需补齐订阅建立前的变更。
+  if (!props.archived && !(props.fullRecord && record.value.isTerminal)) void reload()
 })
 onBeforeUnmount(() => {
   disposed = true

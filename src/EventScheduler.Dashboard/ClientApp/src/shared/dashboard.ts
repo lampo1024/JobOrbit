@@ -18,6 +18,10 @@ import type { Job, Session, Snapshot } from './models'
 export type Page =
   | 'overview'
   | 'jobs'
+  | 'groups'
+  | 'backfills'
+  | 'settings'
+  | 'nodes'
   | 'triggers'
   | 'history'
   | 'active'
@@ -50,7 +54,9 @@ function createDashboard() {
   const allows = (name: string) =>
     access.value?.permissions.some((p) => p === '*' || p === name) ?? false
   const can = (name: string) => !session.value?.readOnly && allows(name)
-  const readOnly = computed(() => !['edit', 'execute', 'delete', 'replay', 'backfill'].some(can))
+  const readOnly = computed(
+    () => !['edit', 'execute', 'delete', 'replay', 'backfill', 'admin'].some(can),
+  )
   const snapshot = shallowRef<Snapshot>()
   const jobs = shallowRef<Job[]>([])
   const handlers = shallowRef<string[]>([])
@@ -165,7 +171,7 @@ function createDashboard() {
         await loadPage(destination)
         destination = undefined
         updated.value = clock(new Date())
-      } else if (page.value === 'jobs') {
+      } else if (page.value === 'jobs' || page.value === 'groups') {
         // 任务列表直接绑定共享任务集合，其他表格由当前页按原筛选条件读取。
         jobs.value = await api<Job[]>('jobs')
         await loadPage()

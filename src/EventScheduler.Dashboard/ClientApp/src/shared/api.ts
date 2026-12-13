@@ -53,7 +53,12 @@ async function request<T>(
 }
 /** 调用面板下的调度接口，返回当前宿主定义的 JSON 结果。 */
 export const api = <T>(path: string, method = 'GET', body?: unknown) =>
-  request<T>(`api/${path}`, method, body, path.startsWith('executions/overview?'))
+  request<T>(
+    `api/${path}`,
+    method,
+    body,
+    path.startsWith('executions/overview?') || path === 'nodes',
+  )
 /** 仅主表订阅分页窗口，抽屉中的最近执行不能覆盖主表订阅。 @param params 当前筛选和页码。 @returns 含窗口标识的分页基线。 */
 export function loadExecutionWindow(params: URLSearchParams) {
   return request<ExecutionPage>('api/executions/page?' + params, 'GET', undefined, true)

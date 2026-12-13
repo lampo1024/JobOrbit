@@ -233,13 +233,13 @@ public sealed partial class SchedulerEngine
                     s._triggers.Values.Count(t => Visible(s._jobs[t.JobId]) && t.Status != TriggerStatus.Deleted),
                     active.Count(e => e.Status == ExecutionStatus.Pending), byJob.Values.Sum(),
                     active.Count(e => e.Status == ExecutionStatus.RetryWaiting),
-                    0, null, s._options.MaxWorkers, s._options.PendingLimit) { RunningByJob = byJob });
+                    0, null, s._options.MaxWorkers, s._limits.PendingLimit) { RunningByJob = byJob });
             }
             return ValueTask.FromResult(new SchedulerSnapshot(
                 s._jobs.Values.Count(x => x.Status != JobStatus.Deleted),
                 s._triggers.Values.Count(x => x.Status != TriggerStatus.Deleted), s._pendingNodes.Count, s._running.Count,
                 s._active.Values.Count(x => x.Status == ExecutionStatus.RetryWaiting), s._heap.Count,
-                s.TryPeek(out _, out var at) ? at : null, s._options.MaxWorkers, s._options.PendingLimit)
+                s.TryPeek(out _, out var at) ? at : null, s._options.MaxWorkers, s._limits.PendingLimit)
                 { RunningByJob = new Dictionary<Guid, int>(s._runningByJob) });
         }, ct);
 }

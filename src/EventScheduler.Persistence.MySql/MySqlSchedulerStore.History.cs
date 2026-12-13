@@ -15,7 +15,7 @@ public sealed partial class MySqlSchedulerStore : IExecutionHistoryStore, IExecu
         await c.OpenAsync(ct);
         using var cmd = new MySqlCommand("""
           SELECT TABLE_NAME,TABLE_ROWS,DATA_LENGTH,INDEX_LENGTH FROM information_schema.TABLES
-          WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('es_jobs','es_triggers','es_executions','es_retired_keys','es_management','es_archive','es_workflows','es_owner')
+          WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('es_jobs','es_triggers','es_executions','es_retired_keys','es_management','es_archive','es_workflows','es_owner','es_console','es_standby')
           ORDER BY DATA_LENGTH DESC
           """, c);
         var list = new List<StorageFootprint>();

@@ -66,7 +66,10 @@ internal static class MySqlSession
             throw new ArgumentException("Specify an existing scheduler database in the connection string.");
     }
 
-    internal static async Task<MySqlConnection> OpenOwnedAsync(string connectionString, CancellationToken ct, bool wait = false)
+    /// <summary>首次尝试立即取锁，仅在显式配置等待且被占用时登记备机。</summary>
+    /// <param name="connectionString">调度库连接。</param><param name="ct">启动取消令牌。</param>
+    /// <param name="standbyName">为空时遇到已有所有者立即失败。</param><returns>持有独占锁的非池化连接。</returns>
+    internal static async Task<MySqlConnection> OpenOwnedAsync(string connectionString, CancellationToken ct, string? standbyName = null)
     {
         ValidateConnectionString(connectionString);
         var builder = new MySqlConnectionStringBuilder(connectionString) { Pooling = false };
@@ -76,10 +79,25 @@ internal static class MySqlSession
             await connection.OpenAsync(ct);
             // 与旧版完全相同的锁名；迁移和正常调度互斥，禁止跨会话迁移。
             using var owner = new MySqlCommand("SELECT GET_LOCK(CONCAT('es:', LEFT(SHA2(DATABASE(), 256), 60)), @seconds)", connection);
-            owner.Parameters.AddWithValue("@seconds", wait ? 2 : 0);
-            object? acquired;
-            do { acquired = await owner.ExecuteScalarAsync(ct); }
-            while (wait && acquired != null && acquired != DBNull.Value && Convert.ToInt32(acquired) == 0);
+            var seconds = owner.Parameters.AddWithValue("@seconds", 0);
+            var acquired = await owner.ExecuteScalarAsync(ct);
+            if (standbyName != null)
+            {
+                // 备机只写自己的会话登记，绝不修改所有权或调度表。首次并发建库时允许主机尚未建表。
+                using var pulse = new MySqlCommand("""
+                    INSERT INTO es_standby(session_id,node_name,started_utc,heartbeat_utc)
+                    VALUES(CONNECTION_ID(),@name,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))
+                    ON DUPLICATE KEY UPDATE node_name=@name,heartbeat_utc=UTC_TIMESTAMP(6)
+                    """, connection);
+                pulse.Parameters.AddWithValue("@name", standbyName);
+                seconds.Value = 2;
+                while (acquired != null && acquired != DBNull.Value && Convert.ToInt32(acquired) == 0)
+                {
+                    try { await pulse.ExecuteNonQueryAsync(ct); }
+                    catch (MySqlException ex) when (ex.Number == 1146) { /* 旧版本或迁移中，下一次等待时重试。 */ }
+                    acquired = await owner.ExecuteScalarAsync(ct);
+                }
+            }
             if (acquired is null || acquired is DBNull || Convert.ToInt32(acquired) != 1)
                 throw new InvalidOperationException("Another scheduler or migration owns this database.");
             return connection;

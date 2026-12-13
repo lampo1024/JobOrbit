@@ -8,14 +8,15 @@ namespace EventScheduler.Persistence.MySql;
 /// <summary>只在启动/独立运维命令执行；MySQL DDL 隐式提交，不伪装成跨 DDL 事务。</summary>
 public static class MySqlSchemaManager
 {
-    public const int CurrentVersion = 7;
+    public const int CurrentVersion = 8;
     private sealed record Migration(int Version, string Name, string Sql)
     {
         public string Checksum => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Sql)));
     }
     private static readonly Migration[] Migrations =
     [new(1, "initial", ReadScript("001_init.sql")), new(2, "execution_integrity", ReadScript("002_execution_integrity.sql")),
-        new(3, "retired_keys", ReadScript("003_retired_keys.sql")), new(4,"management",ReadScript("004_management.sql")),new(5,"archive",ReadScript("005_archive.sql")),new(6,"workflows",ReadScript("006_workflows.sql")),new(7,"owner",ReadScript("007_owner.sql"))];
+        new(3, "retired_keys", ReadScript("003_retired_keys.sql")), new(4,"management",ReadScript("004_management.sql")),new(5,"archive",ReadScript("005_archive.sql")),new(6,"workflows",ReadScript("006_workflows.sql")),new(7,"owner",ReadScript("007_owner.sql")),
+        new(8, "console", ReadScript("008_console.sql"))];
 
     private static string ReadScript(string name)
     {
@@ -76,6 +77,7 @@ public static class MySqlSchemaManager
         if (applied.Count >= 5) await ValidateArchiveAsync(connection, options, ct);
         if (applied.Count >= 7) await ValidateOwnerAsync(connection, options, ct);
         if (applied.Count >= 6) await ValidateWorkflowAsync(connection, options, ct);
+        if (applied.Count >= 8) await ValidateConsoleAsync(connection, options, ct);
         foreach (var migration in Migrations.Skip(applied.Count))
         {
             switch (migration.Version)
@@ -115,6 +117,11 @@ public static class MySqlSchemaManager
                     await ExecuteAsync(connection, options, migration.Sql, ct);
                     await ValidateOwnerAsync(connection, options, ct);
                     break;
+                case 8:
+                    foreach (var statement in migration.Sql.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                        await ExecuteAsync(connection, options, statement, ct);
+                    await ValidateConsoleAsync(connection, options, ct);
+                    break;
                 default: throw new InvalidOperationException("Migration implementation missing.");
             }
             using var cmd = new MySqlCommand("INSERT INTO es_schema_history(version,name,checksum,applied_at_utc) VALUES(@v,@n,@c,UTC_TIMESTAMP(6))", connection)
@@ -124,6 +131,21 @@ public static class MySqlSchemaManager
             cmd.Parameters.AddWithValue("@c", migration.Checksum);
             await cmd.ExecuteNonQueryAsync(ct);
         }
+    }
+
+    // 目录与成员共用事务，备机按会话登记。两张表都需要唯一主键。
+    private static async Task ValidateConsoleAsync(MySqlConnection c, MySqlSchemaOptions o, CancellationToken ct)
+    {
+        var rows = await RowsAsync(c, o, """
+            SELECT c.COLUMN_NAME FROM information_schema.COLUMNS c JOIN information_schema.TABLES t USING(TABLE_SCHEMA,TABLE_NAME)
+            WHERE c.TABLE_SCHEMA=DATABASE() AND t.ENGINE='InnoDB' AND c.IS_NULLABLE='NO' AND (
+                c.TABLE_NAME='es_console' AND (c.COLUMN_NAME='slot' AND c.COLUMN_KEY='PRI' AND c.DATA_TYPE='tinyint'
+                    OR c.COLUMN_NAME='document' AND c.DATA_TYPE='json')
+                OR c.TABLE_NAME='es_standby' AND (c.COLUMN_NAME='session_id' AND c.COLUMN_KEY='PRI' AND c.DATA_TYPE='bigint'
+                    OR c.COLUMN_NAME='node_name' AND c.CHARACTER_MAXIMUM_LENGTH=128
+                    OR c.COLUMN_NAME IN ('started_utc','heartbeat_utc') AND c.DATA_TYPE='datetime'))
+            """, ct);
+        if (rows.Count != 6) throw new InvalidOperationException("Invalid scheduler console schema.");
     }
 
     // 所有权依赖事务行锁和唯一主键，拒绝只有同名字段的旧表。

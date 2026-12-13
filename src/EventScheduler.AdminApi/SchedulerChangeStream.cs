@@ -53,7 +53,8 @@ internal sealed class SchedulerChangeStream(SchedulerEngine engine, SchedulerAcc
                         : $"event: minute\ndata: {current * 60000}\n\n", ct);
                     minute = current;
                     tick = heartbeat.WaitForNextTickAsync(ct).AsTask();
-                    if (subscription.Analysis == null && subscription.Page?.IsBacklog != true) continue;
+                    if (subscription.Analysis == null && subscription.Page?.IsBacklog != true &&
+                        Volatile.Read(ref subscription.Nodes) == null) continue;
                 }
 
                 var batch = idle ? new SchedulerChanges.Batch() : await pending;
@@ -66,7 +67,20 @@ internal sealed class SchedulerChangeStream(SchedulerEngine engine, SchedulerAcc
                 // 端点过滤器作用域在 IResult 执行前已释放，每批恢复权限和宿主自定义的脱敏字段。
                 using var scope = SchedulerAccess.Enter(access);
                 using var mask = ExecutionRedaction.Enter(httpContext.RequestServices.GetRequiredService<SchedulerOptions>().SensitiveFields);
-                var delta = await ProjectAsync(subscription, batch, ct);
+                object? nodes = null;
+                if (idle && access.Global && Volatile.Read(ref subscription.Nodes) is { } previous &&
+                    httpContext.RequestServices.GetRequiredService<ISchedulerStore>() is INodeDirectory directory)
+                {
+                    var current = await directory.ReadNodesAsync(ct);
+                    // 读取时若用户已刷新或切页，旧请求不能覆盖新的订阅基线。
+                    if (Interlocked.CompareExchange(ref subscription.Nodes, current, previous) == previous)
+                    {
+                        var old = previous.ToDictionary(x => x.Id);
+                        var items = current.Where(row => !old.Remove(row.Id, out var prior) || row != prior).ToArray();
+                        if (items.Length != 0 || old.Count != 0) nodes = new { items, removed = old.Keys.ToArray() };
+                    }
+                }
+                var delta = await ProjectAsync(subscription, batch, nodes, ct);
                 if (delta == null) continue;
                 var data = JsonSerializer.Serialize(delta, json);
                 if (!await AdminSecurity.IsCurrentAsync(httpContext, access, readOnly))
@@ -84,9 +98,10 @@ internal sealed class SchedulerChangeStream(SchedulerEngine engine, SchedulerAcc
 
     /// <summary>按主键发送已变更的数据。只从内存补充正在运行的报告和指标，不再让浏览器逐项回查。</summary>
     /// <param name="subscription">当前连接及其已授权的历史窗口。</param>
-    /// <param name="batch">本次合并后的变更集。</param><param name="ct">连接取消令牌。</param>
+    /// <param name="batch">本次合并后的变更集。</param><param name="nodes">仅节点页面订阅的名册增量。</param>
+    /// <param name="ct">连接取消令牌。</param>
     /// <returns>面板可直接应用的增量。</returns>
-    private async Task<object?> ProjectAsync(SchedulerChanges.Subscription subscription, SchedulerChanges.Batch batch, CancellationToken ct)
+    private async Task<object?> ProjectAsync(SchedulerChanges.Subscription subscription, SchedulerChanges.Batch batch, object? nodes, CancellationToken ct)
     {
         if (batch.Reset) return new { reset = true };
         var live = batch.Journals.Count == 0 ? [] : await engine.LiveReportsAsync(batch.Journals, ct);
@@ -116,17 +131,18 @@ internal sealed class SchedulerChangeStream(SchedulerEngine engine, SchedulerAcc
         }
         var history = subscription.Page is { } page && (executions.Length != 0 || page.IsBacklog && (batch.Jobs.Count != 0 || batch.Count == 0))
             ? await page.ApplyAsync(engine, batch.Executions.Values, ct) : null;
-        if (batch.Count == 0 && analysis == null && history == null) return null;
-        var snapshot = executions.Length + batch.Jobs.Count + batch.Triggers.Count > 0
+        if (batch.Count == 0 && analysis == null && history == null && nodes == null) return null;
+        var snapshot = batch.LimitsChanged || executions.Length + batch.Jobs.Count + batch.Triggers.Count > 0
             ? await engine.GetSnapshotAsync(ct) : null;
         return new
         {
-            snapshot, analysis,
+            snapshot, analysis, batch.Groups, batch.Settings, nodes,
             // 配置编辑时单独读取，推送不携带任务模板或受保护的版本原件。
             jobs = batch.Jobs.Values.Select(j => j with { Definition = j.Definition with { PayloadJson = null } }),
             triggers = batch.Triggers.Values.Select(AdminEndpoints.VisibleTrigger),
             workflows = batch.Workflows.Values.Select(SchedulerEngine.PublicFlow),
             executions,
+            backfills = batch.Executions.Values.Select(e => BackfillItem.From(e.Row)).OfType<BackfillItem>(),
             reports = live.Where(e => !batch.Executions.ContainsKey(e.Id))
                 .Select(e => new { e.Id, e.Version, e.LiveReport }),
             history = history == null ? null : history with { Fill = AdminEndpoints.ForDisplay(history.Fill, true) },

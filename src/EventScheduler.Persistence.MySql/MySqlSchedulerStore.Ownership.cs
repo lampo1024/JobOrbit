@@ -22,6 +22,11 @@ public sealed partial class MySqlSchedulerStore
         await claim.ExecuteNonQueryAsync(ct);
         using var read = new MySqlCommand("SELECT epoch FROM es_owner WHERE slot=1", Connection);
         Owner = new(options.NodeName, Convert.ToInt64(await read.ExecuteScalarAsync(ct)), null);
+        // 只有成功接管后才移除本会话的备机身份，断连未完成接管的记录按心跳过期。
+        using var cleanup = new MySqlCommand("""
+            DELETE FROM es_standby WHERE session_id=CONNECTION_ID() OR heartbeat_utc < UTC_TIMESTAMP(6) - INTERVAL 1 DAY
+            """, Connection);
+        await cleanup.ExecuteNonQueryAsync(ct);
         if (HeartbeatSeconds > 0) await HeartbeatAsync(ct);
     }
 

@@ -9,8 +9,15 @@ import type { EventRow } from '../features/history/AlertHistory.vue'
 
 /** 已提交的主键增量。分页变化只补充窗口边界和相邻页移入的行，日志不会触发列表渲染。 */
 export interface DashboardChange {
+  backfills?: import('../features/backfills/batches').BackfillItem[]
   analysis?: AnalysisSummary | null
+  settings?: import('../features/settings/settings').RuntimeSettings | null
+  nodes?: {
+    items: import('../features/nodes/NodesPage.vue').SchedulerNode[]
+    removed: string[]
+  } | null
   snapshot?: Snapshot | null
+  groups?: { version: number; names: string[]; managed: string[] } | null
   jobs: Job[]
   triggers: Trigger[]
   workflows: Flow[]

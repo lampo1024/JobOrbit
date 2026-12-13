@@ -85,6 +85,8 @@ public sealed record ExecutionRecord(Guid Id, Guid JobId, Guid? TriggerId, long 
     public string? NodeKey { get; init; }
     public Guid? BatchId { get; init; }
     public int BatchLimit { get; init; }
+    // 清理部分历史后仍可区分原始计划量与可查看的执行数。旧记录未保存该值。
+    public int? BatchSize { get; init; }
     public DeadLetterReview? Review { get; init; }
     // 仅在列表压缩尝试明细时填入，便于区分超时和其他失败。
     public AttemptOutcome? LastOutcome { get; init; }

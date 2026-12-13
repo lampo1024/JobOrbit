@@ -6,6 +6,24 @@ public sealed record SlotRange(Guid TriggerId, DateTimeOffset FromUtc, DateTimeO
 /// <summary>在单写者中计算有上限的候选时间，并约束同一补跑批次的执行顺序。</summary>
 public sealed partial class SchedulerEngine
 {
+    /// <summary>按完整批次读取已受理的日期及触发器补跑。读取前后均核对任务可见范围。</summary>
+    /// <param name="before">上一页游标，首次为空。</param><param name="ct">取消令牌。</param>
+    /// <returns>仅含执行摘要的一页记录。</returns>
+    public async Task<BackfillPage> BackfillsAsync(string? before = null, CancellationToken ct = default)
+    {
+        if (before != null && (before.Length != 51 || !before.All(char.IsAsciiHexDigit)))
+            throw new SchedulerValidationException("补跑批次游标无效。");
+        if (_store is not IBackfillHistory store) throw new SchedulerValidationException("当前存储不支持补跑查询。");
+        var scope = await HistoryScopeAsync(new(), ct);
+        var page = await store.ReadBackfillsAsync(scope, before, ct);
+        if (scope.AllowedJobs != null)
+        {
+            var visible = (await ListJobsAsync(ct)).Select(j => j.Id).ToHashSet();
+            if (page.Items.Any(x => !visible.Contains(x.JobId))) throw new SchedulerAccessDeniedException();
+        }
+        return page;
+    }
+
     /// <summary>查看闭区间内的计划点，无写入或触发副作用。</summary>
     /// <param name="jobId">所属任务。</param><param name="range">规则及起止时刻。</param>
     /// <param name="ct">取消令牌。</param><returns>按时间升序排列的计划点。</returns>

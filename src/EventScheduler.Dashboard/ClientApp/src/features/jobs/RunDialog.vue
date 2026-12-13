@@ -13,7 +13,12 @@ import UiSelect from '../../shared/components/UiSelect.vue'
 import HttpJobFields from './HttpJobFields.vue'
 import { createHttpDraft, httpPayload } from './httpJob'
 
-const props = defineProps<{ jobId: string; definition: JobDefinition; record?: Execution }>()
+const props = defineProps<{
+  jobId: string
+  definition: JobDefinition
+  record?: Execution
+  backfillOnly?: boolean
+}>()
 defineEmits<{ close: [] }>()
 const { session, can } = useDashboard()
 const origins = session.value?.httpJobOrigins ?? []
@@ -21,7 +26,7 @@ const http = props.definition.handlerKey === 'http' && origins.length > 0
 const draft = ref(createHttpDraft(origins, http ? props.definition.payloadJson : null))
 // 历史页不会收到 HTTP 原始模板。启用覆盖时要求填写完整新地址，避免把默认服务根路径误作历史请求。
 if (http && !props.definition.payloadJson) draft.value.url = ''
-const mode = ref(props.record || can('execute') ? 'now' : 'days'),
+const mode = ref(props.record || (can('execute') && !props.backfillOnly) ? 'now' : 'days'),
   from = ref(''),
   to = ref(''),
   zone = ref(draft.value.timeZoneId)
@@ -94,11 +99,19 @@ const options = [
   { label: '立即执行', value: 'now' },
   { label: '按日期补跑', value: 'days' },
   { label: '按触发器时间段补跑', value: 'range' },
-].filter((option) => can(option.value === 'now' ? 'execute' : 'backfill'))
+].filter((option) =>
+  option.value === 'now' ? !props.backfillOnly && can('execute') : can('backfill'),
+)
 const count = computed(() => 1 + (Date.parse(to.value) - Date.parse(from.value)) / 86400000)
 const backfill = computed(() => mode.value !== 'now')
 const title = computed(() =>
-  props.record ? '历史重放' : backfill.value ? '按日期补跑' : '立即执行',
+  props.record
+    ? '历史重放'
+    : mode.value === 'range'
+      ? '按触发器补跑'
+      : backfill.value
+        ? '按日期补跑'
+        : '立即执行',
 )
 // 网络超时后重试同一个表单时沿用请求标识，服务端会返回已创建的执行。
 const requestId = crypto.randomUUID()

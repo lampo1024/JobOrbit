@@ -1,7 +1,7 @@
 namespace EventScheduler;
 
 /// <summary>用于开发和测试；保留同一个实例可以模拟重启，不支持进程级持久化。</summary>
-public sealed partial class MemorySchedulerStore : ISchedulerStore, IManagementHistory, IWorkflowStore
+public sealed partial class MemorySchedulerStore : ISchedulerStore, IManagementHistory, IWorkflowStore, IConsoleStore
 {
     private readonly Dictionary<Guid, WorkflowRecord> _workflows = new();
     /// <inheritdoc/>
@@ -36,6 +36,8 @@ public sealed partial class MemorySchedulerStore : ISchedulerStore, IManagementH
     private readonly Dictionary<Guid, ExecutionRecord> _executions = new();
     private readonly Dictionary<string, Guid> _fireKeys = new(StringComparer.Ordinal);
     private bool _open;
+    /// <inheritdoc/>
+    public ConsoleState SavedConsole { get; private set; } = ConsoleState.Empty;
 
     public Task<StoreSnapshot> OpenAsync(CancellationToken ct)
     {
@@ -71,6 +73,7 @@ public sealed partial class MemorySchedulerStore : ISchedulerStore, IManagementH
                 Validate(_workflows, [flow], x => x.Id, x => x.Version);
                 _workflows[flow.Id] = flow;
             }
+            if (change.Console != null) SavedConsole = change.Console;
             if (change.Entries != null) _entries.AddRange(change.Entries);
             foreach (var j in change.Jobs ?? []) _jobs[j.Id] = j;
             foreach (var t in change.Triggers ?? []) _triggers[t.Id] = t;

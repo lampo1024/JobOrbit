@@ -66,6 +66,13 @@ public sealed partial class ConfigurationAndDashboardTests
         client.DefaultRequestHeaders.Add("Cookie", session.Headers.GetValues("Set-Cookie").First().Split(';')[0]);
         var result = await client.PostAsJsonAsync("/ops/scheduler/api/jobs", new { definition = new { key = "test", handlerKey = "noop" } });
         Assert.Equal(HttpStatusCode.OK, result.StatusCode);
+        const string settings = "/ops/scheduler/api/settings";
+        // 遗漏字段不能默认为零，防止旧面板无意中解除限速或覆盖其他调度策略。
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(settings,
+            new { version = 0, limits = new { pendingLimit = 7 } })).StatusCode);
+        var saved = await client.PostAsJsonAsync(settings, new SettingsCommand(0, new(7, 1, 3, 0, false)));
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        Assert.Equal(7, (await client.GetFromJsonAsync<RuntimeSettings>(settings))!.Effective.PendingLimit);
     }
     [Fact]
     public async Task CronPreviewRequiresAuthorizationAndSupportsReadOnlyDashboard()
@@ -96,6 +103,8 @@ public sealed partial class ConfigurationAndDashboardTests
         await using var app = await Start(true);
         using var client = app.GetTestClient(); client.DefaultRequestHeaders.Add("X-Test-Admin", "yes");
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/ops/scheduler/api/snapshot")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/ops/scheduler/api/settings")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/ops/scheduler/api/settings", new SettingsCommand(0, Reset: true))).StatusCode);
         await app.Services.GetRequiredService<SchedulerEngine>().RegisterAsync(new("readonly", "noop", PayloadJson: "{\"password\":\"test\"}"));
         var row = Assert.Single((await client.GetFromJsonAsync<JobRecord[]>("/ops/scheduler/api/jobs"))!);
         Assert.Null(row.Definition.PayloadJson);
@@ -126,6 +135,11 @@ public sealed partial class ConfigurationAndDashboardTests
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "jobs/batch-run", new BatchRun(Guid.NewGuid(), [b.Id]))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.DeleteAsync(root + "jobs/" + a.Id)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "audit")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "nodes")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "settings")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "settings", new SettingsCommand(0, Reset: true))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "groups", new GroupCommand("create", 0, "east"))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(root + "backfills")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync(root + "jobs/batch-run", new BatchRun(Guid.NewGuid(), [a.Id]))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "jobs/" + a.Id + "/run-plan", new RunPlan(Guid.NewGuid(), ReplayId: hidden))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "jobs/" + a.Id + "/run-plan", new RunPlan(Guid.NewGuid(), FromDate: new(2025, 1, 1), ToDate: new(2025, 1, 1)))).StatusCode);

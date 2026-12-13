@@ -15,6 +15,8 @@ public sealed partial class MySqlSchedulerStore(string connectionString, MySqlSc
         command.Parameters.AddWithValue("@id", id.ToString("N"));
         return await command.ExecuteScalarAsync(ct) is string data ? JsonSerializer.Deserialize<WorkflowRecord>(data, Json) : null;
     }
+    /// <inheritdoc/>
+    public ConsoleState SavedConsole { get; private set; } = ConsoleState.Empty;
     private MySqlConnection? _connection;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.General);
     private MySqlConnection Connection => _connection ?? throw new InvalidOperationException("Store not open.");
@@ -24,12 +26,14 @@ public sealed partial class MySqlSchedulerStore(string connectionString, MySqlSc
         if (_connection is not null) throw new InvalidOperationException("Store already open.");
         var options = schemaOptions ?? new MySqlSchemaOptions();
         options.Validate();
-        var connection = await MySqlSession.OpenOwnedAsync(connectionString, ct, options.WaitForOwner);
+        var connection = await MySqlSession.OpenOwnedAsync(connectionString, ct, options.WaitForOwner ? options.NodeName : null);
         _connection = connection;
         try
         {
             await MySqlSchemaManager.EnsureAsync(connection, options, ct);
             await ClaimAsync(options, ct);
+            SavedConsole = (await ReadAsync<ConsoleState>("SELECT document FROM es_console WHERE slot=1", null, ct))
+                .SingleOrDefault() ?? ConsoleState.Empty;
             var jobs = await ReadAsync<JobRecord>("SELECT document FROM es_jobs", null, ct);
             var triggers = await ReadAsync<TriggerRecord>("SELECT document FROM es_triggers", null, ct);
             var active = await ReadAsync<ExecutionRecord>("SELECT document FROM es_executions WHERE is_terminal=0 ORDER BY created_ticks,id", null, ct);
@@ -57,9 +61,18 @@ public sealed partial class MySqlSchedulerStore(string connectionString, MySqlSc
         if (change.Workflow is { } flow)
             await UpsertAsync("es_workflows", flow.Id, flow.Version, flow, tx, ct,
                 ("finished", flow.Status is "Succeeded" or "Failed" ? 1 : 0), ("created_ticks", flow.CreatedAtUtc.UtcTicks));
+        if (change.Console != null)
+        {
+            using var save = new MySqlCommand("""
+                INSERT INTO es_console(slot,document) VALUES(1,@data) ON DUPLICATE KEY UPDATE document=@data
+                """, Connection, tx);
+            save.Parameters.AddWithValue("@data", JsonSerializer.Serialize(change.Console, Json));
+            await save.ExecuteNonQueryAsync(ct);
+        }
         foreach (var entry in change.Entries ?? []) await InsertManagementAsync(entry, tx, ct);
         // 若提交结果不确定，不在内存盲目重试；引擎停止并在下次启动重载。
         await tx.CommitAsync(ct);
+        if (change.Console != null) SavedConsole = change.Console;
     }
     private async Task UpsertAsync<T>(string table, Guid id, long version, T record, MySqlTransaction tx,
         CancellationToken ct, params (string Name, object Value)[] columns)

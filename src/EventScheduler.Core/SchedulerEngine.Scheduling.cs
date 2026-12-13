@@ -3,7 +3,7 @@ namespace EventScheduler;
 public sealed partial class SchedulerEngine
 {
     // 每个未结束实例占一个名额，运行时保留重试名额，避免重试重新入队撑破上限。
-    private bool IsFull(int reserved = 0) => _options.PendingLimit > 0 && _active.Count + reserved >= _options.PendingLimit;
+    private bool IsFull(int reserved = 0) => _limits.PendingLimit > 0 && _active.Count + reserved >= _limits.PendingLimit;
     private readonly Dictionary<Guid, int> _failureStreaks = new();
 
     private ExecutionRecord NewExecution(JobRecord job, Guid? triggerId, string key, DateTimeOffset at,
@@ -98,7 +98,7 @@ public sealed partial class SchedulerEngine
     {
         // 手动/事件重投以调用方提供的 ID 去重；时间触发由版本 + 唯一 FireKey 保证。
         if (await ResolveAsync(fireKey) is { } existing) return existing;
-        if (IsFull() && !_options.SkipOnOverflow && triggerId == null)
+        if (IsFull() && !_limits.SkipOnOverflow && triggerId == null)
             throw new SchedulerValidationException("队列容量不足。");
         var skip = SkipBusy(job);
         var execution = NewExecution(job, triggerId, fireKey, at, skip, skip ? "Job already has unfinished execution" : null);
@@ -170,14 +170,14 @@ public sealed partial class SchedulerEngine
             }
         }
         JobRecord? pause = null;
-        if (_options.PauseAfterFailures > 0)
+        if (_limits.PauseAfterFailures > 0)
         {
             if (e.Status == ExecutionStatus.Succeeded) _failureStreaks.Remove(e.JobId);
             if (e.Status is ExecutionStatus.Failed or ExecutionStatus.DeadLetter)
             {
                 var count = _failureStreaks[e.JobId] = _failureStreaks.GetValueOrDefault(e.JobId) + 1;
                 var owner = _jobs[e.JobId];
-                if (count >= _options.PauseAfterFailures && owner.Status == JobStatus.Active)
+                if (count >= _limits.PauseAfterFailures && owner.Status == JobStatus.Active)
                     pause = owner with
                     {
                         Status = JobStatus.Paused,

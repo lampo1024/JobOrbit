@@ -7,6 +7,7 @@ defineProps<{
   disabled?: boolean
   placeholder?: string
   searchable?: boolean
+  allowCreate?: boolean
 }>()
 </script>
 <template>
@@ -19,6 +20,7 @@ defineProps<{
     :empty-values="[null, undefined]"
     :disabled="disabled"
     :filterable="searchable"
+    :allow-create="allowCreate"
     :clearable="false"
   />
 </template>

@@ -390,11 +390,14 @@ public sealed partial class SchedulerTests
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         await using var standby = new MySqlSchedulerStore(connection, new() { NodeName = "backup", WaitForOwner = true, HeartbeatSeconds = 1 });
         var wait = standby.OpenAsync(deadline.Token);
-        await Task.Delay(150);
+        await Eventually(async () => (await primary.ReadNodesAsync(deadline.Token)).Any(n =>
+            n.Name == "backup" && n.Role == "Standby" && n.State == "Waiting"));
+        Assert.Contains(await primary.ReadNodesAsync(deadline.Token), n => n.Role == "Primary" && n.State == "Healthy");
         Assert.False(wait.IsCompleted);
         await primary.DisposeAsync();
         await wait;
         Assert.True(standby.Owner!.Epoch > original.Epoch);
+        Assert.DoesNotContain(await standby.ReadNodesAsync(default), n => n.Name == "backup" && n.Role == "Standby");
         await standby.HeartbeatAsync(default);
         // 原主重新加入不能挤掉当前持有者。仅在隔离库模拟世代变化，验证迟到提交被拒绝。
         await Assert.ThrowsAsync<InvalidOperationException>(() => primary.OpenAsync(default));
