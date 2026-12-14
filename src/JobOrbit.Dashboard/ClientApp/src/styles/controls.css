@@ -145,8 +145,12 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.es-dialog-body {
-  overflow: auto;
+/* HYS 在滚动视口外留白。向外扩展视口并等量补回内边距，让靠边控件的焦点光圈完整显示。 */
+.es-dialog-body > .hys-ui-scrollbar-viewport {
+  --focus-space: 4px;
+  margin: calc(-1 * var(--focus-space));
+  padding: var(--focus-space);
+  scroll-padding: var(--focus-space);
 }
 .es-dialog .hys-ui-modal-title {
   font-size: 17px;

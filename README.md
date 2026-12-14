@@ -1,4 +1,4 @@
-# JobOrbit · 任务轨道 1.2.0
+# JobOrbit · 任务轨道 1.2.1
 
 基于 `PriorityQueue`、`Channel`、`TimeProvider`、`BackgroundService` 的单写者调度引擎。运行期间不周期性扫描任务表。支持 Memory、MySQL 持久化、自动迁移与可选的嵌入式 Dashboard。
 
@@ -9,15 +9,15 @@
 在需要 MySQL 持久化与管理面板的 ASP.NET Core 项目中执行以下命令。
 
 ```powershell
-dotnet add package JobOrbit.Persistence.MySql --version 1.2.0
-dotnet add package JobOrbit.Dashboard --version 1.2.0
+dotnet add package JobOrbit.Persistence.MySql --version 1.2.1
+dotnet add package JobOrbit.Dashboard --version 1.2.1
 ```
 
 只需要调度器而不需要 Dashboard 时，不安装 `JobOrbit.Dashboard`。纯内存/代码配置可只安装 `JobOrbit.Core`。配置文件式注册（含 Memory/Auto/MySql 选项）目前由 MySql 包提供。
 
 ### 从 1.1.0 升级
 
-将直接引用的 JobOrbit 包一并更新到 1.2.0。MySQL 仍使用第 8 版表结构。如果项目自行构造 `RuntimeSettings`，请在初始化时设置新增的必填属性 `Policy`、`PolicyDefaults` 和 `Revisions`。
+将直接引用的 JobOrbit 包一并更新到 1.2.1。MySQL 仍使用第 8 版表结构。如果项目自行构造 `RuntimeSettings`，请在初始化时设置新增的必填属性 `Policy`、`PolicyDefaults` 和 `Revisions`。
 
 ### 从旧源码升级
 
@@ -153,11 +153,11 @@ Linux/macOS：`bash scripts/build.sh`。脚本构建 Solution、运行测试、�
 
 | 模块 | 说明 |
 |---|---|
-| [JobOrbit.Abstractions](https://www.nuget.org/packages/JobOrbit.Abstractions/1.2.0) | 公共模型和接口 |
-| [JobOrbit.Core](https://www.nuget.org/packages/JobOrbit.Core/1.2.0) | 调度引擎、内存存储、触发器、Worker、指标 |
-| [JobOrbit.Persistence.MySql](https://www.nuget.org/packages/JobOrbit.Persistence.MySql/1.2.0) | 配置注册、MySQL 持久化与迁移 |
-| [JobOrbit.AdminApi](https://www.nuget.org/packages/JobOrbit.AdminApi/1.2.0) | 可单独接入的管理 API，不含前端 |
-| [JobOrbit.Dashboard](https://www.nuget.org/packages/JobOrbit.Dashboard/1.2.0) | 内嵌 Vue/HYS-UI 管理面板，支持宿主认证、防伪和只读模式 |
+| [JobOrbit.Abstractions](https://www.nuget.org/packages/JobOrbit.Abstractions/1.2.1) | 公共模型和接口 |
+| [JobOrbit.Core](https://www.nuget.org/packages/JobOrbit.Core/1.2.1) | 调度引擎、内存存储、触发器、Worker、指标 |
+| [JobOrbit.Persistence.MySql](https://www.nuget.org/packages/JobOrbit.Persistence.MySql/1.2.1) | 配置注册、MySQL 持久化与迁移 |
+| [JobOrbit.AdminApi](https://www.nuget.org/packages/JobOrbit.AdminApi/1.2.1) | 可单独接入的管理 API，不含前端 |
+| [JobOrbit.Dashboard](https://www.nuget.org/packages/JobOrbit.Dashboard/1.2.1) | 内嵌 Vue/HYS-UI 管理面板，支持宿主认证、防伪和只读模式 |
 | samples | Web 宿主和 Worker 示例 |
 | tests | 调度、配置、Dashboard、MySQL 测试 |
 

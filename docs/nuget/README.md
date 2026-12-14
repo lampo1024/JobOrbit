@@ -12,19 +12,24 @@ JobOrbit 可直接运行在 .NET 宿主中，支持内存和 MySQL 存储。管�
 | JobOrbit.AdminApi | ASP.NET Core 管理接口 |
 | JobOrbit.Dashboard | 含管理接口的可嵌入控制台，支持实时更新、版本回滚和运行统计 |
 
+## 1.2.1 更新
+
+修复弹窗中靠近边缘的输入框和日期选择器聚焦时光圈被截断的问题。保留原有表单尺寸、滚动区域和固定操作栏。
+
+升级时请将直接引用的 JobOrbit 包一并更新到 1.2.1。MySQL 沿用第 8 版表结构。
+
 ## 1.2.0 更新
 
 - 管理员可以在线调整调度参数、查看历史版本并恢复配置。
 - 数据维护页展示表行数，支持按分类预览、手动清理和自动保留策略。已确认的清理会在刷新后继续执行，进度通过 SSE 推送。
 - 管理面板支持页面链接及浏览器前进、后退。可直接访问 `/scheduler/#/settings` 和 `/scheduler/#/maintenance`。
-- MySQL 沿用现有第 8 版表结构。升级时请将直接引用的 JobOrbit 包一并更新到 1.2.0。
 
 ## 快速开始
 
 在 .NET 10 控制台项目中安装以下两个包。
 
 ```shell
-dotnet add package JobOrbit.Core --version 1.2.0
+dotnet add package JobOrbit.Core --version 1.2.1
 dotnet add package Microsoft.Extensions.Hosting --version 10.0.16
 ```
 
@@ -68,8 +73,8 @@ public sealed class ReportJob : IScheduledJob
 在已有身份认证的 ASP.NET Core 项目中安装以下两个包。它们会引入所需的 JobOrbit 依赖。
 
 ```shell
-dotnet add package JobOrbit.Persistence.MySql --version 1.2.0
-dotnet add package JobOrbit.Dashboard --version 1.2.0
+dotnet add package JobOrbit.Persistence.MySql --version 1.2.1
+dotnet add package JobOrbit.Dashboard --version 1.2.1
 ```
 
 使用上面的 `ReportJob` 类型。在宿主中注册调度器和管理面板，并将授权策略对接到自己的角色系统。
