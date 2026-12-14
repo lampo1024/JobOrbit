@@ -115,6 +115,10 @@ public sealed record JobExecutionContext(Guid ExecutionId, Guid JobId, Guid? Tri
 public sealed record SchedulerSnapshot(int Jobs, int Triggers, int Pending, int Running,
     int RetryWaiting, int HeapEntries, DateTimeOffset? NextWakeAtUtc, int MaxWorkers = 0, int PendingLimit = 0)
 {
+    // 分组账号也要知道任务排队的原因及可用操作，不需要授予读取完整配置的权限。
+    public bool DispatchEnabled { get; init; } = true;
+    public bool ManualRunsEnabled { get; init; } = true;
+
     // 只传正在占用工作槽的任务。一个任务可并行运行多个实例，单个实例结束不能提前熄灭指示器。
     public IReadOnlyDictionary<Guid, int> RunningByJob { get; init; } = new Dictionary<Guid, int>();
 }

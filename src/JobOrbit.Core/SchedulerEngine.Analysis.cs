@@ -16,7 +16,7 @@ public sealed partial class SchedulerEngine
             if (row.Attempt != 0 || row.ScheduledAtUtc > now || !Visible(job) ||
                 SchedulerAccess.Current?.Contains(row.Snapshot.Group) == false) continue;
             var policy = job.Definition.Alerts;
-            yield return (row, policy is { Enabled: false } ? 0 : policy?.DelaySeconds ?? _options.AlertDelaySeconds);
+            yield return (row, policy is { Enabled: false } ? 0 : policy?.DelaySeconds ?? _policy.AlertDelaySeconds);
         }
     }
 

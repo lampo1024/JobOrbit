@@ -1,6 +1,7 @@
 import { onBeforeUnmount, ref, shallowRef } from 'vue'
 
 import { setStreamId } from './api'
+import type { MaintenanceProgress } from '../features/maintenance/maintenance'
 import type { AttemptReport, EnumValue, Execution, Job, Snapshot, Trigger } from './models'
 import type { AnalysisSummary } from '../features/overview/analysis'
 import type { Flow } from '../features/workflows/WorkflowPage.vue'
@@ -12,6 +13,8 @@ export interface DashboardChange {
   backfills?: import('../features/backfills/batches').BackfillItem[]
   analysis?: AnalysisSummary | null
   settings?: import('../features/settings/settings').RuntimeSettings | null
+  maintenance?: import('../features/maintenance/maintenance').MaintenanceStatus | null
+  operations?: import('../features/history/OperationsDrawer.vue').OperationsPolicy | null
   nodes?: {
     items: import('../features/nodes/NodesPage.vue').SchedulerNode[]
     removed: string[]
@@ -90,6 +93,8 @@ export function compact(row: Execution): Execution {
 export function useLiveUpdates() {
   const connection = ref<'connecting' | 'live' | 'retrying' | 'closed' | 'revoked'>('connecting')
   const serverMinute = ref(0)
+  // 手动清理的 HTTP 请求持续到整轮结束，独立进度不能被表格的写入等待队列阻塞。
+  const maintenanceProgress = shallowRef<MaintenanceProgress>()
   const change = shallowRef<DashboardChange | { sync: true }>()
   let source: EventSource | undefined
   let started = false
@@ -115,6 +120,9 @@ export function useLiveUpdates() {
       // 不依赖服务端长期保留消息，首次连接也能补齐首屏查询和订阅建立之间的变化。
       change.value = { sync: true }
     })
+    stream.addEventListener('maintenance-progress', (event) => {
+      maintenanceProgress.value = JSON.parse(event.data)
+    })
     stream.addEventListener('minute', (event) => {
       serverMinute.value = Number(event.data)
     })
@@ -123,6 +131,7 @@ export function useLiveUpdates() {
       change.value = data.reset ? { sync: true } : data
     })
     stream.addEventListener('revoked', () => {
+      maintenanceProgress.value = undefined
       close()
       connection.value = 'revoked'
     })
@@ -160,5 +169,5 @@ export function useLiveUpdates() {
     window.removeEventListener('pageshow', resume)
     window.removeEventListener('online', resume)
   })
-  return { connection, change, start, serverMinute }
+  return { connection, change, start, serverMinute, maintenanceProgress }
 }

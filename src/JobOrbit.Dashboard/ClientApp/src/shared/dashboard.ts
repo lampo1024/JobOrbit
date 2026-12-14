@@ -2,6 +2,7 @@ import {
   computed,
   inject,
   onActivated,
+  onBeforeUnmount,
   onDeactivated,
   provide,
   ref,
@@ -15,26 +16,16 @@ import { api, connect } from './api'
 import { clock, errorMessage, jobState } from './display'
 import type { Job, Session, Snapshot } from './models'
 
-export type Page =
-  | 'overview'
-  | 'jobs'
-  | 'groups'
-  | 'backfills'
-  | 'settings'
-  | 'nodes'
-  | 'triggers'
-  | 'history'
-  | 'active'
-  | 'failures'
-  | 'workflows'
+import { pageAllowed, parseRoute, routeHash, type Page, type Access } from './routes'
+export type { Page } from './routes'
 /** 仅从任务行或快捷入口跳转时传递意图，侧栏切换不能覆盖已缓存的筛选条件。 */
 export interface Destination {
   analysis?: AnalysisFilter
   jobId?: string
   create?: boolean
+  maintenancePolicy?: boolean
+  operations?: boolean
 }
-/** 管理 API 返回的当前权限，首次连接与重连使用相同结构。 */
-type Access = { permissions: string[]; global: boolean }
 type Loader = (destination?: Destination) => Promise<void>
 /** 由根组件统一展示，确认时才调用页面传入的写操作。 */
 interface Confirmation {
@@ -48,7 +39,23 @@ const dashboardKey: InjectionKey<ReturnType<typeof createDashboard>> = Symbol('d
 
 /** 共享会话及宿主数据。各页面的数据、过滤器和分页由 KeepAlive 内的页面实例持有。 */
 function createDashboard() {
-  const page = ref<Page>('overview')
+  const initial = parseRoute(window.location.hash)
+  const page = ref<Page>(initial.page)
+  const maintenancePolicy = ref(initial.maintenancePolicy)
+  function syncAddress(replace: boolean) {
+    const hash = routeHash(page.value, maintenancePolicy.value)
+    if (hash === window.location.hash) return
+    if (replace) window.history.replaceState(window.history.state, '', hash)
+    else window.history.pushState(null, '', hash)
+  }
+  syncAddress(true)
+  // pushState 不触发 hashchange。前进、后退与手动修改地址只消费已有历史项。
+  function followAddress() {
+    const route = parseRoute(window.location.hash)
+    navigate(route.page, route.maintenancePolicy ? { maintenancePolicy: true } : undefined, true)
+  }
+  window.addEventListener('hashchange', followAddress)
+  onBeforeUnmount(() => window.removeEventListener('hashchange', followAddress))
   const session = shallowRef<Session>()
   const access = shallowRef<Access>()
   const allows = (name: string) =>
@@ -58,6 +65,8 @@ function createDashboard() {
     () => !['edit', 'execute', 'delete', 'replay', 'backfill', 'admin'].some(can),
   )
   const snapshot = shallowRef<Snapshot>()
+  // 单独控制立即执行，不能连带禁止取消、历史重放和补跑。
+  const canRunNow = computed(() => can('execute') && snapshot.value?.manualRunsEnabled !== false)
   const jobs = shallowRef<Job[]>([])
   const handlers = shallowRef<string[]>([])
   const activeJobs = computed(() => jobs.value.filter((j) => jobState(j.status) !== 'Deleted'))
@@ -67,9 +76,15 @@ function createDashboard() {
     notice = ref('')
   const prompt = shallowRef<Confirmation>()
   let destination: Destination | undefined
-  let pendingNavigation: { next: Page; target?: Destination } | undefined
+  let pendingNavigation: { next: Page; target?: Destination; replace: boolean } | undefined
   let loadPage: Loader = async () => {}
-  const { change: incoming, connection, start, serverMinute } = useLiveUpdates()
+  const {
+    change: incoming,
+    connection,
+    start,
+    serverMinute,
+    maintenanceProgress,
+  } = useLiveUpdates()
   const change = shallowRef<DashboardChange>()
   const resync = ref(0)
   let activePage: Page | undefined
@@ -109,9 +124,9 @@ function createDashboard() {
   function finishLoading() {
     if (busy.value) return
     if (pendingNavigation) {
-      const { next, target } = pendingNavigation
+      const { next, target, replace } = pendingNavigation
       pendingNavigation = undefined
-      navigate(next, target)
+      navigate(next, target, replace)
     }
     flushChanges()
   }
@@ -123,19 +138,29 @@ function createDashboard() {
     timeout = setTimeout(() => (notice.value = ''), 2400)
   }
 
-  function navigate(next: Page, target?: Destination) {
+  function navigate(next: Page, target?: Destination, replace = false) {
     // 页面激活时要刷新共享数据。快速切换只保留最后一次导航，避免旧请求覆盖新页。
     if (busy.value) {
-      pendingNavigation = { next, target }
+      pendingNavigation = { next, target, replace }
       return
     }
-    if (page.value === next) return
+    if (access.value && !pageAllowed(next, access.value)) {
+      next = 'overview'
+      target = undefined
+      replace = true
+    }
+    maintenancePolicy.value = next === 'maintenance' && !!target?.maintenancePolicy
+    if (page.value === next) {
+      syncAddress(replace)
+      return
+    }
     pending = []
     sync = false
     activePage = undefined
     destination = target
     notice.value = ''
     page.value = next
+    syncAddress(replace)
   }
   const refreshingTable = ref(false)
   const refresh = () => reload(false)
@@ -157,6 +182,11 @@ function createDashboard() {
       if (needsPageData) {
         const [permissions] = await Promise.all([api<Access>('access'), handshake])
         access.value = permissions
+        // 首次直达时授权信息晚于地址解析，在受限页请求发出前回到可见页面。
+        if (!pageAllowed(page.value, permissions)) {
+          pendingNavigation ??= { next: 'overview', replace: true }
+          return
+        }
         // 下面会完整读取页面，已到达的 ready 和业务变更不必再触发第二次加载。
         pending = []
         sync = false
@@ -213,6 +243,8 @@ function createDashboard() {
   }
   return {
     page,
+    maintenancePolicy,
+    maintenanceProgress,
     change,
     resync,
     connection,
@@ -225,6 +257,7 @@ function createDashboard() {
     access,
     can,
     allows,
+    canRunNow,
     readOnly,
     busy,
     updated,

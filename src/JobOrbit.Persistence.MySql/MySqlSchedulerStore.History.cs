@@ -6,7 +6,7 @@ using MySqlConnector;
 namespace JobOrbit.Persistence.MySql;
 
 /// <summary>在数据库内筛选、计数和分页，清理时先保存去重键再删除同一批明细。</summary>
-public sealed partial class MySqlSchedulerStore : IExecutionHistoryStore, IExecutionVolumeStore, IJobStatisticsStore, IHistoryMaintenance
+public sealed partial class MySqlSchedulerStore : IExecutionHistoryStore, IExecutionVolumeStore, IJobStatisticsStore, IAlertMaintenance
 {
     /// <inheritdoc/>
     public async Task<StorageFootprint[]> SpaceAsync(CancellationToken ct)
@@ -235,11 +235,14 @@ public sealed partial class MySqlSchedulerStore : IExecutionHistoryStore, IExecu
             HistoryCategory.Failure => " AND document->'$.Status'=4",
             HistoryCategory.DeadLetter => " AND document->'$.Status'=6 AND document->>'$.Review.State'='resolved'",
             HistoryCategory.Other => " AND document->'$.Status' IN(5,7)",
-            HistoryCategory.Logs => " AND JSON_EXTRACT(document,'$.Attempts[*].Report.Logs[*]') IS NOT NULL",
-            HistoryCategory.All or HistoryCategory.Audit => "",
+            // 未解决死信仍需要现场日志排查，即使日志的独立保留期限更短也不能删除。
+            HistoryCategory.Logs => " AND (document->'$.Status'<>6 OR document->>'$.Review.State'='resolved')" +
+                " AND JSON_EXTRACT(document,'$.Attempts[*].Report.Logs[*]') IS NOT NULL",
+            HistoryCategory.All or HistoryCategory.Audit or HistoryCategory.Alerts => "",
             _ => throw new SchedulerValidationException("未知清理分类。")
         };
         if (category == HistoryCategory.Audit) filter = "FROM es_management WHERE at_ticks<@ticks AND protected_config IS NULL AND action_name NOT IN ('告警','告警确认','渠道开关','空间基线')";
+        if (category == HistoryCategory.Alerts) filter = "FROM es_management WHERE at_ticks<@ticks AND action_name='告警' AND protected_config IS NULL";
         await using var tx = await Connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
         await VerifyOwnerAsync(tx, ct);
         using var cmd = Connection.CreateCommand();
@@ -252,6 +255,24 @@ public sealed partial class MySqlSchedulerStore : IExecutionHistoryStore, IExecu
             return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct));
         }
         cmd.Parameters.AddWithValue("@batch", batch);
+        if (category == HistoryCategory.Alerts)
+        {
+            // 先锁定本批告警，再用同一份参数化主键集合移除确认及消息。预估和实删都只统计消息。
+            cmd.CommandText = "SELECT entry_id " + filter + " ORDER BY sequence_id LIMIT @batch FOR UPDATE";
+            var ids = new List<string>();
+            await using (var reader = await cmd.ExecuteReaderAsync(ct))
+                while (await reader.ReadAsync(ct)) ids.Add(reader.GetString(0));
+            if (ids.Count == 0) return 0;
+            cmd.Parameters.AddWithValue("@ids", JsonSerializer.Serialize(ids));
+            const string keys = "SELECT id FROM JSON_TABLE(@ids, '$[*]' COLUMNS (id CHAR(32) CHARACTER SET ascii PATH '$')) AS selected_ids";
+            cmd.CommandText = "DELETE FROM es_management WHERE action_name='告警确认' AND protected_config IS NULL AND target IN (" + keys + ")";
+            await cmd.ExecuteNonQueryAsync(ct);
+            cmd.CommandText = "DELETE FROM es_management WHERE action_name='告警' AND protected_config IS NULL AND entry_id IN (" + keys + ")";
+            var removed = await cmd.ExecuteNonQueryAsync(ct);
+            if (removed != ids.Count) throw new InvalidOperationException("告警清理批次不一致。");
+            await tx.CommitAsync(ct);
+            return removed;
+        }
         if (category == HistoryCategory.Audit)
         {
             cmd.CommandText = "DELETE " + filter + " ORDER BY sequence_id LIMIT @batch";

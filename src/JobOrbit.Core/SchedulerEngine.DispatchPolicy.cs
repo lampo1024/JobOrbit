@@ -38,7 +38,7 @@ public sealed partial class SchedulerEngine
             selected = current;
             score = value;
             // 默认全部优先级为零时仍为队首常数时间派发。
-            if (_prioritized == 0 || score == 11) break;
+            if (!_policy.PriorityEnabled || _prioritized == 0 || score == 11) break;
         }
         if (selected != null)
         {
@@ -53,7 +53,7 @@ public sealed partial class SchedulerEngine
         var rule = _options.WorkerGroups.GetValueOrDefault(group);
         var used = _groupRunning.GetValueOrDefault(group);
         if (rule is { MaxConcurrency: > 0 } && used >= rule.MaxConcurrency) return false;
-        return used < (rule?.ReservedWorkers ?? 0) || _running.Count + _freeReserved < _options.MaxWorkers;
+        return used < (rule?.ReservedWorkers ?? 0) || _running.Count + _freeReserved < _policy.ConcurrencyLimit;
     }
 
     // 优先占用本组专属槽，释放时先归还共享槽，组内并发不会被重复计入全局容量。

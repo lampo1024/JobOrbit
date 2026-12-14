@@ -45,11 +45,14 @@ internal sealed class SchedulerChanges
         internal readonly Dictionary<Guid, WorkflowRecord> Workflows = [];
         internal readonly List<ManagementEntry> Entries = [];
         internal RuntimeSettings? Settings;
-        internal bool LimitsChanged;
+        internal MaintenanceStatus? Maintenance;
+        internal MaintenanceProgress? MaintenanceProgress;
+        internal OperationsPolicy? Operations;
+        internal bool LimitsChanged => Operations != null;
         internal GroupDirectory? Groups;
         internal bool Reset;
         internal int Count => Jobs.Count + Triggers.Count + Executions.Count + Journals.Count + Workflows.Count + Entries.Count
-            + (Groups == null ? 0 : 1) + (LimitsChanged ? 1 : 0);
+            + (Groups == null ? 0 : 1) + (LimitsChanged ? 1 : 0) + (Maintenance == null ? 0 : 1);
     }
 
     /// <summary>每个连接只保留一批待发送的记录，超出上限时用一次重新同步替代不完整的增量。</summary>
@@ -78,10 +81,11 @@ internal sealed class SchedulerChanges
             lock (_gate)
             {
                 if (_batch.Reset) return;
-                var empty = _batch.Count == 0;
+                var empty = _batch.Count == 0 && _batch.MaintenanceProgress == null;
                 add(_batch, Access);
-                if (_batch.Count > Limit) _batch = new() { Reset = true };
-                if (empty && (_batch.Count != 0 || _batch.Reset)) _signal.Writer.TryWrite(true);
+                if (_batch.Count > Limit) _batch = new() { Reset = true, MaintenanceProgress = _batch.MaintenanceProgress };
+                var urgent = _batch.MaintenanceProgress != null;
+                if (empty && (_batch.Count != 0 || _batch.Reset || urgent)) _signal.Writer.TryWrite(urgent);
             }
         }
 
@@ -89,8 +93,9 @@ internal sealed class SchedulerChanges
         /// <param name="ct">连接取消令牌。</param><returns>已脱离写线程的独立批次。</returns>
         internal async Task<Batch> ReadAsync(CancellationToken ct)
         {
-            await _signal.Reader.ReadAsync(ct);
-            await Task.Delay(200, ct);
+            // 维护批次之间只间隔 100 毫秒。进度优先发送，其他事件仍按原窗口合并。
+            var urgent = await _signal.Reader.ReadAsync(ct);
+            if (!urgent) await Task.Delay(200, ct);
             lock (_gate)
             {
                 var batch = _batch;

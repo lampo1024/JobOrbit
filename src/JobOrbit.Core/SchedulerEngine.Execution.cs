@@ -21,7 +21,9 @@ public sealed partial class SchedulerEngine
     private async Task DispatchAsync()
     {
         _rateWakeAt = null;
-        while (_running.Count < _options.MaxWorkers && _readyJobs.Count > 0 && !_stop.IsCancellationRequested)
+        // 暂停时继续接收命令和到期事件。恢复后沿用原来的待执行队列与幂等键。
+        if (!_policy.DispatchEnabled) return;
+        while (_running.Count < _policy.ConcurrencyLimit && _readyJobs.Count > 0 && !_stop.IsCancellationRequested)
         {
             if (!RateAvailable() || PickReady() is not { } e) break;
             var jobId = e.JobId;
@@ -52,7 +54,7 @@ public sealed partial class SchedulerEngine
             ChangeCount(_runningByJob, jobId, 1);
             if (!_work.Writer.TryWrite(new(running, source.Token, journal))) throw new InvalidOperationException("Worker channel invariant violated.");
             MarkReady(jobId);
-            var alertDelay = _jobs[e.JobId].Definition.Alerts?.DelaySeconds ?? _options.AlertDelaySeconds;
+            var alertDelay = _jobs[e.JobId].Definition.Alerts?.DelaySeconds ?? _policy.AlertDelaySeconds;
             if (alertDelay > 0 && e.Attempt == 0 && e.FireKey.StartsWith("time:", StringComparison.Ordinal))
                 _alerts.Health(_jobs[e.JobId], "调度延迟过高", (Now - e.ScheduledAtUtc).TotalSeconds >= alertDelay, Now);
             SchedulerTelemetry.Delay.Record(Math.Max(0, (Now - e.ScheduledAtUtc).TotalMilliseconds));

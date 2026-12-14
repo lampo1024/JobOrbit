@@ -147,7 +147,8 @@ public sealed partial class SchedulerTests
             var versions = await engine.GroupsAsync();
             await engine.ChangeGroupAsync(new("create", versions.Version, group));
             var settings = await engine.SettingsAsync();
-            await engine.ChangeSettingsAsync(new(settings.Version, settings.Defaults with { PendingLimit = 77 }));
+            await engine.ChangeSettingsAsync(new(settings.Version, settings.Defaults with { PendingLimit = 77 })
+                { Policy = settings.Policy with { NotificationsEnabled = false, AlertCooldownMinutes = 42 } });
             var job = await engine.RegisterAsync(Job(group) with { Group = group });
             foreach (var id in await engine.RunPlanAsync(job.Id, plan)) await h.WaitId(id, e => e.IsTerminal);
         }
@@ -155,6 +156,8 @@ public sealed partial class SchedulerTests
         var restored = (SchedulerEngine)second.S;
         var saved = await restored.SettingsAsync();
         Assert.Equal(77, saved.Effective.PendingLimit);
+        Assert.False(saved.Policy.NotificationsEnabled);
+        Assert.Equal(42, saved.Revisions[0].Policy.AlertCooldownMinutes);
         await restored.ChangeSettingsAsync(new(saved.Version, Reset: true));
         Assert.Contains(group, (await restored.GroupsAsync()).Names);
         using var access = SchedulerAccess.Enter(new("member", [group], ["view"]));

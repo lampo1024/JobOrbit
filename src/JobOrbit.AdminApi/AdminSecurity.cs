@@ -48,6 +48,12 @@ internal static class AdminSecurity
         var path = (http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "";
         if (path.EndsWith("/groups") && http.Request.Method != "GET") return ("edit", "维护任务分组", false);
         if (path.EndsWith("/nodes")) return ("view", "查看节点名册", true);
+        if (path.EndsWith("/maintenance") || path.EndsWith("/maintenance/tables"))
+            return (SchedulerAccess.Current?.Allows("admin") == true ? "admin" :
+                SchedulerAccess.Current?.Allows("audit") == true ? "audit" : "delete", "查看数据维护", true);
+        if (path.EndsWith("/maintenance/policy")) return ("admin", "调整保留策略", true);
+        if (path.EndsWith("/maintenance/preview")) return ("delete", "预览数据清理", true);
+        if (path.EndsWith("/maintenance/clean/{id:guid}")) return ("delete", "手动清理数据", true);
         if (path.EndsWith("/settings"))
             return http.Request.Method == "GET" && SchedulerAccess.Current?.Allows("admin") != true
                 ? ("audit", "查看系统配置", true) : ("admin", "调整系统配置", true);

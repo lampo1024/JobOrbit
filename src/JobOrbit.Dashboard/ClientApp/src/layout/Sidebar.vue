@@ -5,6 +5,7 @@ import {
   ListChecks,
   Folders,
   Settings2,
+  DatabaseZap,
   Network,
   CalendarClock,
   Timer,
@@ -16,9 +17,10 @@ import {
 } from '@lucide/vue'
 import { useDashboard, type Page } from '../shared/dashboard'
 import UiButton from '../shared/components/UiButton.vue'
+import { pageAllowed } from '../shared/routes'
 import BrandMark from './BrandMark.vue'
 defineProps<{ compact: boolean }>()
-const { page, session, navigate, access, allows } = useDashboard()
+const { page, session, navigate, access } = useDashboard()
 const items = [
   { key: 'overview', label: '运行概览', icon: LayoutGrid },
   { key: 'jobs', label: '任务管理', icon: ListChecks },
@@ -30,13 +32,9 @@ const items = [
   { key: 'history', label: '执行历史', icon: History },
   { key: 'backfills', label: '补跑管理', icon: CalendarClock },
   { key: 'settings', label: '系统配置', icon: Settings2 },
+  { key: 'maintenance', label: '数据维护', icon: DatabaseZap },
   { key: 'nodes', label: '节点管理', icon: Network },
 ] as const
-function visible(key: Page) {
-  if (key === 'workflows' || key === 'nodes') return access.value?.global
-  if (key === 'settings') return access.value?.global && (allows('admin') || allows('audit'))
-  return true
-}
 const emit = defineEmits<{ navigate: [] }>()
 function go(key: Page) {
   navigate(key)
@@ -52,7 +50,7 @@ function go(key: Page) {
     <nav aria-label="调度管理">
       <p class="es-nav-label">调度管理</p>
       <UiButton
-        v-for="item in items.filter((i) => visible(i.key))"
+        v-for="item in items.filter((i) => pageAllowed(i.key, access))"
         :key="item.key"
         variant="quiet"
         :icon="item.icon"

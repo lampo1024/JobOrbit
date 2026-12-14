@@ -1,7 +1,7 @@
 namespace JobOrbit;
 
 /// <summary>内存存储的历史查询和清理，与 MySQL 保持时间边界和排序一致。</summary>
-public sealed partial class MemorySchedulerStore : IExecutionHistoryStore, IExecutionAnalysisStore, IExecutionVolumeStore, IJobStatisticsStore, IHistoryMaintenance
+public sealed partial class MemorySchedulerStore : IExecutionHistoryStore, IExecutionAnalysisStore, IExecutionVolumeStore, IJobStatisticsStore, IAlertMaintenance
 {
     private readonly Dictionary<Guid, ExecutionRecord> _archive = new();
     /// <inheritdoc/>
@@ -94,6 +94,16 @@ public sealed partial class MemorySchedulerStore : IExecutionHistoryStore, IExec
         ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
+            if (category == HistoryCategory.Alerts)
+            {
+                // 一条告警可能被多人确认。按告警计数，避免确认行单独留下或重复计入预估。
+                var messages = _entries.Where(e => e.Action == "告警" && e.AtUtc < before && e.ProtectedConfig == null);
+                if (batch == 0) return Task.FromResult(messages.LongCount());
+                var idsToRemove = messages.Take(batch).Select(e => e.Id).ToHashSet();
+                _entries.RemoveAll(e => idsToRemove.Contains(e.Id) ||
+                    e.Action == "告警确认" && e.Target is { } target && idsToRemove.Contains(target) && e.ProtectedConfig == null);
+                return Task.FromResult((long)idsToRemove.Count);
+            }
             if (category == HistoryCategory.Audit)
             {
                 var old = _entries.Where(e => e.AtUtc < before && e.ProtectedConfig == null && e.Action is not ("告警" or "告警确认" or "渠道开关" or "空间基线"));
@@ -108,7 +118,8 @@ public sealed partial class MemorySchedulerStore : IExecutionHistoryStore, IExec
                 HistoryCategory.Failure => e.Status == ExecutionStatus.Failed,
                 HistoryCategory.DeadLetter => e.Status == ExecutionStatus.DeadLetter && e.Review?.State == "resolved",
                 HistoryCategory.Other => e.Status is ExecutionStatus.Cancelled or ExecutionStatus.Skipped,
-                HistoryCategory.Logs => e.Attempts.Any(a => a.Report?.Logs.Count > 0),
+                HistoryCategory.Logs => (e.Status != ExecutionStatus.DeadLetter || e.Review?.State == "resolved") &&
+                    e.Attempts.Any(a => a.Report?.Logs.Count > 0),
                 _ => false
             }));
             if (batch == 0) return Task.FromResult(rows.LongCount());

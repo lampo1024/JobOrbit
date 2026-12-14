@@ -11,6 +11,7 @@ const props = defineProps<{
   resetOn?: number
   action?: string
   danger?: boolean
+  confirmDisabled?: boolean
   width?: number
   compact?: boolean
   submit: () => Promise<unknown>
@@ -30,6 +31,7 @@ watch(
   () => (validation.value = ''),
 )
 async function confirm() {
+  if (props.confirmDisabled) return
   validation.value = ''
   try {
     await save(props.submit, () => (visible.value = false))
@@ -63,7 +65,12 @@ async function confirm() {
       <div class="es-dialog-footer">
         <span role="alert" class="es-validation">{{ validation }}</span>
         <UiButton :disabled="busy" @click="visible = false">取消</UiButton>
-        <UiButton :variant="danger ? 'destructive' : 'primary'" :loading="busy" @click="confirm">
+        <UiButton
+          :variant="danger ? 'destructive' : 'primary'"
+          :disabled="confirmDisabled"
+          :loading="busy"
+          @click="confirm"
+        >
           {{ action ?? '保存配置' }}
         </UiButton>
       </div>

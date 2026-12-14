@@ -10,6 +10,11 @@ public sealed class WorkerGroupOptions
 /// <summary>由宿主配置并在调度器启动前校验的调度、告警和清理选项。</summary>
 public sealed class SchedulerOptions
 {
+    // 默认延续原有行为。受管宿主也可从启动配置指定默认开关。
+    public bool DispatchEnabled { get; set; } = true;
+    public bool ManualRunsEnabled { get; set; } = true;
+    public bool PriorityEnabled { get; set; } = true;
+    public bool NotificationsEnabled { get; set; } = true;
     // 零保留既有不设限行为。容量包括等待重试的记录，避免重试重新入队突破上限。
     public int PendingLimit { get; set; }
     public int PauseAfterFailures { get; set; }
@@ -30,6 +35,8 @@ public sealed class SchedulerOptions
     public Dictionary<HistoryCategory, int> Retention { get; set; } = new();
     public bool ArchiveHistory { get; set; }
     public int HistoryRetentionDays { get; set; }
+    // 启用后首次等待一分钟，之后从上轮结束时起按此间隔调度。
+    public int MaintenanceIntervalHours { get; set; } = 24;
     public int AlertAfterFailures { get; set; } = 1;
     public int AlertCooldownMinutes { get; set; } = 15;
     public int SlowExecutionSeconds { get; set; }
@@ -59,6 +66,8 @@ public sealed class SchedulerOptions
         if (Channels.Select(c => c.Name).Distinct().Count() != Channels.Length || AlertQueueThreshold < 0 || AlertDelaySeconds < 0 ||
             AlertNoSuccessMinutes < 0 || QuietStart.HasValue != QuietEnd.HasValue ||
             !TimeZoneInfo.TryFindSystemTimeZoneById(AlertTimeZone, out _)) throw new ArgumentException("告警渠道、阈值或静默时段无效。");
+        if (MaintenanceIntervalHours is < 1 or > 168)
+            throw new ArgumentException("自动清理间隔应为 1 至 168 小时。");
         if (Retention.Any(p => !Enum.IsDefined(p.Key) || p.Key == HistoryCategory.All || p.Value is < 0 or > 36500))
             throw new ArgumentException("分类保留配置无效。");
         if (PendingLimit < 0 || PauseAfterFailures < 0 || HistoryRetentionDays is < 0 or > 36500 || AlertAfterFailures < 1 || AlertCooldownMinutes is < 0 or > 43200

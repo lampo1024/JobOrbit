@@ -108,7 +108,7 @@ public static class SchedulerServiceCollectionExtensions
         services.AddSingleton<IScheduler>(sp => sp.GetRequiredService<SchedulerEngine>());
         services.AddHostedService<SchedulerEngine>(sp => sp.GetRequiredService<SchedulerEngine>());
         services.AddHostedService<SchedulerAlerts>(sp => sp.GetRequiredService<SchedulerAlerts>());
-        if (options.HistoryRetentionDays > 0 || options.Retention.Values.Any(days => days > 0)) services.AddHostedService<HistoryRetentionService>();
+        services.AddHostedService<HistoryRetentionService>();
         return new(services, registry);
     }
 }

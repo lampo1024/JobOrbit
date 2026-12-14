@@ -12,6 +12,19 @@ public sealed record SchedulerAlert(Guid JobId, string JobKey, Guid ExecutionId,
 /// <summary>接收调度器提交后的执行结果，按任务合并告警。通知发送与调度循环隔离。</summary>
 public sealed class SchedulerAlerts(SchedulerOptions options, ILogger<SchedulerAlerts> logger, IEnumerable<ISchedulerAlertSink> sinks) : BackgroundService
 {
+    private RuntimePolicy _policy = SchedulerEngine.HostPolicy(options);
+
+    /// <summary>仅在单写者线程切换告警策略，停用阈值时清理相应的越界标记。</summary>
+    /// <param name="policy">调度器已验证并持久化的生效策略。</param>
+    internal void ApplyPolicy(RuntimePolicy policy)
+    {
+        if (policy.AlertQueueThreshold == 0) _health.Remove((Guid.Empty, "等待队列积压"));
+        if (policy.AlertDelaySeconds == 0 && _policy.AlertDelaySeconds != 0)
+            foreach (var key in _health.Keys.Where(k => k.Item2 == "调度延迟过高" && _rules.GetValueOrDefault(k.Item1)?.DelaySeconds == null).ToArray())
+                _health.Remove(key);
+        _policy = policy;
+    }
+
     private readonly Dictionary<Guid, JobAlerts> _rules = new();
     private readonly Dictionary<Guid, string> _owners = new();
     private readonly HashSet<Guid> _watched = [];
@@ -97,6 +110,18 @@ public sealed class SchedulerAlerts(SchedulerOptions options, ILogger<SchedulerA
     private readonly Dictionary<Guid, int> _failures = new();
     private readonly Dictionary<(Guid, string), DateTimeOffset> _last = new();
     private readonly Queue<SchedulerAlert> _recent = new();
+
+    /// <summary>清理成功后同步移除进程内的过期告警，防止最近消息列表再次展示已删除的记录。</summary>
+    /// <param name="before">本批清理的排他时间上界。</param>
+    internal void ExpireBefore(DateTimeOffset before)
+    {
+        lock (_recent)
+        {
+            var remaining = _recent.Where(a => a.AtUtc >= before).ToArray();
+            _recent.Clear();
+            foreach (var item in remaining) _recent.Enqueue(item);
+        }
+    }
     private readonly Channel<(SchedulerAlert Alert, string? Channel, string? Owner)> _outbox =
         Channel.CreateBounded<(SchedulerAlert, string?, string?)>(256);
 
@@ -113,7 +138,7 @@ public sealed class SchedulerAlerts(SchedulerOptions options, ILogger<SchedulerA
         if (record.Status is ExecutionStatus.Failed or ExecutionStatus.DeadLetter)
         {
             _failures[id] = ++count;
-            if (count < (_rules.GetValueOrDefault(id)?.AfterFailures ?? options.AlertAfterFailures)) return;
+            if (count < (_rules.GetValueOrDefault(id)?.AfterFailures ?? _policy.AlertAfterFailures)) return;
             reason = record.Attempts[^1].Outcome == AttemptOutcome.TimedOut ? "执行超时" :
                 record.Status == ExecutionStatus.DeadLetter ? "重试耗尽" : "执行失败";
         }
@@ -121,7 +146,7 @@ public sealed class SchedulerAlerts(SchedulerOptions options, ILogger<SchedulerA
         {
             _success[id] = now;
             _failures.Remove(id);
-            if (options.SlowExecutionSeconds > 0 && record.StartedAtUtc is { } start && (now - start).TotalSeconds >= options.SlowExecutionSeconds)
+            if (_policy.SlowExecutionSeconds > 0 && record.StartedAtUtc is { } start && (now - start).TotalSeconds >= _policy.SlowExecutionSeconds)
                 reason = "执行耗时超限";
             else
             {
@@ -139,7 +164,7 @@ public sealed class SchedulerAlerts(SchedulerOptions options, ILogger<SchedulerA
         var incidentKey = (id, reason);
         var state = _incidents.GetValueOrDefault(incidentKey, (now, 0));
         _incidents[incidentKey] = (state.Item1, state.Item2 + 1);
-        var suppressed = _last.TryGetValue(incidentKey, out var previous) && now - previous < TimeSpan.FromMinutes(options.AlertCooldownMinutes);
+        var suppressed = _last.TryGetValue(incidentKey, out var previous) && now - previous < TimeSpan.FromMinutes(_policy.AlertCooldownMinutes);
         if (!suppressed) _last[incidentKey] = now;
         Publish(new(id, record.Snapshot.Key, record.Id, reason, count, now, state.Item1, state.Item2 + 1), suppressed);
     }
@@ -158,7 +183,8 @@ public sealed class SchedulerAlerts(SchedulerOptions options, ILogger<SchedulerA
         var start = rule != null ? rule.QuietStart : options.QuietStart;
         var end = rule != null ? rule.QuietEnd : options.QuietEnd;
         var quiet = start is { } from && end is { } to && TimeOnly.FromDateTime(local.DateTime).IsBetween(from, to);
-        alert = alert with { Muted = quiet || suppressed };
+        // 通知静默只阻止新消息入队，保留面板告警和审计记录供管理员追溯。
+        alert = alert with { Muted = !_policy.NotificationsEnabled || quiet || suppressed };
         if (!suppressed) lock (_recent)
         {
             if (_recent.Count >= 100) _recent.Dequeue();
@@ -193,32 +219,6 @@ public sealed class SchedulerAlerts(SchedulerOptions options, ILogger<SchedulerA
                     (c.JobKey == null || c.JobKey == alert.JobKey) && (c.Owner == null || c.Owner == owner))
                 .Select(c => Send(c.Name, ct => c.SendAsync(client, alert, ct)))
                 .Concat(sinks.Where(_ => selected == null).Select(s => Send(s.GetType().Name, ct => s.SendAsync(alert, ct)))));
-        }
-    }
-}
-
-/// <summary>仅配置了保留天数时启动，避免为未开启清理的调度器引入数据库轮询。</summary>
-internal sealed class HistoryRetentionService(SchedulerEngine engine, SchedulerOptions options, TimeProvider clock,
-    ILogger<HistoryRetentionService> logger) : BackgroundService
-{
-    /// <summary>每日批量清理一次，错开启动恢复阶段。</summary>
-    /// <param name="stoppingToken">宿主停止令牌。</param><returns>清理服务的生命周期任务。</returns>
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
-    {
-        await Task.Delay(TimeSpan.FromMinutes(1), clock, stoppingToken);
-        while (!stoppingToken.IsCancellationRequested)
-        {
-            long removed = 0;
-            if (options.Retention.Count == 0)
-                removed = await engine.PruneHistoryAsync(options.HistoryRetentionDays, false, stoppingToken, archive: options.ArchiveHistory);
-            else foreach (var category in Enum.GetValues<HistoryCategory>().Where(c => c != HistoryCategory.All))
-            {
-                var detail = category is not (HistoryCategory.Audit or HistoryCategory.Logs);
-                var days = options.Retention.GetValueOrDefault(category, detail ? options.HistoryRetentionDays : 0);
-                if (days > 0) removed += await engine.PruneHistoryAsync(days, false, stoppingToken, category, detail && options.ArchiveHistory);
-            }
-            logger.LogInformation("历史清理完成，共移除 {Count} 条明细。", removed);
-            await Task.Delay(TimeSpan.FromDays(1), clock, stoppingToken);
         }
     }
 }

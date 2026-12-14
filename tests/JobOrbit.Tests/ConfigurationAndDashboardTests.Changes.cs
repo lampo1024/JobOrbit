@@ -57,6 +57,73 @@ public sealed partial class ConfigurationAndDashboardTests
         throw new EndOfStreamException();
     }
 
+    /// <summary>用真实 SSE 流检查多批手动和自动清理，进度仅计入已提交的数据，且不传出预览凭证。</summary>
+    /// <param name="automatic">是否通过虚拟时钟触发自动计划。</param>
+    /// <returns>验证中途快照、累计批次和最终状态的异步任务。</returns>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MaintenancePushesCommittedBatches(bool automatic)
+    {
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var app = await Start(false, configure: services => services.AddSingleton<TimeProvider>(clock));
+        var engine = app.Services.GetRequiredService<SchedulerEngine>();
+        var store = app.Services.GetRequiredService<ISchedulerStore>();
+        var old = clock.GetUtcNow().AddDays(-4);
+        await store.CommitAsync(new(Entries: Enumerable.Range(0, 2501)
+            .Select(_ => new ManagementEntry(Guid.NewGuid(), old, "sensitive-actor", "告警", null, true)).ToArray()), default);
+        var ticket = await engine.PreviewMaintenanceAsync(new(HistoryCategory.Alerts, 2));
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "yes");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        using var response = await client.GetAsync(ChangesPath, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var stream = new StreamReader(await response.Content.ReadAsStreamAsync());
+        Assert.Equal("ready", (await ReadEventAsync(stream, timeout.Token)).Event);
+        Task<MaintenanceRun>? pending = null;
+        if (automatic)
+        {
+            var state = await engine.MaintenanceAsync();
+            await engine.ChangeMaintenanceAsync(new(state.Version, state.Policy with { Enabled = true, Audit = 1, Alerts = 2 }));
+            clock.Advance(TimeSpan.FromMinutes(1));
+        }
+        else pending = engine.CleanAsync(ticket.Id);
+
+        long previous = 0;
+        var intermediate = false;
+        while (true)
+        {
+            var (name, data) = await ReadEventAsync(stream, timeout.Token);
+            if (name != "maintenance-progress") continue;
+            Assert.DoesNotContain(ticket.Id.ToString(), data);
+            Assert.DoesNotContain("sensitive-actor", data);
+            var progress = JsonSerializer.Deserialize<MaintenanceProgress>(data, JsonSerializerOptions.Web)!;
+            Assert.Equal(automatic, progress.Automatic);
+            Assert.Equal(automatic ? null : 2501L, progress.Expected);
+            Assert.InRange(progress.Processed, previous, 2501);
+            previous = progress.Processed;
+            if (progress.Success.HasValue)
+            {
+                Assert.True(progress.Success);
+                Assert.Equal(2501, progress.Processed);
+                Assert.Equal(6, progress.Batches);
+                Assert.Equal(automatic ? 2 : 1, progress.Step);
+                Assert.Equal(progress.Steps, progress.Step);
+                break;
+            }
+            if (!intermediate && progress.Processed is > 0 and < 2501)
+            {
+                var current = await engine.MaintenanceAsync();
+                Assert.True(current.Running);
+                Assert.Equal(progress.RunId, current.Progress?.RunId);
+                Assert.True(current.Progress?.Processed >= progress.Processed);
+                intermediate = true;
+            }
+        }
+        if (pending != null) await pending;
+        Assert.True(intermediate);
+        Assert.Null((await engine.MaintenanceAsync()).Progress);
+    }
+
     /// <summary>匿名连接不能读取通知，只读面板允许订阅且不泄露非授权分组或执行数据。</summary>
     /// <returns>异步测试任务。</returns>
     [Fact]
@@ -74,6 +141,8 @@ public sealed partial class ConfigurationAndDashboardTests
         Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
         using var stream = new StreamReader(await response.Content.ReadAsStreamAsync());
         Assert.Equal("ready", (await ReadEventAsync(stream, timeout.Token)).Event);
+        // 即使正在维护也不能向分组账号发送全局清理进度。
+        await engine.PruneHistoryAsync(3, false, category: HistoryCategory.Audit);
         var hidden = await engine.RegisterAsync(new("hidden", "noop", Group: "west"));
         await engine.TriggerNowAsync(hidden.Id);
         await engine.RegisterAsync(new("visible", "noop", Group: "east", PayloadJson: "{\"secret\":\"private\"}"));
@@ -86,6 +155,44 @@ public sealed partial class ConfigurationAndDashboardTests
         Assert.DoesNotContain("private", data);
         Assert.Empty(json.RootElement.GetProperty("executions").EnumerateArray());
         Assert.Empty(json.RootElement.GetProperty("audit").EnumerateArray());
+    }
+
+    /// <summary>配置推送要更新运维摘要与当前积压窗口，分组账号不能收到全局历史和操作人。</summary>
+    /// <param name="scoped">是否使用仅能查看 east 组的账号。</param>
+    /// <returns>经真实事件流读取受权限约束的变更帧。</returns>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SettingsUpdatesRespectScopeAndRefreshBacklog(bool scoped)
+    {
+        await using var app = await Start(false);
+        var engine = app.Services.GetRequiredService<SchedulerEngine>();
+        var initial = await engine.SettingsAsync();
+        var paused = initial.Policy with { DispatchEnabled = false, AlertDelaySeconds = 0 };
+        await engine.ChangeSettingsAsync(new(0, initial.Effective) { Policy = paused });
+        var job = await engine.RegisterAsync(new("pending", "noop", Group: "east"));
+        await engine.TriggerNowAsync(job.Id);
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "yes");
+        if (scoped) client.DefaultRequestHeaders.Add("X-Test-Group", "east");
+        using var response = await client.GetAsync(ChangesPath, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var stream = new StreamReader(await response.Content.ReadAsStreamAsync());
+        using var ready = JsonDocument.Parse((await ReadEventAsync(stream, timeout.Token)).Data);
+        client.DefaultRequestHeaders.Add("X-Scheduler-Stream", ready.RootElement.GetProperty("streamId").GetString());
+        using var baseline = JsonDocument.Parse(await client.GetStringAsync(
+            "/ops/scheduler/api/executions/page?analysis=unlimited&pageSize=20&page=1", timeout.Token));
+        Assert.Equal(1, baseline.RootElement.GetProperty("total").GetInt32());
+
+        await engine.ChangeSettingsAsync(new(1, initial.Effective) { Policy = paused with { AlertDelaySeconds = 3 } });
+        using var json = JsonDocument.Parse((await ReadEventAsync(stream, timeout.Token)).Data);
+        var frame = json.RootElement;
+        Assert.Equal(0, frame.GetProperty("history").GetProperty("total").GetInt32());
+        Assert.Equal(3, frame.GetProperty("operations").GetProperty("alertDelaySeconds").GetInt32());
+        Assert.False(frame.GetProperty("snapshot").GetProperty("dispatchEnabled").GetBoolean());
+        if (scoped) Assert.Equal(JsonValueKind.Null, frame.GetProperty("settings").ValueKind);
+        else Assert.Equal(2, frame.GetProperty("settings").GetProperty("revisions").GetArrayLength());
     }
 
     /// <summary>推送可用于直接更新终态和运行报告，重连后不会发送原始配置。</summary>

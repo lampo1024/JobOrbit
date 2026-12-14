@@ -72,8 +72,105 @@ public sealed partial class ConfigurationAndDashboardTests
             new { version = 0, limits = new { pendingLimit = 7 } })).StatusCode);
         var saved = await client.PostAsJsonAsync(settings, new SettingsCommand(0, new(7, 1, 3, 0, false)));
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
-        Assert.Equal(7, (await client.GetFromJsonAsync<RuntimeSettings>(settings))!.Effective.PendingLimit);
+        var baseline = (await client.GetFromJsonAsync<RuntimeSettings>(settings))!;
+        Assert.Equal(7, baseline.Effective.PendingLimit);
+        // 新策略也需要完整提交。旧版只写限制时保留现有策略，旧版本不能覆盖后续保存。
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(settings,
+            new { version = 1, limits = baseline.Effective, policy = new { dispatchEnabled = false } })).StatusCode);
+        var command = new SettingsCommand(1, baseline.Effective)
+        {
+            Policy = baseline.Policy with { ManualRunsEnabled = false, DispatchEnabled = false, SlowExecutionSeconds = 42 }
+        };
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync(settings, command)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(settings, command)).StatusCode);
+        var current = (await client.GetFromJsonAsync<RuntimeSettings>(settings))!;
+        Assert.Equal(2, current.Version);
+        Assert.Equal(command.Policy, current.Revisions[0].Policy);
+        var snapshot = (await client.GetFromJsonAsync<SchedulerSnapshot>("/ops/scheduler/api/snapshot"))!;
+        Assert.False(snapshot.DispatchEnabled);
+        Assert.False(snapshot.ManualRunsEnabled);
+        var operations = await client.GetFromJsonAsync<JsonElement>("/ops/scheduler/api/operations");
+        Assert.Equal(42, operations.GetProperty("slowExecutionSeconds").GetInt32());
     }
+    /// <summary>通过真实防伪会话保存策略、预览过期消息和提交删除，重复凭据不能再次执行。</summary>
+    /// <returns>检验删除后的状态与管理页面读取的维护记录一致。</returns>
+    [Fact]
+    public async Task DashboardMaintenanceRequiresAValidPreview()
+    {
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var app = await Start(false, configure: services => services.AddSingleton<TimeProvider>(clock));
+        var engine = app.Services.GetRequiredService<SchedulerEngine>();
+        await engine.AuditAsync("告警", Guid.NewGuid(), true, "{}");
+        clock.Advance(TimeSpan.FromDays(3));
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "yes");
+        var session = await client.GetAsync("/ops/scheduler/session");
+        var csrf = await session.Content.ReadFromJsonAsync<JsonElement>();
+        client.DefaultRequestHeaders.Add(csrf.GetProperty("headerName").GetString()!, csrf.GetProperty("token").GetString()!);
+        client.DefaultRequestHeaders.Add("Cookie", session.Headers.GetValues("Set-Cookie").First().Split(';')[0]);
+        const string url = "/ops/scheduler/api/maintenance";
+        var state = (await client.GetFromJsonAsync<MaintenanceStatus>(url))!;
+        var inventory = (await client.GetFromJsonAsync<MaintenanceInventory>(url + "/tables"))!;
+        Assert.Contains(inventory.Tables, t => t.Name == "management" && t.Rows > 0);
+        Assert.Contains(inventory.Tables, t => t.Name == "executions" && t.Rows == 0);
+        var command = new MaintenanceCommand(state.Version, state.Policy with { Alerts = 2 });
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync(url + "/policy", command)).StatusCode);
+        var response = await client.PostAsJsonAsync(url + "/preview", new MaintenanceRequest(HistoryCategory.Alerts, 2));
+        var preview = (await response.Content.ReadFromJsonAsync<MaintenancePreview>())!;
+        Assert.Equal(1, preview.Item.Count);
+        var path = url + "/clean/" + preview.Id;
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync(path, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync(path, null)).StatusCode);
+        var updated = (await client.GetFromJsonAsync<MaintenanceStatus>(url))!;
+        var run = Assert.Single(updated.Runs);
+        Assert.Equal("test-admin", run.Actor);
+        Assert.Equal(1, Assert.Single(run.Items).Count);
+        Assert.False(updated.Running);
+    }
+
+    /// <summary>模拟浏览器在首次提交后刷新，另一请求能读取运行快照，服务端只完成一次清理。</summary>
+    /// <returns>验证断开原请求不会撤销已受理的批次或允许凭证重放。</returns>
+    [Fact]
+    public async Task ReloadDuringCleanupKeepsTheAcceptedRun()
+    {
+        await using var app = await Start(false);
+        var store = app.Services.GetRequiredService<ISchedulerStore>();
+        await store.CommitAsync(new(Entries: Enumerable.Range(0, 3001).Select(_ =>
+            new ManagementEntry(Guid.NewGuid(), DateTimeOffset.UtcNow.AddDays(-10), "sample", "测试审计", null, true)).ToArray()), default);
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "yes");
+        using var session = await client.GetAsync("/ops/scheduler/session");
+        var csrf = await session.Content.ReadFromJsonAsync<JsonElement>();
+        client.DefaultRequestHeaders.Add(csrf.GetProperty("headerName").GetString()!, csrf.GetProperty("token").GetString()!);
+        client.DefaultRequestHeaders.Add("Cookie", session.Headers.GetValues("Set-Cookie").First().Split(';')[0]);
+        const string url = "/ops/scheduler/api/maintenance";
+        using var estimate = await client.PostAsJsonAsync(url + "/preview", new MaintenanceRequest(HistoryCategory.Audit, 1));
+        var ticket = (await estimate.Content.ReadFromJsonAsync<MaintenancePreview>())!;
+        var path = url + "/clean/" + ticket.Id;
+        using var request = new CancellationTokenSource();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var post = client.PostAsync(path, null, request.Token);
+        MaintenanceStatus state;
+        do
+        {
+            await Task.Delay(20, limit.Token);
+            state = (await client.GetFromJsonAsync<MaintenanceStatus>(url, limit.Token))!;
+        } while (state.Progress is not { Processed: > 0 } && state.Runs.Count == 0);
+        Assert.True(state.Running);
+        request.Cancel();
+        try { (await post).Dispose(); }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        do
+        {
+            await Task.Delay(25, limit.Token);
+            state = (await client.GetFromJsonAsync<MaintenanceStatus>(url, limit.Token))!;
+        } while (state.Running);
+        var run = Assert.Single(state.Runs);
+        Assert.True(run.Success);
+        Assert.Equal(3001, Assert.Single(run.Items).Count);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync(path, null)).StatusCode);
+    }
+
     [Fact]
     public async Task CronPreviewRequiresAuthorizationAndSupportsReadOnlyDashboard()
     {
@@ -104,6 +201,9 @@ public sealed partial class ConfigurationAndDashboardTests
         using var client = app.GetTestClient(); client.DefaultRequestHeaders.Add("X-Test-Admin", "yes");
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/ops/scheduler/api/snapshot")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/ops/scheduler/api/settings")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/ops/scheduler/api/maintenance")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/ops/scheduler/api/maintenance/tables")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/ops/scheduler/api/maintenance/policy", new MaintenanceCommand(0, Reset: true))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/ops/scheduler/api/settings", new SettingsCommand(0, Reset: true))).StatusCode);
         await app.Services.GetRequiredService<SchedulerEngine>().RegisterAsync(new("readonly", "noop", PayloadJson: "{\"password\":\"test\"}"));
         var row = Assert.Single((await client.GetFromJsonAsync<JobRecord[]>("/ops/scheduler/api/jobs"))!);
@@ -136,6 +236,9 @@ public sealed partial class ConfigurationAndDashboardTests
         Assert.Equal(HttpStatusCode.Forbidden, (await client.DeleteAsync(root + "jobs/" + a.Id)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "audit")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "nodes")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "maintenance")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "maintenance/tables")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "maintenance/preview", new MaintenanceRequest(HistoryCategory.Alerts, 1))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "settings")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "settings", new SettingsCommand(0, Reset: true))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "groups", new GroupCommand("create", 0, "east"))).StatusCode);

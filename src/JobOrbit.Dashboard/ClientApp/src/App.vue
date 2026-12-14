@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { defineAsyncComponent } from 'vue'
 import { provideDashboard } from './shared/dashboard'
 import UiTooltipHost from './shared/components/UiTooltipHost.vue'
 import Workspace from './layout/Workspace.vue'
@@ -16,6 +17,7 @@ import NodesPage from './features/nodes/NodesPage.vue'
 const pages = {
   nodes: NodesPage,
   settings: SettingsPage,
+  maintenance: defineAsyncComponent(() => import('./features/maintenance/MaintenancePage.vue')),
   backfills: BackfillsPage,
   groups: GroupsPage,
   workflows: WorkflowPage,

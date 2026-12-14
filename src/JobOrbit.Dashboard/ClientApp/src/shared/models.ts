@@ -189,6 +189,8 @@ export interface Snapshot {
   triggers: number
   pending: number
   running: number
+  dispatchEnabled?: boolean
+  manualRunsEnabled?: boolean
   runningByJob?: Record<string, number>
   retryWaiting: number
   maxWorkers: number

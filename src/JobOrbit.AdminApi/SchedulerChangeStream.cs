@@ -80,6 +80,18 @@ internal sealed class SchedulerChangeStream(SchedulerEngine engine, SchedulerAcc
                         if (items.Length != 0 || old.Count != 0) nodes = new { items, removed = old.Keys.ToArray() };
                     }
                 }
+                // 独立事件复用同一条 SSE 连接，避免整轮结束时分页窗口重建吞掉最后一次进度。
+                if (batch.MaintenanceProgress is { } progress)
+                {
+                    var payload = JsonSerializer.Serialize(progress, json);
+                    if (!await AdminSecurity.IsCurrentAsync(httpContext, access, readOnly))
+                    {
+                        await WriteAsync(response, "event: revoked\ndata: {}\n\n", ct);
+                        return;
+                    }
+                    await WriteAsync(response, $"event: maintenance-progress\ndata: {payload}\n\n", ct);
+                    if (batch.Count == 0 && !batch.Reset && nodes == null) continue;
+                }
                 var delta = await ProjectAsync(subscription, batch, nodes, ct);
                 if (delta == null) continue;
                 var data = JsonSerializer.Serialize(delta, json);
@@ -114,7 +126,9 @@ internal sealed class SchedulerChangeStream(SchedulerEngine engine, SchedulerAcc
             return new { row = AdminEndpoints.ForDisplay(record), change.Before };
         }).ToArray();
         AnalysisSummary? analysis = null;
-        if (subscription.Analysis is { } zone && (executions.Length != 0 || batch.Jobs.Count != 0 || batch.Count == 0))
+        // 调整延迟阈值可能立即改变等待超期的成员，即使期间没有新的任务执行。
+        var backlogChanged = batch.LimitsChanged || batch.Jobs.Count != 0 || batch.Count == 0;
+        if (subscription.Analysis is { } zone && (executions.Length != 0 || backlogChanged))
         {
             var previous = subscription.PreviousAnalysis;
             var summary = (await engine.OverviewAsync(zone, ct)).Analysis;
@@ -129,14 +143,14 @@ internal sealed class SchedulerChangeStream(SchedulerEngine engine, SchedulerAcc
                 subscription.PreviousAnalysis = summary;
             }
         }
-        var history = subscription.Page is { } page && (executions.Length != 0 || page.IsBacklog && (batch.Jobs.Count != 0 || batch.Count == 0))
+        var history = subscription.Page is { } page && (executions.Length != 0 || page.IsBacklog && backlogChanged)
             ? await page.ApplyAsync(engine, batch.Executions.Values, ct) : null;
         if (batch.Count == 0 && analysis == null && history == null && nodes == null) return null;
         var snapshot = batch.LimitsChanged || executions.Length + batch.Jobs.Count + batch.Triggers.Count > 0
             ? await engine.GetSnapshotAsync(ct) : null;
         return new
         {
-            snapshot, analysis, batch.Groups, batch.Settings, nodes,
+            snapshot, analysis, batch.Groups, batch.Settings, batch.Operations, batch.Maintenance, nodes,
             // 配置编辑时单独读取，推送不携带任务模板或受保护的版本原件。
             jobs = batch.Jobs.Values.Select(j => j with { Definition = j.Definition with { PayloadJson = null } }),
             triggers = batch.Triggers.Values.Select(AdminEndpoints.VisibleTrigger),

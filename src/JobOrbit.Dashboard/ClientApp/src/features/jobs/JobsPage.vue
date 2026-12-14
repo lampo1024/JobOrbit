@@ -61,12 +61,21 @@ async function openLast(id: string) {
     error.value = '无法读取最近执行，请刷新列表。'
   }
 }
-const { jobs, snapshot, busy, readOnly, confirmAction, refreshTable, error, can, access } = usePage(
-  async (target) => {
-    await load()
-    if (target?.create && can('edit')) editing.value = null
-  },
-)
+const {
+  jobs,
+  snapshot,
+  busy,
+  readOnly,
+  confirmAction,
+  refreshTable,
+  error,
+  can,
+  canRunNow,
+  access,
+} = usePage(async (target) => {
+  await load()
+  if (target?.create && can('edit')) editing.value = null
+})
 const {
   query,
   tag,
@@ -242,7 +251,7 @@ function copy(job: Job) {
         />
       </template>
       <div v-if="checked.length" class="es-filters">
-        <BatchRunButton v-if="can('execute')" :items="batchItems" @done="checked = []" />
+        <BatchRunButton v-if="canRunNow" :items="batchItems" @done="checked = []" />
         <strong>已选 {{ checked.length }} / 100</strong>
         <UiButton
           v-if="can('edit')"
@@ -351,10 +360,10 @@ function copy(job: Job) {
           <div class="es-row-actions" @click.stop>
             <UiButton variant="quiet" label="详情" :icon="Eye" @click="details = row.id" />
             <UiButton
-              v-if="(can('execute') || can('backfill')) && jobState(row.status) !== 'Deleted'"
+              v-if="(canRunNow || can('backfill')) && jobState(row.status) !== 'Deleted'"
               variant="text"
               :icon="Play"
-              label="执行"
+              :label="canRunNow ? '执行' : '补跑'"
               :disabled="busy || jobState(row.status) !== 'Active'"
               @click="running = row"
             />

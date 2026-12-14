@@ -144,7 +144,8 @@ const {
   access,
   allows,
 } = usePage(async (target) => {
-  if (target) {
+  if (target?.operations) operations.value = true
+  else if (target) {
     clear()
     jobId.value = target.jobId ?? ''
     analysis.value = target.analysis
@@ -274,7 +275,7 @@ onDeactivated(() => {
         :items="replayItems"
         @done="checked = []"
       />
-      <UiButton v-if="!live" :icon="BellRing" @click="operations = true">告警与清理</UiButton>
+      <UiButton v-if="!live" :icon="BellRing" @click="operations = true">告警与存储</UiButton>
     </PageHeading>
     <UiTablePanel
       :title="live ? '活跃执行' : failures ? '失败记录' : '执行记录'"

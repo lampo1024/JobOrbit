@@ -1,22 +1,62 @@
 namespace JobOrbit;
 
-/// <summary>系统配置页的安全投影。仅展示容量、运行限制和宿主默认值。</summary>
+/// <summary>系统配置的安全投影，供全局管理员和审计员读取或接收推送。</summary>
 public sealed record RuntimeSettings(long Version, RuntimeLimits Effective, RuntimeLimits Defaults,
-    bool Overridden, int MaxWorkers, int CommandCapacity, int ReservedWorkers, bool CanPersist);
+    bool Overridden, int MaxWorkers, int CommandCapacity, int ReservedWorkers, bool CanPersist)
+{
+    public required RuntimePolicy Policy { get; init; }
+    public required RuntimePolicy PolicyDefaults { get; init; }
+    public required IReadOnlyList<SettingsRevision> Revisions { get; init; }
+    public bool InMemory { get; init; }
+}
 
-/// <summary>变更需携带编辑时的版本。恢复默认值使用显式标记，防止漏传配置意外重置。</summary>
-public sealed record SettingsCommand(long Version, RuntimeLimits? Limits = null, bool Reset = false);
+/// <summary>旧版客户端只发送 Limits，不能因此丢弃其他管理员已配置的策略。</summary>
+public sealed record SettingsCommand(long Version, RuntimeLimits? Limits = null, bool Reset = false)
+{
+    public RuntimePolicy? Policy { get; init; }
+}
 
-/// <summary>单写者负责校验和持久化热配置。工作线程及停机路径读取同一份不可变快照。</summary>
+/// <summary>运维抽屉只接收原有只读阈值，避免分组账号通过增量推送读到配置历史和操作人。</summary>
+internal sealed record OperationsPolicy(long SettingsVersion, int PauseAfterFailures, bool NotificationsEnabled,
+    int AlertAfterFailures, int AlertCooldownMinutes, int SlowExecutionSeconds, int AlertQueueThreshold, int AlertDelaySeconds);
+
+/// <summary>调度单写者校验并提交完整的运行配置。应用前先持久化，保证失败时继续使用原配置。</summary>
 public sealed partial class SchedulerEngine
 {
     private readonly RuntimeLimits _defaults;
     private volatile RuntimeLimits _limits;
+    private readonly RuntimePolicy _policyDefaults;
+    private RuntimePolicy _policy;
+    private int ReservedWorkers => _options.WorkerGroups.Values.Sum(x => x.ReservedWorkers);
 
-    // 额外分配的 Worker、邮箱容量及外部凭据均由宿主维护，不允许以任意配置路径写入。
+    /// <summary>从启动选项提取运行策略，告警服务与调度循环共享同一组默认规则。</summary>
+    /// <param name="options">宿主已绑定的调度选项。</param>
+    /// <returns>可安全交给控制台的策略快照。</returns>
+    internal static RuntimePolicy HostPolicy(SchedulerOptions options) => new()
+    {
+        DispatchEnabled = options.DispatchEnabled,
+        ManualRunsEnabled = options.ManualRunsEnabled,
+        PriorityEnabled = options.PriorityEnabled,
+        NotificationsEnabled = options.NotificationsEnabled,
+        ConcurrencyLimit = options.MaxWorkers,
+        CommandBatchSize = options.CommandBatchSize,
+        DueBatchSize = options.DueBatchSize,
+        AlertAfterFailures = options.AlertAfterFailures,
+        AlertCooldownMinutes = options.AlertCooldownMinutes,
+        SlowExecutionSeconds = options.SlowExecutionSeconds,
+        AlertQueueThreshold = options.AlertQueueThreshold,
+        AlertDelaySeconds = options.AlertDelaySeconds
+    };
+
     private RuntimeSettings SettingsView() => new(_console.SettingsVersion, _limits, _defaults,
-        _console.Limits != null, _options.MaxWorkers, _options.CommandCapacity,
-        _options.WorkerGroups.Values.Sum(x => x.ReservedWorkers), _store is IConsoleStore);
+        _console.Limits != null || _console.Policy != null, _options.MaxWorkers, _options.CommandCapacity,
+        ReservedWorkers, _store is IConsoleStore)
+    {
+        Policy = _policy,
+        PolicyDefaults = _policyDefaults,
+        InMemory = _store is MemorySchedulerStore,
+        Revisions = _console.Revisions
+    };
 
     private static void CheckSettings(bool write)
     {
@@ -24,19 +64,35 @@ public sealed partial class SchedulerEngine
             throw new SchedulerAccessDeniedException();
     }
 
+    // 存储恢复与在线保存共用边界。非法设置不能进入持久化事务。
+    private static void ValidateSettings(RuntimeLimits limits, RuntimePolicy policy)
+    {
+        if (limits.PendingLimit < 0 || limits.PauseAfterFailures < 0 ||
+            limits.DispatchesPerSecond is < 0 or > 100000 || limits.DrainTimeoutSeconds is < 0 or > 3600)
+            throw new SchedulerValidationException("队列和失败次数不能为负数，每秒派发上限为 100000，停机宽限期最多 3600 秒。");
+        if (policy.CommandBatchSize is < 1 or > 4096 || policy.DueBatchSize is < 1 or > 4096)
+            throw new SchedulerValidationException("每轮处理数量应为 1 至 4096。");
+        if (policy.ConcurrencyLimit is < 1 or > 1024 || policy.AlertAfterFailures < 1 ||
+            policy.AlertCooldownMinutes is < 0 or > 43200 || policy.SlowExecutionSeconds < 0 ||
+            policy.AlertQueueThreshold < 0 || policy.AlertDelaySeconds < 0)
+            throw new SchedulerValidationException("请检查并发上限和告警阈值，连续失败次数至少为 1，冷却时间最多 43200 分钟。");
+    }
+
     private void ApplyLimits()
     {
         var next = _console.Limits ?? _defaults;
-        if (next.PendingLimit < 0 || next.PauseAfterFailures < 0 || next.DispatchesPerSecond is < 0 or > 100000 ||
-            next.DrainTimeoutSeconds is < 0 or > 3600) throw new InvalidOperationException("存储中的调度限制无效。");
-        // 停用或重新启用连续失败阈值时，旧计数不属于本次观察区间。
+        var policy = _console.Policy ?? _policyDefaults;
+        ValidateSettings(next, policy);
+        // 切换宿主时硬件容量可能不同。必须给无预留的分组留下至少一个共享槽位。
+        _policy = policy with { ConcurrencyLimit = Math.Clamp(policy.ConcurrencyLimit, ReservedWorkers + 1, _options.MaxWorkers) };
+        _alerts.ApplyPolicy(_policy);
         if (next.PauseAfterFailures == 0 || _limits.PauseAfterFailures == 0) _failureStreaks.Clear();
         if (next.DispatchesPerSecond == 0) _dispatchTimes.Clear();
         _limits = next;
     }
 
     /// <summary>读取无凭据的生效配置和启动默认值。</summary>
-    /// <param name="ct">取消令牌。</param><returns>当前配置的版本和可热更新值。</returns>
+    /// <param name="ct">取消令牌。</param><returns>当前版本、配置和近期版本记录。</returns>
     public Task<RuntimeSettings> SettingsAsync(CancellationToken ct = default) =>
         SendAsync<RuntimeSettings>(s =>
         {
@@ -44,20 +100,45 @@ public sealed partial class SchedulerEngine
             return ValueTask.FromResult(s.SettingsView());
         }, ct);
 
-    /// <summary>先持久化后切换，降低队列上限只影响新受理的执行，不取消原有执行。</summary>
-    /// <param name="command">表单版本及待覆盖的限制，或恢复默认标识。</param><param name="ct">取消等待令牌。</param>
-    /// <returns>保存后的生效配置。</returns>
+    /// <summary>为运维摘要提供运行值，避免从启动配置读取已经过期的阈值。</summary>
+    /// <param name="ct">取消等待令牌。</param><returns>同一时刻的暂停规则和告警参数，不包含操作人及历史。</returns>
+    internal Task<(OperationsPolicy Alerts, RetentionPolicy? Maintenance)> OperationsPolicyAsync(CancellationToken ct) =>
+        SendAsync<(OperationsPolicy, RetentionPolicy?)>(s => ValueTask.FromResult((s.OperationsView(), s._console.Maintenance)), ct);
+
+    // 初次加载和后续推送共享同一组安全字段，避免把管理员专属配置混入运维摘要。
+    private OperationsPolicy OperationsView() => new(_console.SettingsVersion, _limits.PauseAfterFailures,
+        _policy.NotificationsEnabled, _policy.AlertAfterFailures, _policy.AlertCooldownMinutes,
+        _policy.SlowExecutionSeconds, _policy.AlertQueueThreshold, _policy.AlertDelaySeconds);
+
+    /// <summary>变更配置或恢复宿主默认值。降低上限只影响新派发，不取消已运行的任务。</summary>
+    /// <param name="command">编辑开始时的版本、限制和策略，或明确的恢复指令。</param>
+    /// <param name="ct">取消等待令牌。</param><returns>提交后的有效配置和最近十次变更。</returns>
     public Task<RuntimeSettings> ChangeSettingsAsync(SettingsCommand command, CancellationToken ct = default) =>
         SendAsync<RuntimeSettings>(async s =>
         {
             CheckSettings(true);
             if (s._store is not IConsoleStore) throw new SchedulerValidationException("当前存储不支持持久化管理配置。");
             if (command.Version != s._console.SettingsVersion) throw new SchedulerValidationException("配置已更新，请刷新后重试。");
-            if (command.Reset != (command.Limits == null)) throw new SchedulerValidationException("请选择保存完整配置或恢复宿主默认值。");
-            if (command.Limits is { } limits && (limits.PendingLimit < 0 || limits.PauseAfterFailures < 0 ||
-                limits.DispatchesPerSecond is < 0 or > 100000 || limits.DrainTimeoutSeconds is < 0 or > 3600))
-                throw new SchedulerValidationException("队列和失败次数不能为负数，每秒派发上限为 100000，停机宽限期最多 3600 秒。");
-            var state = s._console with { SettingsVersion = command.Version + 1, Limits = command.Limits };
+            if (command.Reset != (command.Limits == null) || command.Reset && command.Policy != null)
+                throw new SchedulerValidationException("请选择保存完整配置或恢复宿主默认值。");
+
+            var limits = command.Limits ?? s._defaults;
+            var policy = command.Reset ? s._policyDefaults : command.Policy ?? s._policy;
+            ValidateSettings(limits, policy);
+            if (policy.ConcurrencyLimit <= s.ReservedWorkers || policy.ConcurrencyLimit > s._options.MaxWorkers)
+                throw new SchedulerValidationException($"并发上限应为 {s.ReservedWorkers + 1} 至 {s._options.MaxWorkers}，需保留共享槽位。");
+
+            var revision = new SettingsRevision(command.Version + 1, s.Now, SchedulerAccess.Current?.Actor ?? "system",
+                command.Reset, limits, policy);
+            // 只保留十次完整快照，限制控制台文档和增量消息的大小。恢复默认值后不再固定启动参数。
+            var revisions = s._console.Revisions.Insert(0, revision);
+            var state = s._console with
+            {
+                SettingsVersion = revision.Version,
+                Limits = command.Limits,
+                Policy = command.Reset ? null : command.Policy ?? s._console.Policy,
+                Revisions = revisions.Count > 10 ? revisions.RemoveAt(10) : revisions
+            };
             await s.CommitAsync(new StoreChange { Console = state });
             return s.SettingsView();
         }, ct);

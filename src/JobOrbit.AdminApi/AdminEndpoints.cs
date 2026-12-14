@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Hosting;
 using JobOrbit;
 
 namespace JobOrbit.AdminApi;
@@ -22,6 +23,21 @@ public static class AdminEndpoints
             if (store is INodeDirectory && Connection(http, engine) is { } subscription)
                 Interlocked.Exchange(ref subscription.Nodes, nodes);
             return nodes;
+        });
+        api.MapGet("/maintenance", (SchedulerEngine engine, CancellationToken ct) => engine.MaintenanceAsync(ct));
+        // 表计数只在数据维护页按需读取，不随策略变动广播，也不要求第三方存储实现新接口。
+        api.MapGet("/maintenance/tables", async (ISchedulerStore store, CancellationToken ct) =>
+            store is IMaintenanceInventory inventory
+                ? Results.Ok(await inventory.ReadInventoryAsync(ct)) : Results.NoContent());
+        api.MapPost("/maintenance/policy", (MaintenanceCommand request, SchedulerEngine engine, CancellationToken ct) =>
+            engine.ChangeMaintenanceAsync(request, ct));
+        api.MapPost("/maintenance/preview", (MaintenanceRequest request, SchedulerEngine engine, CancellationToken ct) =>
+            engine.PreviewMaintenanceAsync(request, ct));
+        api.MapPost("/maintenance/clean/{id:guid}", (Guid id, SchedulerEngine engine, IHostApplicationLifetime lifetime, CancellationToken ct) =>
+        {
+            // 仅在受理前检查客户端中断。一次性预览确认后由宿主托管本轮，刷新页面不能留下只处理一半的批次。
+            ct.ThrowIfCancellationRequested();
+            return engine.CleanAsync(id, lifetime.ApplicationStopping);
         });
         api.MapGet("/settings", (SchedulerEngine engine, CancellationToken ct) => engine.SettingsAsync(ct));
         api.MapPost("/settings", (SettingsCommand request, SchedulerEngine engine, CancellationToken ct) => engine.ChangeSettingsAsync(request, ct));
@@ -132,27 +148,44 @@ public static class AdminEndpoints
             await alerts.TestChannelAsync(input.Name, ct);
             return Results.Ok(true);
         });
-        api.MapGet("/operations", async (SchedulerAlerts alerts, SchedulerOptions options, ISchedulerStore store, CancellationToken ct) => new
+        api.MapGet("/operations", async (SchedulerEngine engine, SchedulerAlerts alerts, SchedulerOptions options,
+            ISchedulerStore store, CancellationToken ct) =>
         {
-            node = SchedulerAccess.Current!.Global ? (store as ISchedulerOwnership)?.Owner : null,
-            options.HistoryRetentionDays,
-            options.Retention,
-            options.ArchiveHistory,
-            options.PauseAfterFailures,
-            options.AlertAfterFailures,
-            options.AlertCooldownMinutes,
-            options.SlowExecutionSeconds,
-            webhookEnabled = !string.IsNullOrWhiteSpace(options.AlertWebhook),
-            channels = options.Channels.Select(c => new { c.Name, c.Kind, enabled = c.Available, managed = c.Enabled }),
-            options.QuietStart,
-            options.QuietEnd,
-            options.AlertTimeZone,
-            options.AlertQueueThreshold,
-            options.AlertDelaySeconds,
-            options.AlertNoSuccessMinutes,
-            alerts = !SchedulerAccess.Current!.Global ? [] : store is IManagementHistory history ?
-                (await history.ReadManagementAsync(new(Action: "告警"), ct)).Select(e => System.Text.Json.JsonSerializer.Deserialize<SchedulerAlert>(e.Reason!)!).ToArray()
-                : alerts.Recent
+            var (settings, maintenance) = await engine.OperationsPolicyAsync(ct);
+            // 兼容仍读取旧运维接口的面板，在线策略生效后不能继续显示启动时的保留天数。
+            var retention = maintenance == null ? options.Retention : maintenance.Enabled
+                ? new Dictionary<HistoryCategory, int>
+                {
+                    [HistoryCategory.Success] = maintenance.Success, [HistoryCategory.Failure] = maintenance.Failure,
+                    [HistoryCategory.Other] = maintenance.Other, [HistoryCategory.DeadLetter] = maintenance.DeadLetter,
+                    [HistoryCategory.Logs] = maintenance.Logs, [HistoryCategory.Audit] = maintenance.Audit,
+                    [HistoryCategory.Alerts] = maintenance.Alerts
+                } : new Dictionary<HistoryCategory, int>();
+            return new
+            {
+                settings.SettingsVersion,
+                settings.NotificationsEnabled,
+                node = SchedulerAccess.Current!.Global ? (store as ISchedulerOwnership)?.Owner : null,
+                historyRetentionDays = maintenance == null ? options.HistoryRetentionDays : 0,
+                retention,
+                maintenanceIntervalHours = maintenance?.IntervalHours ?? options.MaintenanceIntervalHours,
+                archiveHistory = maintenance?.Archive ?? options.ArchiveHistory,
+                settings.PauseAfterFailures,
+                settings.AlertAfterFailures,
+                settings.AlertCooldownMinutes,
+                settings.SlowExecutionSeconds,
+                webhookEnabled = !string.IsNullOrWhiteSpace(options.AlertWebhook),
+                channels = options.Channels.Select(c => new { c.Name, c.Kind, enabled = c.Available, managed = c.Enabled }),
+                options.QuietStart,
+                options.QuietEnd,
+                options.AlertTimeZone,
+                settings.AlertQueueThreshold,
+                settings.AlertDelaySeconds,
+                options.AlertNoSuccessMinutes,
+                alerts = !SchedulerAccess.Current!.Global ? [] : store is IManagementHistory history ?
+                    (await history.ReadManagementAsync(new(Action: "告警"), ct)).Select(e => System.Text.Json.JsonSerializer.Deserialize<SchedulerAlert>(e.Reason!)!).ToArray()
+                    : alerts.Recent
+            };
         });
         api.MapPost("/http/test", (HttpTestRequest request, HttpContext context, CancellationToken ct) =>
         {

@@ -57,36 +57,6 @@ public sealed partial class SchedulerEngine
         return query with { AllowedJobs = ids, AllowedGroups = ids is null ? null : access!.Groups };
     }
 
-    /// <summary>清理指定保留天数之前完成的执行，按批提交以让出调度机会。</summary>
-    /// <param name="days">保留天数，至少一天。</param><param name="preview">是否仅返回预估条数。</param>
-    /// <param name="ct">批次间可取消。</param><returns>受影响的记录数。</returns>
-    /// <param name="category">只处理所选分类。</param><param name="archive">清理前在本库保留归档副本。</param>
-    public async Task<long> PruneHistoryAsync(int days, bool preview, CancellationToken ct = default, HistoryCategory category = HistoryCategory.All, bool archive = false)
-    {
-        if (days is < 1 or > 36500) throw new SchedulerValidationException("历史保留天数必须为 1 至 36500。");
-        if (!Enum.IsDefined(category) || archive && category is HistoryCategory.Logs or HistoryCategory.Audit)
-            throw new SchedulerValidationException("分类或归档参数无效。");
-        if ((archive || category != HistoryCategory.All) && _store is not IHistoryMaintenance)
-            throw new SchedulerValidationException("当前存储未实现分类保留。");
-        var before = Now.AddDays(-days);
-        long count = 0;
-        while (true)
-        {
-            var n = await SendAsync<long>(async s => s._store is IHistoryMaintenance maintenance
-                ? await maintenance.MaintainAsync(before, preview ? 0 : 500, category, archive, s._stop)
-                : await s.HistoryStore.PruneAsync(before, preview ? 0 : 500, s._stop), ct);
-            // 清理直接走历史存储，不经过常规提交。预估数量不会产生数据变化。
-            if (!preview && n > 0)
-            {
-                InvalidateOverview();
-                Changes.Publish((batch, _) => batch.Reset = true);
-            }
-            count += n;
-            if (preview || n < 500) return count;
-            await Task.Delay(100, ct);
-        }
-    }
-
     /// <summary>临时执行、按历史快照重放或按日期补跑，不更改原任务及其触发计划。</summary>
     /// <param name="jobId">启用中的目标任务。</param><param name="plan">稳定请求标识、可选临时参数与补跑范围。</param>
     /// <param name="ct">取消等待令牌。</param><returns>按日期排列的执行标识，重投返回已有标识。</returns>
@@ -140,7 +110,12 @@ public sealed partial class SchedulerEngine
                     slots.Add((TimeZoneInfo.ConvertTimeToUtc(local, zone), $"backfill:{jobId:N}:{date.DayNumber}:{plan.RequestId:N}"));
                 }
             }
-            else slots.Add((s.Now, $"manual:{jobId:N}:{plan.RequestId:N}"));
+            else
+            {
+                // 普通立即执行与批量执行共用此入口。补跑和重放有自己的权限与幂等规则。
+                if (!s._policy.ManualRunsEnabled) throw new SchedulerValidationException("管理员已关闭手动执行。");
+                slots.Add((s.Now, $"manual:{jobId:N}:{plan.RequestId:N}"));
+            }
 
             if (slots.Count > 1 && job.Definition.Concurrency is ConcurrencyPolicy.SkipIfRunning or ConcurrencyPolicy.ReplaceRunning)
                 throw new SchedulerValidationException("跳过或替换策略仅支持单个时间点。");

@@ -46,6 +46,8 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
         Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? dataProtection = null)
     {
         options.Validate();
+        _maintenanceDefaults = HostRetention(options);
+        _policyDefaults = _policy = HostPolicy(options);
         _defaults = _limits = new(options.PendingLimit, options.DispatchesPerSecond, options.PauseAfterFailures,
             options.DrainTimeoutSeconds, options.SkipOnOverflow);
         (_store, _options, _clock, _scopes, _log, _registry) = (store, options, clock, scopes, log, registry);
@@ -126,6 +128,7 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
             var snapshot = await _store.OpenAsync(_stop);
             _console = (_store as IConsoleStore)?.SavedConsole ?? ConsoleState.Empty;
             ApplyLimits();
+            ScheduleMaintenance();
             foreach (var flow in snapshot.Workflows ?? []) ApplyWorkflow(flow);
             foreach (var j in snapshot.Jobs) ApplyJob(j);
             if (_alerts.HasWatch && _store is IJobStatisticsStore statistics)
@@ -154,10 +157,10 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
                     await owner!.HeartbeatAsync(_stop);
                     pulse = Now + interval;
                 }
-                for (var i = 0; i < _options.CommandBatchSize && _mailbox.Reader.TryRead(out var cmd); i++)
+                for (var i = 0; i < _policy.CommandBatchSize && _mailbox.Reader.TryRead(out var cmd); i++)
                     await cmd.RunAsync(this);
                 // 停机阶段只处理已受理队列和完成回执，不再激活新的定时触发与休眠重试。
-                for (var i = 0; !_closing && i < _options.DueBatchSize; i++)
+                for (var i = 0; !_closing && i < _policy.DueBatchSize; i++)
                 {
                     if (!TryPeek(out var item, out var at) || at > Now) break;
                     _heap.TryDequeue(out _);
@@ -167,14 +170,15 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
                     else await FireAsync(_triggers[item.Id]);
                 }
                 await DispatchAsync();
-                if (_options.AlertQueueThreshold > 0)
-                    _alerts.Health(null, "等待队列积压", _pendingNodes.Count >= _options.AlertQueueThreshold, Now);
+                if (_policy.AlertQueueThreshold > 0)
+                    _alerts.Health(null, "等待队列积压", _pendingNodes.Count >= _policy.AlertQueueThreshold, Now);
                 if (_alerts.HasWatch) _alerts.Watch(_jobs.Values, Now);
                 var alerts = _alerts.Drain();
                 if (alerts.Length > 0 && _store is IManagementHistory) await CommitAsync(new(Entries: alerts));
                 CompactHeap();
                 if (_mailbox.Reader.TryPeek(out _)) continue;
-                if (_closing && _running.Count == 0 && _pendingNodes.Count == 0) _drained.TrySetResult();
+                // 派发暂停时待执行项需保留到下次恢复，不让优雅停机白等整个宽限期。
+                if (_closing && _running.Count == 0 && (_pendingNodes.Count == 0 || !_policy.DispatchEnabled)) _drained.TrySetResult();
                 var next = !_closing && TryPeek(out _, out var due) ? due : DateTimeOffset.MaxValue;
                 if (_rateWakeAt is { } wake && wake < next) next = wake;
                 if (pulse < next) next = pulse;
@@ -334,9 +338,10 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
             {
                 ApplyLimits();
                 var view = SettingsView();
+                var operations = OperationsView();
                 Changes.Publish((batch, access) =>
                 {
-                    batch.LimitsChanged = true;
+                    batch.Operations = operations;
                     if (access.Global && (access.Allows("admin") || access.Allows("audit"))) batch.Settings = view;
                 });
             }

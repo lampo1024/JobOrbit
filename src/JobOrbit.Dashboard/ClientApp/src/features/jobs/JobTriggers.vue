@@ -12,7 +12,7 @@ import { kinds, triggerRule } from '../triggers/rules'
 import { describeCron } from '../triggers/cronDescription'
 const TriggerEditor = defineAsyncComponent(() => import('../triggers/TriggerEditor.vue'))
 const props = defineProps<{ jobId: string; locked?: boolean }>()
-const { can, busy, connection } = useDashboard()
+const { can, canRunNow, busy, connection } = useDashboard()
 const rules = shallowRef<Trigger[]>([])
 const loading = ref(true),
   error = ref('')
@@ -53,7 +53,7 @@ onMounted(reload)
     </div>
     <p v-if="loading">正在读取调度规则…</p>
     <p v-else-if="error" role="alert">{{ error }}</p>
-    <p v-else-if="!rules.length">还没有触发器，可手动执行任务。</p>
+    <p v-else-if="!rules.length">还没有触发器{{ canRunNow ? '，可手动执行任务' : '' }}。</p>
     <div v-for="rule in rules" :key="rule.id" class="rule">
       <div>
         <strong>

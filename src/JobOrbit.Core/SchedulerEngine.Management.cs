@@ -177,6 +177,7 @@ public sealed partial class SchedulerEngine
             var job = s.GetJob(jobId);
             var key = $"manual:{jobId:N}:{(requestId ?? Guid.NewGuid()):N}";
             if (requestId is not null && await s.ResolveAsync(key) is { } existing) return existing;
+            if (!s._policy.ManualRunsEnabled) throw new SchedulerValidationException("管理员已关闭手动执行。");
             if (job.Status != JobStatus.Active) throw new SchedulerValidationException("Job is not active.");
             return await s.AcceptAsync(job, null, key, s.Now);
         }, ct);
@@ -233,13 +234,22 @@ public sealed partial class SchedulerEngine
                     s._triggers.Values.Count(t => Visible(s._jobs[t.JobId]) && t.Status != TriggerStatus.Deleted),
                     active.Count(e => e.Status == ExecutionStatus.Pending), byJob.Values.Sum(),
                     active.Count(e => e.Status == ExecutionStatus.RetryWaiting),
-                    0, null, s._options.MaxWorkers, s._limits.PendingLimit) { RunningByJob = byJob });
+                    0, null, s._policy.ConcurrencyLimit, s._limits.PendingLimit)
+                {
+                    DispatchEnabled = s._policy.DispatchEnabled,
+                    ManualRunsEnabled = s._policy.ManualRunsEnabled,
+                    RunningByJob = byJob
+                });
             }
             return ValueTask.FromResult(new SchedulerSnapshot(
                 s._jobs.Values.Count(x => x.Status != JobStatus.Deleted),
                 s._triggers.Values.Count(x => x.Status != TriggerStatus.Deleted), s._pendingNodes.Count, s._running.Count,
                 s._active.Values.Count(x => x.Status == ExecutionStatus.RetryWaiting), s._heap.Count,
-                s.TryPeek(out _, out var at) ? at : null, s._options.MaxWorkers, s._limits.PendingLimit)
-                { RunningByJob = new Dictionary<Guid, int>(s._runningByJob) });
+                s.TryPeek(out _, out var at) ? at : null, s._policy.ConcurrencyLimit, s._limits.PendingLimit)
+            {
+                DispatchEnabled = s._policy.DispatchEnabled,
+                ManualRunsEnabled = s._policy.ManualRunsEnabled,
+                RunningByJob = new Dictionary<Guid, int>(s._runningByJob)
+            });
         }, ct);
 }

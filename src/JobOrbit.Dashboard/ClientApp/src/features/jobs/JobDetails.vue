@@ -32,7 +32,7 @@ import JobVersions from './JobVersions.vue'
 const versions = ref(false)
 const props = defineProps<{ job: Job; statistics?: JobStatistics; period: string }>()
 const emit = defineEmits<{ close: []; copy: [] }>()
-const { busy, can, navigate, session, connection, snapshot } = useDashboard()
+const { busy, can, canRunNow, navigate, session, connection, snapshot } = useDashboard()
 const definition = computed(() => props.job.definition)
 const state = computed(() => jobState(props.job.status))
 const executions = shallowRef<Execution[]>([]),
@@ -179,13 +179,13 @@ onMounted(reload)
         复制任务
       </UiButton>
       <UiButton
-        v-if="(can('execute') || can('backfill')) && state === 'Active'"
+        v-if="(canRunNow || can('backfill')) && state === 'Active'"
         :icon="Play"
         :disabled="busy"
         variant="primary"
         @click="run = true"
       >
-        执行 / 补跑
+        {{ canRunNow ? (can('backfill') ? '执行 / 补跑' : '执行') : '补跑' }}
       </UiButton>
     </template>
   </UiDrawer>

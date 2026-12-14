@@ -7,6 +7,7 @@ import {
   Menu,
   Radio,
   CloudOff,
+  CirclePause,
   AlertCircle,
   CircleCheck,
 } from '@lucide/vue'
@@ -17,6 +18,10 @@ import BrandMark from './BrandMark.vue'
 defineProps<{ view: Component }>()
 const {
   page,
+  snapshot,
+  navigate,
+  access,
+  allows,
   session,
   readOnly,
   updated,
@@ -33,6 +38,7 @@ const names: Record<Page, string> = {
   groups: '任务分组',
   nodes: '节点管理',
   settings: '系统配置',
+  maintenance: '数据维护',
   backfills: '补跑管理',
   triggers: '触发器',
   active: '运行中任务',
@@ -114,6 +120,30 @@ onUnmounted(() => window.removeEventListener('keydown', closeMobile))
           </UiButton>
         </div>
       </header>
+      <div
+        v-if="
+          page !== 'settings' &&
+          (snapshot?.dispatchEnabled === false ||
+            (page === 'jobs' && snapshot?.manualRunsEnabled === false))
+        "
+        class="policy-status"
+        role="status"
+      >
+        <CirclePause :size="16" />
+        <div>
+          <span v-if="snapshot?.dispatchEnabled === false">任务派发已暂停，新任务将排队等待。</span>
+          <span v-if="page === 'jobs' && snapshot?.manualRunsEnabled === false">
+            管理员已关闭手动执行。
+          </span>
+        </div>
+        <UiButton
+          v-if="access?.global && (allows('admin') || allows('audit'))"
+          variant="text"
+          @click="navigate('settings')"
+        >
+          查看配置
+        </UiButton>
+      </div>
       <main ref="viewport" class="es-viewport">
         <div class="es-content">
           <div v-if="error" class="es-alert" role="alert">
@@ -140,6 +170,23 @@ onUnmounted(() => window.removeEventListener('keydown', closeMobile))
   </div>
 </template>
 <style scoped>
+.policy-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 14px;
+  color: #935407;
+  background: #fff5df;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.policy-status > :is(svg, .es-button) {
+  flex: none;
+}
+.policy-status .es-button {
+  height: 26px;
+}
 .signal {
   color: var(--green);
 }

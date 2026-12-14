@@ -1,52 +1,38 @@
 <script setup lang="ts">
-import { ref, shallowRef, onMounted, watch } from 'vue'
+import { ref, shallowRef, onMounted } from 'vue'
 import { RefreshCw } from '@lucide/vue'
 import { api } from '../../shared/api'
-import { useDashboard } from '../../shared/dashboard'
+import { useDashboard, useDashboardChange } from '../../shared/dashboard'
 import { dateTime, errorMessage } from '../../shared/display'
 import UiButton from '../../shared/components/UiButton.vue'
 import UiDrawer from '../../shared/components/UiDrawer.vue'
-import UiNumber from '../../shared/components/UiNumber.vue'
-import UiField from '../../shared/components/UiField.vue'
-/** 来自宿主配置的只读运行策略，通知地址及业务参数不会下发。 */
-interface Operations {
+/** 与首屏运维信息共用的告警策略投影，不能包含配置历史、通知地址和业务参数。 */
+export interface OperationsPolicy {
+  settingsVersion: number
+  pauseAfterFailures: number
+  notificationsEnabled: boolean
+  alertAfterFailures: number
+  alertCooldownMinutes: number
+  slowExecutionSeconds: number
+  alertQueueThreshold: number
+  alertDelaySeconds: number
+}
+interface Operations extends OperationsPolicy {
   node?: { name: string; epoch: number; heartbeatUtc?: string }
   channels: { name: string; kind: string; enabled: boolean; managed: boolean }[]
   quietStart?: string
   quietEnd?: string
   alertTimeZone: string
-  alertQueueThreshold: number
-  alertDelaySeconds: number
   alertNoSuccessMinutes: number
-  retention: Record<string, number>
-  pauseAfterFailures: number
-  archiveHistory: boolean
-  historyRetentionDays: number
-  alertAfterFailures: number
-  alertCooldownMinutes: number
-  slowExecutionSeconds: number
   webhookEnabled: boolean
   alerts: { executionId: string; jobKey: string; reason: string; failures: number; atUtc: string }[]
 }
 defineEmits<{ close: [] }>()
-import UiSelect from '../../shared/components/UiSelect.vue'
 import AlertHistory from './AlertHistory.vue'
-import UiCheck from '../../shared/components/UiCheck.vue'
 import UiInput from '../../shared/components/UiInput.vue'
 import { type Execution } from '../../shared/models'
 import ExecutionDetails from './ExecutionDetails.vue'
-const categories = [
-  '全部终态（含未处置死信）',
-  '成功',
-  '失败',
-  '已解决死信',
-  '取消或跳过',
-  '仅过程日志',
-  '操作审计（保留配置版本）',
-].map((label, value) => ({ label, value }))
-const category = ref(0),
-  archive = ref(false),
-  archiveId = ref(''),
+const archiveId = ref(''),
   archived = shallowRef<Execution>()
 interface Footprint {
   name: string
@@ -93,35 +79,36 @@ async function lookup() {
     error.value = '无法读取此归档，请确认执行 ID 及访问权限。'
   }
 }
-const { busy, can, access, allows, confirmAction } = useDashboard()
+const { can, access, allows, confirmAction, navigate } = useDashboard()
 const data = shallowRef<Operations>()
+// 推送可能先于首次读取的响应到达，旧响应不能把已生效的策略回退。
+let pendingPolicy: OperationsPolicy | undefined
+useDashboardChange(
+  ({ operations }) => {
+    if (!operations) return
+    pendingPolicy = operations
+    if (data.value && operations.settingsVersion > data.value.settingsVersion)
+      data.value = { ...data.value, ...operations }
+  },
+  () => {
+    pendingPolicy = undefined
+    void load()
+  },
+)
 const loading = ref(false),
-  error = ref(''),
-  days = ref(90),
-  estimate = ref<number>()
-watch([days, category, archive], () => {
-  estimate.value = undefined
-  feedback.value = ''
-  if (category.value >= 5) archive.value = false
-})
-async function load(preview = false) {
+  error = ref('')
+async function load() {
   loading.value = true
   error.value = ''
-  estimate.value = undefined
   try {
-    if (preview)
-      estimate.value = await api<number>('executions/prune', 'POST', {
-        days: days.value,
-        category: category.value,
-        archive: archive.value,
-        preview: true,
-      })
-    else {
-      data.value = await api<Operations>('operations')
-      if (allows('audit') && access.value?.global) {
-        space.value = await api('space')
-        if (space.value.length) baseline.value = await api('space/baseline')
-      }
+    const initial = await api<Operations>('operations')
+    data.value =
+      pendingPolicy && pendingPolicy.settingsVersion > initial.settingsVersion
+        ? { ...initial, ...pendingPolicy }
+        : initial
+    if (allows('audit') && access.value?.global) {
+      space.value = await api('space')
+      if (space.value.length) baseline.value = await api('space/baseline')
     }
   } catch (e) {
     error.value = errorMessage(e)
@@ -140,42 +127,11 @@ function testChannel(name: string) {
     },
   })
 }
-function prune() {
-  const retention = days.value
-  const selected = category.value,
-    copy = archive.value
-  if (!estimate.value) return
-  confirmAction({
-    title: '确认清理历史',
-    danger: true,
-    action: '永久清理',
-    message:
-      '将处理所有任务的「' +
-      categories[selected].label +
-      '」' +
-      (copy ? '，先归档后清理' : '') +
-      '。范围为 ' +
-      retention +
-      ' 天前的匹配记录，预计 ' +
-      estimate.value +
-      ' 条。实际数量以执行时为准，此操作无法撤销。',
-    submit: async () => {
-      const removed = await api<number>('executions/prune', 'POST', {
-        days: retention,
-        category: selected,
-        archive: copy,
-        preview: false,
-      })
-      estimate.value = undefined
-      feedback.value = '已清理 ' + removed + ' 条记录'
-    },
-  })
-}
 const feedback = ref('')
 onMounted(() => load())
 </script>
 <template>
-  <UiDrawer title="告警与清理" @close="$emit('close')">
+  <UiDrawer title="告警与存储" @close="$emit('close')">
     <div class="ops">
       <p v-if="error" role="alert">{{ error }}</p>
       <template v-if="data">
@@ -192,6 +148,9 @@ onMounted(() => load())
         </section>
         <strong>告警策略</strong>
         <section>
+          <strong v-if="data.notificationsEnabled === false">
+            已暂停对外通知，站内仍记录告警。
+          </strong>
           连续失败 {{ data.alertAfterFailures }} 次告警，同一任务冷却
           {{ data.alertCooldownMinutes }} 分钟。{{
             data.slowExecutionSeconds
@@ -223,59 +182,13 @@ onMounted(() => load())
           </UiButton>
         </p>
         <p v-if="feedback" role="status">{{ feedback }}</p>
-        <strong>历史保留</strong>
         <p v-if="data.pauseAfterFailures">连续失败 {{ data.pauseAfterFailures }} 次自动暂停</p>
-        <p v-for="(days, key) in data.retention" :key="key">
-          {{ key }} · {{ days ? days + ' 天' : '不清理' }}
-        </p>
-        <section>
-          <p>
-            {{
-              data.historyRetentionDays
-                ? '每日清理，默认保留最近 ' + data.historyRetentionDays + ' 天。'
-                : Object.values(data.retention).some((v) => v > 0)
-                  ? '按分类策略每日清理。'
-                  : '自动清理已关闭。'
-            }}只清理已结束的执行明细，保留去重标识。
-          </p>
-          <template v-if="can('delete') && access?.global">
-            <UiSelect
-              v-model="category"
-              label="清理分类"
-              :disabled="loading || busy"
-              :options="categories"
-            />
-            <UiCheck v-if="category < 5" v-model="archive" label="先归档">
-              先归档并校验，再清理在线明细
-            </UiCheck>
-            <div class="preview">
-              <UiField label="手动清理 · 保留天数">
-                <UiNumber v-model="days" label="保留天数" :max="36500" />
-              </UiField>
-              <UiButton
-                :disabled="busy || loading"
-                @click="
-                  () => {
-                    feedback = ''
-                    load(true)
-                  }
-                "
-              >
-                预估数量
-              </UiButton>
-            </div>
-            <div v-if="estimate != null" class="line">
-              <span>预计清理 {{ estimate }} 条</span>
-              <UiButton
-                v-if="estimate > 0"
-                :disabled="busy || loading"
-                variant="danger"
-                @click="prune"
-              >
-                清理历史
-              </UiButton>
-            </div>
-          </template>
+        <section
+          v-if="access?.global && (allows('admin') || allows('audit') || allows('delete'))"
+          class="line"
+        >
+          <span>保留策略、手动清理与清理记录</span>
+          <UiButton @click="navigate('maintenance')">打开数据维护</UiButton>
         </section>
         <section v-if="space.length">
           <div class="line">
@@ -346,16 +259,11 @@ p,
 small {
   color: var(--secondary);
 }
-.preview,
 .line {
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-}
-.preview,
-.preview + .line {
-  margin-top: 12px;
 }
 </style>
