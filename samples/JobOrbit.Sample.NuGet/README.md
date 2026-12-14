@@ -1,6 +1,6 @@
 # JobOrbit NuGet 接入示例
 
-这是一个可单独复制运行的 .NET 10 Web 项目。项目只引用 NuGet.org 上的 [JobOrbit.Dashboard](https://www.nuget.org/packages/JobOrbit.Dashboard/1.2.0) 和 [JobOrbit.Persistence.MySql](https://www.nuget.org/packages/JobOrbit.Persistence.MySql/1.2.0) 1.2.0。NuGet 会自动还原其余三个模块。面板资源已内嵌，无需安装 Node.js 或构建仓库中的源码项目。
+这是一个可单独复制运行的 .NET 10 Web 项目。项目只引用 NuGet.org 上的 [JobOrbit.Dashboard](https://www.nuget.org/packages/JobOrbit.Dashboard/1.2.1) 和 [JobOrbit.Persistence.MySql](https://www.nuget.org/packages/JobOrbit.Persistence.MySql/1.2.1) 1.2.1。NuGet 会自动还原其余三个模块。面板资源已内嵌，无需安装 Node.js 或构建仓库中的源码项目。
 
 ## 本地运行
 

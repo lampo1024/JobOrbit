@@ -109,7 +109,7 @@ API 客户端可以将以下对象序列化为 `JobDefinition.PayloadJson`，并
 
 ### 直接使用 NuGet 包
 
-安装 .NET 10 SDK 后即可运行[独立接入示例](samples/JobOrbit.Sample.NuGet/README.md)。该项目仅引用 NuGet.org 上的 JobOrbit 1.2.0，无需 Node.js。
+安装 .NET 10 SDK 后即可运行[独立接入示例](samples/JobOrbit.Sample.NuGet/README.md)。该项目仅引用 NuGet.org 上的 JobOrbit 1.2.1，无需 Node.js。
 
 ```shell
 dotnet run --project samples/JobOrbit.Sample.NuGet
