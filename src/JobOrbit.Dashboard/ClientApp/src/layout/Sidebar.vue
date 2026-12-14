@@ -65,7 +65,7 @@ function go(key: Page) {
     <div class="es-side-foot">
       <Layers :size="17" />
       <span>JobOrbit</span>
-      <small>v1.1.0</small>
+      <small>v1.2.0</small>
     </div>
   </aside>
 </template>
