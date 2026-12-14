@@ -1,4 +1,4 @@
-# EventScheduler.Dashboard · 可独立安装的嵌入式 NuGet
+# JobOrbit.Dashboard · 可独立安装的嵌入式 NuGet
 
 ## 设计定位
 
@@ -6,11 +6,11 @@
 
 ```text
 ASP.NET Core 宿主
-  ├─ EventScheduler.Core / Persistence.MySql
+  ├─ JobOrbit.Core / Persistence.MySql
   │   └─ IScheduler (同一实例)
-  └─ 可选 EventScheduler.Dashboard.dll
+  └─ 可选 JobOrbit.Dashboard.dll
       ├─ DashboardEndpoints / Authorization / Antiforgery
-      ├─ EventScheduler.AdminApi (依赖)
+      ├─ JobOrbit.AdminApi (依赖)
       └─ EmbeddedResource: index.html, assets/*.js, *.css ...
           └─ Vue 3 + TypeScript + HYS-UI
 ```
@@ -20,15 +20,15 @@ ASP.NET Core 宿主
 ## 接入
 
 ```csharp
-using EventScheduler.Dashboard;
+using JobOrbit.Dashboard;
 // 宿主已注册 IScheduler、浏览器认证方案和 SchedulerAdmin 授权策略
-builder.Services.AddEventSchedulerDashboard(builder.Configuration);
+builder.Services.AddJobOrbitDashboard(builder.Configuration);
 // app.UseAuthentication(); app.UseAuthorization();
-app.MapEventSchedulerDashboard();
-// 也可显式覆盖：app.MapEventSchedulerDashboard("/ops/scheduler");
+app.MapJobOrbitDashboard();
+// 也可显式覆盖：app.MapJobOrbitDashboard("/ops/scheduler");
 ```
 
-不调用 Map 则无 HTTP 端点；`Enabled=false` 时 Map 不注册任何路由。Dashboard 配置位于 `Scheduler:Dashboard`，也支持 `AddEventSchedulerDashboard(config, o => ...)`。Path 不允许根路径、模板、路径穿越；支持多级路径和 PathBase，要求反向代理正确设置 PathBase。访问无尾斜杠路径时重定向到带斜杠路径。
+不调用 Map 则无 HTTP 端点；`Enabled=false` 时 Map 不注册任何路由。Dashboard 配置位于 `Scheduler:Dashboard`，也支持 `AddJobOrbitDashboard(config, o => ...)`。Path 不允许根路径、模板、路径穿越；支持多级路径和 PathBase，要求反向代理正确设置 PathBase。访问无尾斜杠路径时重定向到带斜杠路径。
 
 ## 页面与操作
 
@@ -52,7 +52,7 @@ app.MapEventSchedulerDashboard();
 
 ## 前端开发与预览
 
-启动 WebApi 示例后，在 `src/EventScheduler.Dashboard/ClientApp` 下执行 `npm ci` 和 `npm run dev`，访问 `http://127.0.0.1:5173/`。Vite 仅监听本机，将会话和管理请求转发到 `http://127.0.0.1:5080/scheduler/`，沿用示例的 Basic 登录和防伪保护。预览操作会读写示例使用的数据库。修改了示例端口或挂载路径时，同步调整 `vite.config.ts` 中的开发代理。
+启动 WebApi 示例后，在 `src/JobOrbit.Dashboard/ClientApp` 下执行 `npm ci` 和 `npm run dev`，访问 `http://127.0.0.1:5173/`。Vite 仅监听本机，将会话和管理请求转发到 `http://127.0.0.1:5080/scheduler/`，沿用示例的 Basic 登录和防伪保护。预览操作会读写示例使用的数据库。修改了示例端口或挂载路径时，同步调整 `vite.config.ts` 中的开发代理。
 
 - `src/features` 按 overview、jobs、triggers、history 聚合页面、编辑器和领域规则。
 - `src/shared/components` 集中封装 HYS-UI 控件和跨页面组件。页面通过这些组件使用表格、选择器、输入框、日期时间和对话框。
@@ -70,6 +70,6 @@ API 使用 ASP.NET Core Web 默认 camelCase JSON；前端兼容整数及字符�
 
 ## 构建/打包
 
-维护者使用 Node 22.12+ 和 .NET 10 SDK。`ClientApp` 通过 npm install（首次）/npm ci（有 lock）+ vue-tsc + vite build 产出相对路径资源。MSBuild 在 AssignTargetPaths 前将 dist/index.html 和 dist/assets/* 以资源名 `EventScheduler.Dashboard.Asset.<filename>` 嵌入 DLL；`dotnet pack` 只需发布程序集和依赖元数据。资源缺失时构建/映射直接失败，禁止静默打包空面板。`SkipDashboardClientBuild=true` 仅在维护者已生成 dist 时用于复用构建产物。消费者安装 NuGet 后不运行上述 Target，不需要 Node 或 npm，也无需复制 wwwroot 文件。运行时不访问网络下载前端。
+维护者使用 Node 22.12+ 和 .NET 10 SDK。`ClientApp` 通过 npm install（首次）/npm ci（有 lock）+ vue-tsc + vite build 产出相对路径资源。MSBuild 在 AssignTargetPaths 前将 dist/index.html 和 dist/assets/* 以资源名 `JobOrbit.Dashboard.Asset.<filename>` 嵌入 DLL；`dotnet pack` 只需发布程序集和依赖元数据。资源缺失时构建/映射直接失败，禁止静默打包空面板。`SkipDashboardClientBuild=true` 仅在维护者已生成 dist 时用于复用构建产物。消费者安装 NuGet 后不运行上述 Target，不需要 Node 或 npm，也无需复制 wwwroot 文件。运行时不访问网络下载前端。
 
 前端通过 `package-lock.json` 锁定依赖。发布时请检查 HYS-UI、Lucide 等第三方依赖的许可声明。

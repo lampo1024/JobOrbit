@@ -1,0 +1,13 @@
+<Project>
+  <PropertyGroup>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>JobOrbit;job-scheduler;background-jobs;cron;workflow;mysql;aspnetcore</PackageTags>
+    <!-- 仓库未公开，发布包只提供可随包分发的文档与授权文件。 -->
+    <PublishRepositoryUrl>false</PublishRepositoryUrl>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)../LICENSE" Pack="true" PackagePath="/" />
+    <None Include="$(MSBuildThisFileDirectory)../docs/nuget/README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+</Project>

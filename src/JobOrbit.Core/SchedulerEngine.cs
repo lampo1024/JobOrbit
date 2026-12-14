@@ -1,0 +1,400 @@
+using System.Collections.Immutable;
+using System.Threading.Channels;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.DependencyInjection;
+using System.Diagnostics;
+
+namespace JobOrbit;
+
+/// <summary>所有可变调度状态仅由本事件循环拥有。Worker 从不直接修改队列或持久化。</summary>
+public sealed partial class SchedulerEngine : BackgroundService, IScheduler
+{
+    // 引擎与管理 API 共享通知源，未启用管理端时没有订阅者或后台服务。
+    internal SchedulerChanges Changes { get; } = new();
+    private readonly SchedulerAlerts _alerts;
+    private readonly HttpExecutionPayload? _httpPayload;
+    private readonly ISchedulerStore _store;
+    private readonly SchedulerOptions _options;
+    private readonly TimeProvider _clock;
+    private readonly IServiceScopeFactory _scopes;
+    private readonly ILogger<SchedulerEngine> _log;
+    private readonly JobRegistry _registry;
+    private readonly TriggerCalculator _calculator;
+    private readonly Channel<ICommand> _mailbox;
+    private readonly Channel<WorkItem> _work;
+    private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly Dictionary<Guid, JobRecord> _jobs = new();
+    private readonly Dictionary<string, Guid> _jobKeys = new(StringComparer.Ordinal);
+    private readonly Dictionary<Guid, TriggerRecord> _triggers = new();
+    private readonly Dictionary<Guid, ExecutionRecord> _active = new();
+    private readonly Dictionary<Guid, RunningSlot> _running = new();
+    private readonly Dictionary<Guid, LinkedList<Guid>> _pending = new();
+    private readonly Dictionary<Guid, LinkedListNode<Guid>> _pendingNodes = new();
+    private readonly LinkedList<Guid> _readyJobs = new();
+    private readonly Dictionary<Guid, long> _readySince = new();
+    private readonly Dictionary<Guid, int> _runningByJob = new();
+    private readonly Dictionary<Guid, int> _activeByJob = new();
+    private readonly Dictionary<Guid, HashSet<Guid>> _triggersByJob = new();
+    private readonly ISchedulerTimerQueue _heap;
+    private CancellationToken _stop;
+    private DateTimeOffset Now => _clock.GetUtcNow().ToUniversalTime();
+
+    public SchedulerEngine(ISchedulerStore store, SchedulerOptions options, TimeProvider clock,
+        IServiceScopeFactory scopes, ILogger<SchedulerEngine> log, JobRegistry registry,
+        IEnumerable<ICustomTriggerRule> customRules, ISchedulerTimerQueue timerQueue, SchedulerAlerts alerts,
+        Microsoft.AspNetCore.DataProtection.IDataProtectionProvider? dataProtection = null)
+    {
+        options.Validate();
+        _defaults = _limits = new(options.PendingLimit, options.DispatchesPerSecond, options.PauseAfterFailures,
+            options.DrainTimeoutSeconds, options.SkipOnOverflow);
+        (_store, _options, _clock, _scopes, _log, _registry) = (store, options, clock, scopes, log, registry);
+        // 历史版本回滚需要解密旧配置，保护用途不能跟随程序集名称变化。
+        _configKeys = dataProtection?.CreateProtector("EventScheduler.Management.v1");
+        _freeReserved = options.WorkerGroups.Values.Sum(group => group.ReservedWorkers);
+        _calculator = new(customRules);
+        _heap = timerQueue;
+        _alerts = alerts;
+        if (registry.Contains("http") && registry.GetHandler("http") == typeof(HttpJob))
+            _httpPayload = new(dataProtection ?? throw new InvalidOperationException("内置 HTTP 处理器需要数据保护服务。"));
+        _mailbox = Channel.CreateBounded<ICommand>(new BoundedChannelOptions(options.CommandCapacity)
+        { SingleReader = true, FullMode = BoundedChannelFullMode.Wait, AllowSynchronousContinuations = false });
+        _work = Channel.CreateBounded<WorkItem>(new BoundedChannelOptions(options.MaxWorkers)
+        { SingleWriter = true, FullMode = BoundedChannelFullMode.Wait, AllowSynchronousContinuations = false });
+    }
+
+    private interface ICommand
+    {
+        ValueTask RunAsync(SchedulerEngine engine);
+        void Fail(Exception ex);
+    }
+    private sealed class Command<T>(Func<SchedulerEngine, ValueTask<T>> action) : ICommand
+    {
+        // 命令通过 Channel 跨越请求上下文，显式携带经过验证的授权快照，执行后恢复。
+        private readonly SchedulerAccess? _caller = SchedulerAccess.Current;
+        public TaskCompletionSource<T> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public async ValueTask RunAsync(SchedulerEngine engine)
+        {
+            using var scope = SchedulerAccess.Enter(_caller);
+            try { Completion.TrySetResult(await action(engine)); }
+            catch (SchedulerAccessDeniedException ex) { Completion.TrySetException(ex); }
+            catch (SchedulerValidationException ex) { Completion.TrySetException(ex); }
+            catch (Exception ex) { Completion.TrySetException(ex); throw; }
+        }
+        public void Fail(Exception ex) => Completion.TrySetException(ex);
+    }
+    private sealed record Completed(WorkItem Item, AttemptOutcome Outcome, string? Error, DateTimeOffset At, bool CanRetry,
+        string? FailureKind, int? HttpStatusCode, string? TraceId, string? StackTrace) : ICommand
+    {
+        public async ValueTask RunAsync(SchedulerEngine engine) => await engine.CompleteAsync(this);
+        public void Fail(Exception ex) { }
+    }
+    private sealed record WorkItem(ExecutionRecord Execution, CancellationToken CancelToken, JobJournal Journal);
+    private sealed class RunningSlot(CancellationTokenSource source, JobJournal journal)
+    {
+        public CancellationTokenSource Source { get; } = source;
+        public JobJournal Journal { get; } = journal;
+        public Task? CancelTask { get; set; }
+    }
+    private async Task<T> SendAsync<T>(Func<SchedulerEngine, ValueTask<T>> action, CancellationToken ct)
+    {
+        if (_closing) throw new SchedulerValidationException("调度器正在停机，已停止接单。");
+        await _ready.Task.WaitAsync(ct);
+        if (_closing) throw new SchedulerValidationException("调度器正在停机，已停止接单。");
+        var command = new Command<T>(action);
+        await _mailbox.Writer.WriteAsync(command, ct);
+        // 一旦进入邮箱，取消仅取消调用方等待，不撤销可能已经提交的操作。
+        return await command.Completion.Task.WaitAsync(ct);
+    }
+
+    // .NET 10 ExecuteAsync 整体在后台线程运行；显式等待初始化完成，避免 API 提前就绪。
+    public override async Task StartAsync(CancellationToken cancellationToken)
+    {
+        await base.StartAsync(cancellationToken);
+        try { await _ready.Task.WaitAsync(cancellationToken); }
+        catch { await base.StopAsync(cancellationToken); throw; }
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        _stop = stoppingToken;
+        Task[] workers = [];
+        var stopped = new InvalidOperationException("Scheduler is stopped.");
+        try
+        {
+            using var mask = ExecutionRedaction.Enter(_options.SensitiveFields);
+            var snapshot = await _store.OpenAsync(_stop);
+            _console = (_store as IConsoleStore)?.SavedConsole ?? ConsoleState.Empty;
+            ApplyLimits();
+            foreach (var flow in snapshot.Workflows ?? []) ApplyWorkflow(flow);
+            foreach (var j in snapshot.Jobs) ApplyJob(j);
+            if (_alerts.HasWatch && _store is IJobStatisticsStore statistics)
+                _alerts.RestoreSuccess(await statistics.StatisticsAsync(DateTimeOffset.MinValue, Now, _stop));
+            if (_store is IManagementHistory management)
+                foreach (var channel in _options.Channels)
+                {
+                    var switches = await management.ReadManagementAsync(new(Target: channel.ChannelId, Action: "渠道开关"), _stop);
+                    channel.Suspended = switches.FirstOrDefault()?.Reason == "暂停";
+                }
+            foreach (var t in snapshot.Triggers) ApplyTrigger(t);
+            foreach (var e in snapshot.ActiveExecutions.OrderBy(x => x.CreatedAtUtc).ThenBy(x => x.Id)) ApplyExecution(e);
+            // 独占存储所有者已取得，旧 Running 不可能由本进程中的 Worker 继续执行。
+            foreach (var e in snapshot.ActiveExecutions.Where(x => x.Status == ExecutionStatus.Running))
+                await RecoverRunningAsync(e);
+            workers = Enumerable.Range(0, _options.MaxWorkers).Select(_ => WorkerAsync(_stop)).ToArray();
+            _ready.TrySetResult();
+            _log.LogInformation("Scheduler ready: {Jobs} jobs, {Triggers} triggers, {Active} unfinished executions", _jobs.Count, _triggers.Count, _active.Count);
+            var owner = _store as ISchedulerOwnership;
+            var interval = TimeSpan.FromSeconds(owner?.HeartbeatSeconds ?? 0);
+            var pulse = interval > TimeSpan.Zero ? Now + interval : DateTimeOffset.MaxValue;
+            while (!_stop.IsCancellationRequested)
+            {
+                if (Now >= pulse)
+                {
+                    await owner!.HeartbeatAsync(_stop);
+                    pulse = Now + interval;
+                }
+                for (var i = 0; i < _options.CommandBatchSize && _mailbox.Reader.TryRead(out var cmd); i++)
+                    await cmd.RunAsync(this);
+                // 停机阶段只处理已受理队列和完成回执，不再激活新的定时触发与休眠重试。
+                for (var i = 0; !_closing && i < _options.DueBatchSize; i++)
+                {
+                    if (!TryPeek(out var item, out var at) || at > Now) break;
+                    _heap.TryDequeue(out _);
+                    if (item.Retry) await ActivateRetryAsync(_active[item.Id]);
+                    else if (_triggers[item.Id] is { Status: TriggerStatus.Paused } paused)
+                        await CommitAsync(new(Triggers: [paused with { Status = TriggerStatus.Active, ResumeAtUtc = null, Version = paused.Version + 1 }]));
+                    else await FireAsync(_triggers[item.Id]);
+                }
+                await DispatchAsync();
+                if (_options.AlertQueueThreshold > 0)
+                    _alerts.Health(null, "等待队列积压", _pendingNodes.Count >= _options.AlertQueueThreshold, Now);
+                if (_alerts.HasWatch) _alerts.Watch(_jobs.Values, Now);
+                var alerts = _alerts.Drain();
+                if (alerts.Length > 0 && _store is IManagementHistory) await CommitAsync(new(Entries: alerts));
+                CompactHeap();
+                if (_mailbox.Reader.TryPeek(out _)) continue;
+                if (_closing && _running.Count == 0 && _pendingNodes.Count == 0) _drained.TrySetResult();
+                var next = !_closing && TryPeek(out _, out var due) ? due : DateTimeOffset.MaxValue;
+                if (_rateWakeAt is { } wake && wake < next) next = wake;
+                if (pulse < next) next = pulse;
+                if (_alerts.HasWatch && next > Now.AddMinutes(1)) next = Now.AddMinutes(1);
+                if (next == DateTimeOffset.MaxValue)
+                {
+                    if (!await _mailbox.Reader.WaitToReadAsync(_stop)) break;
+                    continue;
+                }
+                await WaitAsync(next);
+            }
+        }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            _ready.TrySetException(ex);
+            _log.LogCritical(ex, "Scheduler stopped on uncertain state. Restart host to recover from store.");
+            throw;
+        }
+        finally
+        {
+            _drained.TrySetResult();
+            _ready.TrySetException(stopped);
+            _mailbox.Writer.TryComplete();
+            while (_mailbox.Reader.TryRead(out var cmd)) cmd.Fail(stopped);
+            _work.Writer.TryComplete();
+            foreach (var slot in _running.Values) RequestCancel(slot);
+            try { await Task.WhenAll(workers); }
+            finally
+            {
+                foreach (var slot in _running.Values) _ = DisposeSlotAsync(slot);
+                await _store.DisposeAsync();
+            }
+        }
+    }
+    private async Task WaitAsync(DateTimeOffset due)
+    {
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(_stop);
+        var start = Now;
+        var delay = due - start;
+        if (delay <= TimeSpan.Zero) return;
+        var timer = Task.Delay(delay > _options.MaxClockWait ? _options.MaxClockWait : delay, _clock, cts.Token);
+        var change = _mailbox.Reader.WaitToReadAsync(cts.Token).AsTask();
+        try
+        {
+            // 计算剩余时间到注册定时器的间隙，线程可能被挂起或测试时钟已推进。
+            // 重新核对绝对期限，避免把已到期的派发再次推迟一整个窗口。
+            var registered = Now;
+            if (registered < due && registered - start < TimeSpan.FromMilliseconds(1))
+                await await Task.WhenAny(timer, change);
+        }
+        finally
+        {
+            await cts.CancelAsync();
+            await Task.WhenAll(timer, change).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+
+    private void EnqueueTimer(Guid id, long version, bool retry, DateTimeOffset at)
+        => _heap.Enqueue(new(id, version, retry, at));
+    private bool Eligible(TriggerRecord t) => t.Status == TriggerStatus.Active && _jobs[t.JobId].Status == JobStatus.Active;
+    // 暂停到期只恢复规则自身；父任务暂停时不触发执行。
+    private DateTimeOffset? WakeAt(TriggerRecord t) => t.Status == TriggerStatus.Paused ? t.ResumeAtUtc : Eligible(t) ? t.NextAtUtc : null;
+    private void EnqueueTrigger(TriggerRecord t)
+    { if (WakeAt(t) is { } at) EnqueueTimer(t.Id, t.Version, false, at); }
+    private bool TryPeek(out ScheduledTimer item, out DateTimeOffset at)
+    {
+        while (_heap.TryPeek(out item))
+        {
+            bool valid = item.Retry
+                ? _active.TryGetValue(item.Id, out var e) && e.Version == item.Version && e.Status == ExecutionStatus.RetryWaiting && e.NextRetryAtUtc?.UtcTicks == item.AtUtc.UtcTicks
+                : _triggers.TryGetValue(item.Id, out var t) && t.Version == item.Version && WakeAt(t)?.UtcTicks == item.AtUtc.UtcTicks;
+            if (valid) { at = item.AtUtc; return true; }
+            _heap.TryDequeue(out _);
+        }
+        at = default; return false;
+    }
+    private void CompactHeap()
+    {
+        if (_heap.Count <= 2L * (_triggers.Count + _active.Count) + 128) return;
+        _heap.Clear();
+        foreach (var t in _triggers.Values) EnqueueTrigger(t);
+        foreach (var e in _active.Values)
+            if (e.Status == ExecutionStatus.RetryWaiting && e.NextRetryAtUtc is { } at) EnqueueTimer(e.Id, e.Version, true, at);
+    }
+    private void ApplyJob(JobRecord j)
+    {
+        if (j.Status == JobStatus.Active && _jobs.GetValueOrDefault(j.Id)?.Status == JobStatus.Paused) _failureStreaks.Remove(j.Id);
+        _alerts.Configure(j);
+        _jobs[j.Id] = j; _jobKeys[j.Definition.Key] = j.Id;
+        if (j.Status == JobStatus.Active && _triggersByJob.TryGetValue(j.Id, out var ids))
+            foreach (var id in ids) EnqueueTrigger(_triggers[id]);
+        MarkReady(j.Id);
+    }
+    private void ApplyTrigger(TriggerRecord t)
+    {
+        _triggers[t.Id] = t;
+        if (!_triggersByJob.TryGetValue(t.JobId, out var ids)) _triggersByJob[t.JobId] = ids = [];
+        ids.Add(t.Id);
+        if (t.Status == TriggerStatus.Deleted) _calculator.Forget(t.Id);
+        EnqueueTrigger(t);
+    }
+    private void ApplyExecution(ExecutionRecord e)
+    {
+        var existed = _active.TryGetValue(e.Id, out var previous);
+        if (previous?.Status == ExecutionStatus.Pending && _pendingNodes.Remove(e.Id, out var node))
+        {
+            if (previous.Snapshot.Priority > 0) _prioritized--;
+            var queue = _pending[e.JobId]; queue.Remove(node);
+            if (queue.Count == 0) _pending.Remove(e.JobId);
+        }
+        if (e.IsTerminal)
+        {
+            if (existed) { _active.Remove(e.Id); ChangeCount(_activeByJob, e.JobId, -1); }
+            MarkReady(e.JobId);
+            return;
+        }
+        if (!existed) ChangeCount(_activeByJob, e.JobId, 1);
+        _active[e.Id] = e;
+        if (e.Status == ExecutionStatus.Pending)
+        {
+            if (!_pending.TryGetValue(e.JobId, out var queue)) _pending[e.JobId] = queue = new();
+            if (e.Snapshot.Priority > 0) _prioritized++;
+            _pendingNodes[e.Id] = queue.AddLast(e.Id);
+            MarkReady(e.JobId);
+        }
+        if (e.Status == ExecutionStatus.RetryWaiting && e.NextRetryAtUtc is { } at) EnqueueTimer(e.Id, e.Version, true, at);
+    }
+    private static void ChangeCount(Dictionary<Guid, int> counts, Guid id, int delta)
+    {
+        var n = counts.GetValueOrDefault(id) + delta;
+        if (n == 0) counts.Remove(id); else counts[id] = n;
+    }
+    /// <summary>仅提取发生变化的运行日志。再次检查任务现有分组，迁组时不向旧订阅者泄露报告。</summary>
+    /// <param name="ids">有日志变化的执行。</param><param name="ct">连接取消令牌。</param>
+    /// <returns>仍在运行且可见的最新尝试快照。</returns>
+    internal Task<ExecutionRecord[]> LiveReportsAsync(IEnumerable<Guid> ids, CancellationToken ct) =>
+        SendAsync<ExecutionRecord[]>(s =>
+        {
+            var rows = new List<ExecutionRecord>();
+            foreach (var id in ids)
+                if (s._running.TryGetValue(id, out var slot) && s._active.TryGetValue(id, out var e) &&
+                    Visible(s._jobs[e.JobId]) && SchedulerAccess.Current?.Contains(e.Snapshot.Group) == true)
+                    rows.Add(e with { LiveReport = slot.Journal.Snapshot() });
+            return ValueTask.FromResult(rows.ToArray());
+        }, ct);
+
+    private async Task CommitAsync(StoreChange change, long? restoredFrom = null)
+    {
+        change = CaptureChanges(change, restoredFrom);
+        await _store.CommitAsync(change, _stop);
+        if (change.Console is { } saved)
+        {
+            var previousState = _console;
+            _console = saved;
+            if (previousState.SettingsVersion != saved.SettingsVersion)
+            {
+                ApplyLimits();
+                var view = SettingsView();
+                Changes.Publish((batch, access) =>
+                {
+                    batch.LimitsChanged = true;
+                    if (access.Global && (access.Allows("admin") || access.Allows("audit"))) batch.Settings = view;
+                });
+            }
+            if (previousState.GroupVersion != saved.GroupVersion)
+                Changes.Publish((batch, access) => batch.Groups = DirectoryFor(access));
+        }
+        // 存储提交成功后才能通知界面。读取命令经同一邮箱串行执行，能看到本次提交的完整状态。
+        if (change.Workflow != null)
+        {
+            ApplyWorkflow(change.Workflow);
+            Changes.Publish((batch, access) =>
+            {
+                if (access.Global) batch.Workflows[change.Workflow.Id] = change.Workflow;
+            });
+        }
+        foreach (var j in change.Jobs ?? [])
+        {
+            var previous = _jobs.GetValueOrDefault(j.Id)?.Definition.Group;
+            ApplyJob(j);
+            if (previous != null && previous != j.Definition.Group) InvalidateOverview(previous, j.Definition.Group);
+            Changes.Publish((batch, access) =>
+            {
+                // 迁组改变历史可见性，旧范围中的数据不能继续保留或发送。
+                if (previous != null && access.Contains(previous) != access.Contains(j.Definition.Group))
+                    batch.Reset = true;
+                else if (access.Contains(j.Definition.Group)) batch.Jobs[j.Id] = j;
+            });
+        }
+        foreach (var t in change.Triggers ?? [])
+        {
+            ApplyTrigger(t);
+            Changes.Publish((batch, access) =>
+            {
+                if (access.Contains(_jobs[t.JobId].Definition.Group)) batch.Triggers[t.Id] = t;
+            });
+        }
+        foreach (var e in change.Executions ?? [])
+        {
+            // 已结束记录的复核只修改备注，不可重复计入成功率。
+            ExecutionStatus? before = e.Version == 1 ? null : _active.GetValueOrDefault(e.Id)?.Status ?? e.Status;
+            ApplyExecution(e);
+            PublishOverview(e, before);
+            Changes.Publish((batch, access) =>
+            {
+                if (!access.Contains(e.Snapshot.Group) || !access.Contains(_jobs[e.JobId].Definition.Group)) return;
+                var first = batch.Executions.TryGetValue(e.Id, out var prior) ? prior.Before : before;
+                batch.Executions[e.Id] = new(e, first);
+            });
+            if (e.Version == 1) SchedulerTelemetry.Fired.Add(1, new KeyValuePair<string, object?>("status", e.Status.ToString()));
+        }
+        if (change.Entries is { Count: > 0 } entries)
+        {
+            Changes.Publish((batch, access) =>
+            {
+                if (!access.Global) return;
+                foreach (var entry in entries)
+                    if (access.Allows("audit") || entry.Action is "告警" or "告警确认") batch.Entries.Add(entry);
+            });
+        }
+    }
+}

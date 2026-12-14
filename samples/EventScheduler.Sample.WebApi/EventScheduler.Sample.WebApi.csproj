@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
-  <ItemGroup>
-    <ProjectReference Include="../../src/EventScheduler.Core/EventScheduler.Core.csproj" />
-    <ProjectReference Include="../../src/EventScheduler.Persistence.MySql/EventScheduler.Persistence.MySql.csproj" />
-  </ItemGroup>
-  <ItemGroup>
-    <ProjectReference Include="../../src/EventScheduler.Dashboard/EventScheduler.Dashboard.csproj" />
-  </ItemGroup>
-</Project>

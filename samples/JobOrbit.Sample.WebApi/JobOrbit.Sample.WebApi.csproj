@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <ItemGroup>
+    <ProjectReference Include="../../src/JobOrbit.Core/JobOrbit.Core.csproj" />
+    <ProjectReference Include="../../src/JobOrbit.Persistence.MySql/JobOrbit.Persistence.MySql.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/JobOrbit.Dashboard/JobOrbit.Dashboard.csproj" />
+  </ItemGroup>
+</Project>

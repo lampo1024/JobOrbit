@@ -1,0 +1,29 @@
+{
+  "name": "joborbit-dashboard-client",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "test": "node --experimental-strip-types --test src/features/triggers/cronDescription.test.mjs src/features/overview/overviewStats.test.mjs src/features/backfills/batches.test.mjs",
+    "typecheck": "vue-tsc --noEmit",
+    "build": "npm run typecheck && vite build",
+    "format": "prettier --write src index.html vite.config.ts tsconfig.json package.json",
+    "format:check": "prettier --check src index.html vite.config.ts tsconfig.json package.json",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@lucide/vue": "1.91.0",
+    "hys-ui": "0.14.0",
+    "vue": "3.5.24"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "6.0.2",
+    "prettier": "3.6.2",
+    "typescript": "5.9.3",
+    "vite": "7.2.2",
+    "vue-tsc": "3.1.4"
+  }
+}

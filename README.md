@@ -1,20 +1,25 @@
-# EventScheduler 1.1.0 · .NET 10 事件驱动调度组件
+# JobOrbit · 任务轨道 1.1.0
 
 基于 `PriorityQueue`、`Channel`、`TimeProvider`、`BackgroundService` 的单写者调度引擎。运行期间不周期性扫描任务表。支持 Memory、MySQL 持久化、自动迁移与可选的嵌入式 Dashboard。
 
-**交付状态：源码版。** 本环境没有 .NET SDK，npm registry DNS 不可用；未运行 .NET 编译、测试、真实 MySQL、Vue 类型检查或打包。没有预编译 DLL/NuGet 或 dist，不要将源码包当作已验证的生产二进制。
+适用于 .NET 10，采用 [MIT 许可证](LICENSE)。参见[最小可运行示例与模块说明](docs/nuget/README.md)。
 
-## 1. 使用方：安装 NuGet 后即可集成
+## 1. 安装 NuGet 包
 
-以下包由本源码构建脚本生成，尚未发布到公共 NuGet。先执行第 4 节构建，再添加本地包源（也可以使用公司内部源）：
+在需要 MySQL 持久化与管理面板的 ASP.NET Core 项目中执行以下命令。
 
 ```powershell
-dotnet nuget add source D:\EventScheduler\artifacts --name EventSchedulerLocal
-dotnet add package EventScheduler.Persistence.MySql --version 1.1.0
-dotnet add package EventScheduler.Dashboard --version 1.1.0
+dotnet add package JobOrbit.Persistence.MySql --version 1.1.0
+dotnet add package JobOrbit.Dashboard --version 1.1.0
 ```
 
-只需要调度器而不需要 Dashboard 时，不安装 `EventScheduler.Dashboard`。纯内存/代码配置可只安装 `EventScheduler.Core`。配置文件式注册（含 Memory/Auto/MySql 选项）目前由 MySql 包提供。
+只需要调度器而不需要 Dashboard 时，不安装 `JobOrbit.Dashboard`。纯内存/代码配置可只安装 `JobOrbit.Core`。配置文件式注册（含 Memory/Auto/MySql 选项）目前由 MySql 包提供。
+
+### 从旧源码升级
+
+将项目引用、命名空间和扩展方法改为 `JobOrbit.*`、`AddJobOrbit`、`AddJobOrbitDashboard`、`MapJobOrbitDashboard` 和 `MapJobOrbitAdmin`。配置仍使用 `Scheduler` 节，原有表结构和 `X-EventScheduler-Execution-Id` 请求头保持兼容。指标和追踪的源名称改为 `JobOrbit`。
+
+如使用原示例的持久化数据，请保留原 Data Protection 密钥环。示例宿主支持通过 `Scheduler__DataProtectionApplicationName` 指定原应用标识。旧版按默认内容根目录隔离时，使用原目录的绝对路径并保留末尾目录分隔符。自建宿主请沿用原有的应用标识。
 
 ### appsettings.json
 
@@ -35,24 +40,24 @@ dotnet add package EventScheduler.Dashboard --version 1.1.0
 ### Program.cs（已有宿主身份认证）
 
 ```csharp
-using EventScheduler;
-using EventScheduler.Persistence.MySql;
-using EventScheduler.Dashboard;
+using JobOrbit;
+using JobOrbit.Persistence.MySql;
+using JobOrbit.Dashboard;
 
 var builder = WebApplication.CreateBuilder(args);
-builder.Services.AddEventScheduler(builder.Configuration)
+builder.Services.AddJobOrbit(builder.Configuration)
     .AddJob<MemberStatisticsJob>("member.statistics");
 // 宿主先注册自己的身份认证方案（Cookie/OIDC 等）。
 builder.Services.AddAuthorization(o => o.AddPolicy("SchedulerAdmin", p => p.RequireRole("SchedulerAdmin")));
-builder.Services.AddEventSchedulerDashboard(builder.Configuration);
+builder.Services.AddJobOrbitDashboard(builder.Configuration);
 var app = builder.Build();
 app.UseAuthentication();
 app.UseAuthorization();
-app.MapEventSchedulerDashboard();
+app.MapJobOrbitDashboard();
 app.Run();
 ```
 
-`MemberStatisticsJob` 实现 `IScheduledJob`，由宿主提供。上述代码假设已有可进行浏览器登录的认证方案；完整可运行的本地 Basic 认证示例见 `samples/EventScheduler.Sample.WebApi`。
+`MemberStatisticsJob` 实现 `IScheduledJob`，由宿主提供。上述代码假设已有可进行浏览器登录的认证方案；完整可运行的本地 Basic 认证示例见 `samples/JobOrbit.Sample.WebApi`。
 
 访问宿主 `/scheduler/`。Dashboard 的 Vue + TypeScript + HYS-UI 静态资源嵌入其 DLL，由同一个 ASP.NET Core 应用提供。不需要单独的管理站点、Node.js 运行时、npm 安装或额外数据库连接。仅包的维护者编译源码时需要 Node.js。
 
@@ -78,7 +83,7 @@ JobKey 唯一且不可变；重复注册前检查已有定义。处理器必须�
 
 示例已注册 `http` 处理器。在「任务管理 → 新建任务」选择「HTTP 请求 · http」，默认的 `GET http://127.0.0.1:5080/` 可直接验证。保存后可手动执行，也可以在任务行点击「触发器」添加定时计划。
 
-其他宿主在现有 `AddEventScheduler(...)` 调用后追加 `.AddHttpJob("https://api.example.org")`，可传入多个源地址。示例通过 `Scheduler:Http:AllowedOrigins` 数组配置，修改后重启宿主生效。每项包含协议、主机和可选端口，该来源下的所有路径均可访问。处理器不会自动跟随重定向。
+其他宿主在现有 `AddJobOrbit(...)` 调用后追加 `.AddHttpJob("https://api.example.org")`，可传入多个源地址。示例通过 `Scheduler:Http:AllowedOrigins` 数组配置，修改后重启宿主生效。每项包含协议、主机和可选端口，该来源下的所有路径均可访问。处理器不会自动跟随重定向。
 
 API 客户端可以将以下对象序列化为 `JobDefinition.PayloadJson`，并将 `HandlerKey` 设为 `http`。
 
@@ -102,7 +107,7 @@ API 客户端可以将以下对象序列化为 `JobDefinition.PayloadJson`，并
 
 ```powershell
 $env:SchedulerAdmin__ApiKey = 'replace-with-a-long-local-secret'
-dotnet run --project samples/EventScheduler.Sample.WebApi
+dotnet run --project samples/JobOrbit.Sample.WebApi
 ```
 
 浏览器打开 `http://127.0.0.1:5080/scheduler/`，Basic 用户名 `admin`，密码为上述环境变量。示例默认使用 Memory，不配置密钥则拒绝访问；Basic 仅用于本地演示，生产使用宿主现有认证与 HTTPS。
@@ -113,10 +118,10 @@ dotnet run --project samples/EventScheduler.Sample.WebApi
 docker compose up -d --wait
 $env:Scheduler__Storage__Provider = 'MySql'
 $env:ConnectionStrings__Scheduler = 'Server=127.0.0.1;Port=3307;Database=event_scheduler;User ID=scheduler;Password=local-scheduler-only;SslMode=Preferred;'
-dotnet run --project samples/EventScheduler.Sample.WebApi
+dotnet run --project samples/JobOrbit.Sample.WebApi
 ```
 
-Docker 只创建空库，组件负责表结构。另一 Worker 示例 `dotnet run --project samples/EventScheduler.Sample.Worker`，同一 MySQL 数据库不能同时启动两个调度所有者。`scheduler.http` 可在显式启用 `SchedulerAdmin__EnableStandaloneApi=true` 后使用独立 Header API（仅非浏览器客户端）。
+Docker 只创建空库，组件负责表结构。另一 Worker 示例 `dotnet run --project samples/JobOrbit.Sample.Worker`，同一 MySQL 数据库不能同时启动两个调度所有者。`scheduler.http` 可在显式启用 `SchedulerAdmin__EnableStandaloneApi=true` 后使用独立 Header API（仅非浏览器客户端）。
 
 ## 4. 源码构建及 NuGet 打包（包维护者）
 
@@ -132,11 +137,11 @@ Linux/macOS：`bash scripts/build.sh`。脚本构建 Solution、运行测试、�
 
 | 模块 | 说明 |
 |---|---|
-| EventScheduler.Abstractions | 公共模型和接口 |
-| EventScheduler.Core | 调度引擎、Memory、触发器、Worker、指标 |
-| EventScheduler.Persistence.MySql | 配置注册、MySQL 持久化与迁移 |
-| EventScheduler.AdminApi | 可选管理 API，不含前端 |
-| EventScheduler.Dashboard | 可选 NuGet：嵌入 Vue/HYS-UI、统一认证、防伪、只读模式 |
+| [JobOrbit.Abstractions](https://www.nuget.org/packages/JobOrbit.Abstractions/1.1.0) | 公共模型和接口 |
+| [JobOrbit.Core](https://www.nuget.org/packages/JobOrbit.Core/1.1.0) | 调度引擎、内存存储、触发器、Worker、指标 |
+| [JobOrbit.Persistence.MySql](https://www.nuget.org/packages/JobOrbit.Persistence.MySql/1.1.0) | 配置注册、MySQL 持久化与迁移 |
+| [JobOrbit.AdminApi](https://www.nuget.org/packages/JobOrbit.AdminApi/1.1.0) | 可单独接入的管理 API，不含前端 |
+| [JobOrbit.Dashboard](https://www.nuget.org/packages/JobOrbit.Dashboard/1.1.0) | 内嵌 Vue/HYS-UI 管理面板，支持宿主认证、防伪和只读模式 |
 | samples | Web 宿主和 Worker 示例 |
 | tests | 调度、配置、Dashboard、MySQL 测试 |
 

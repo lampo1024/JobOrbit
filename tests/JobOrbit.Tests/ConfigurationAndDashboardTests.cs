@@ -1,0 +1,216 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using JobOrbit;
+using JobOrbit.Dashboard;
+using JobOrbit.Persistence.MySql;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using MySqlConnector;
+using Xunit;
+
+namespace JobOrbit.Tests;
+
+public sealed partial class ConfigurationAndDashboardTests
+{
+    [Fact]
+    public async Task ConfigurationBindsAndCodeOverrides()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Scheduler:MaxWorkers"] = "3",
+            ["Scheduler:MaxClockWait"] = "00:02:00",
+            ["Scheduler:Storage:Provider"] = "Memory"
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddJobOrbit(config, o => o.MaxWorkers = 5);
+        await using var provider = services.BuildServiceProvider();
+        Assert.Equal(5, provider.GetRequiredService<SchedulerOptions>().MaxWorkers);
+        Assert.Equal(TimeSpan.FromMinutes(2), provider.GetRequiredService<SchedulerOptions>().MaxClockWait);
+        Assert.IsType<MemorySchedulerStore>(provider.GetRequiredService<ISchedulerStore>());
+    }
+    [Fact]
+    public void ExplicitMySqlWithoutConnectionFails()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["Scheduler:Storage:Provider"] = "MySql" }).Build();
+        Assert.Throws<ArgumentException>(() => new ServiceCollection().AddJobOrbit(config));
+    }
+    [Fact]
+    public async Task DashboardProtectsShellAssetsAndWrites()
+    {
+        await using var app = await Start(false);
+        using var client = app.GetTestClient();
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/ops/scheduler/")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/ops/scheduler/api/jobs")).StatusCode);
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "yes");
+        var redirect = await client.GetAsync("/ops/scheduler");
+        Assert.Equal(HttpStatusCode.Redirect, redirect.StatusCode);
+        var html = await client.GetStringAsync("/ops/scheduler/");
+        Assert.Contains("id=\"app\"", html);
+        var asset = System.Text.RegularExpressions.Regex.Match(html, "(?:src|href)=\"(?:\\./)?(assets/[^\"]+)\"").Groups[1].Value;
+        Assert.NotEmpty(asset);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/ops/scheduler/" + asset)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync("/ops/scheduler/api/jobs", new { definition = new { key = "test", handlerKey = "noop" } })).StatusCode);
+        var session = await client.GetAsync("/ops/scheduler/session");
+        session.EnsureSuccessStatusCode();
+        var token = await session.Content.ReadFromJsonAsync<JsonElement>();
+        client.DefaultRequestHeaders.Add(token.GetProperty("headerName").GetString()!, token.GetProperty("token").GetString()!);
+        client.DefaultRequestHeaders.Add("Cookie", session.Headers.GetValues("Set-Cookie").First().Split(';')[0]);
+        var result = await client.PostAsJsonAsync("/ops/scheduler/api/jobs", new { definition = new { key = "test", handlerKey = "noop" } });
+        Assert.Equal(HttpStatusCode.OK, result.StatusCode);
+        const string settings = "/ops/scheduler/api/settings";
+        // 遗漏字段不能默认为零，防止旧面板无意中解除限速或覆盖其他调度策略。
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(settings,
+            new { version = 0, limits = new { pendingLimit = 7 } })).StatusCode);
+        var saved = await client.PostAsJsonAsync(settings, new SettingsCommand(0, new(7, 1, 3, 0, false)));
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        Assert.Equal(7, (await client.GetFromJsonAsync<RuntimeSettings>(settings))!.Effective.PendingLimit);
+    }
+    [Fact]
+    public async Task CronPreviewRequiresAuthorizationAndSupportsReadOnlyDashboard()
+    {
+        await using var app = await Start(true);
+        using var client = app.GetTestClient();
+        const string path = "/ops/scheduler/api/triggers/cron-preview?timeZoneId=Asia%2FShanghai&cron=";
+        var url = path + Uri.EscapeDataString("5 * * 1-2 */2 1,2,3,4,5");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync(url)).StatusCode);
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "yes");
+        var times = await client.GetFromJsonAsync<DateTimeOffset[]>(url);
+        Assert.NotNull(times);
+        Assert.Equal(5, times.Length);
+        Assert.All(times, time =>
+        {
+            Assert.Equal(TimeSpan.FromHours(8), time.Offset);
+            Assert.Equal(5, time.Second);
+            Assert.Equal(1, time.Month % 2);
+            Assert.InRange(time.Day, 1, 2);
+            Assert.InRange(time.DayOfWeek, DayOfWeek.Monday, DayOfWeek.Friday);
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync(path + "invalid")).StatusCode);
+    }
+
+    [Fact]
+    public async Task DashboardReadOnlyRejectsMutation()
+    {
+        await using var app = await Start(true);
+        using var client = app.GetTestClient(); client.DefaultRequestHeaders.Add("X-Test-Admin", "yes");
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/ops/scheduler/api/snapshot")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/ops/scheduler/api/settings")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/ops/scheduler/api/settings", new SettingsCommand(0, Reset: true))).StatusCode);
+        await app.Services.GetRequiredService<SchedulerEngine>().RegisterAsync(new("readonly", "noop", PayloadJson: "{\"password\":\"test\"}"));
+        var row = Assert.Single((await client.GetFromJsonAsync<JobRecord[]>("/ops/scheduler/api/jobs"))!);
+        Assert.Null(row.Definition.PayloadJson);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/ops/scheduler/api/jobs/" + row.Id + "/configuration")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/ops/scheduler/api/jobs", new { definition = new { key = "test", handlerKey = "noop" } })).StatusCode);
+    }
+    [Fact]
+    public async Task ScopedAccessRejectsCrossGroupReadsAndWrites()
+    {
+        await using var app = await Start(false);
+        var engine = app.Services.GetRequiredService<SchedulerEngine>();
+        var a = await engine.RegisterAsync(new("east", "noop", Group: "east", PayloadJson: "{\"key\":1}"));
+        var b = await engine.RegisterAsync(new("west", "noop", Group: "west"));
+        var hidden = await engine.TriggerNowAsync(b.Id);
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "yes");
+        client.DefaultRequestHeaders.Add("X-Test-Group", "east");
+        var session = await client.GetAsync("/ops/scheduler/session");
+        var token = await session.Content.ReadFromJsonAsync<JsonElement>();
+        client.DefaultRequestHeaders.Add(token.GetProperty("headerName").GetString()!, token.GetProperty("token").GetString()!);
+        client.DefaultRequestHeaders.Add("Cookie", session.Headers.GetValues("Set-Cookie").First().Split(';')[0]);
+        const string root = "/ops/scheduler/api/";
+        var visible = Assert.Single((await client.GetFromJsonAsync<JobRecord[]>(root + "jobs"))!);
+        Assert.Equal(a.Id, visible.Id);
+        Assert.Null(visible.Definition.PayloadJson);
+        Assert.Equal(0, (await client.GetFromJsonAsync<ExecutionPage>(root + "executions/page?pageSize=15&page=1"))!.Total);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "executions/" + hidden)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "jobs/batch-run", new BatchRun(Guid.NewGuid(), [b.Id]))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.DeleteAsync(root + "jobs/" + a.Id)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "audit")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "nodes")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "settings")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "settings", new SettingsCommand(0, Reset: true))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "groups", new GroupCommand("create", 0, "east"))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(root + "backfills")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync(root + "jobs/batch-run", new BatchRun(Guid.NewGuid(), [a.Id]))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "jobs/" + a.Id + "/run-plan", new RunPlan(Guid.NewGuid(), ReplayId: hidden))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "jobs/" + a.Id + "/run-plan", new RunPlan(Guid.NewGuid(), FromDate: new(2025, 1, 1), ToDate: new(2025, 1, 1)))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "jobs/" + a.Id + "/configuration")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "jobs/export", new { ids = new[] { a.Id } })).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync(root + "executions/export", null)).StatusCode);
+        var revisions = await client.GetFromJsonAsync<JobRevision[]>(root + "jobs/" + a.Id + "/versions");
+        Assert.Null(Assert.Single(revisions!).Definition.PayloadJson);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "jobs/" + a.Id + "/restore",
+            new { entryId = revisions![0].Id, expectedVersion = 1 })).StatusCode);
+        client.DefaultRequestHeaders.Remove("X-Test-Group");
+        var masked = await client.GetFromJsonAsync<JobRecord[]>(root + "jobs");
+        Assert.Contains("***", masked!.Single(j => j.Id == a.Id).Definition.PayloadJson);
+        var config = await client.GetFromJsonAsync<JobRecord>(root + "jobs/" + a.Id + "/configuration");
+        Assert.Equal(a.Definition.PayloadJson, config!.Definition.PayloadJson);
+        Assert.NotEmpty((await client.GetFromJsonAsync<JsonElement[]>(root + "audit"))!);
+        var edited = await engine.UpdateJobCheckedAsync(a.Id, a.Definition with { Name = "new" }, a.Version);
+        await Assert.ThrowsAsync<SchedulerValidationException>(() => engine.UpdateJobCheckedAsync(a.Id, a.Definition, a.Version));
+        var rule = await engine.AddTriggerAsync(a.Id, TriggerDefinition.Rate(60));
+        await engine.UpdateTriggerCheckedAsync(rule.Id, TriggerDefinition.Rate(120), rule.Generation);
+        var ruleVersions = await engine.TriggerRevisionsAsync(rule.Id, default);
+        Assert.Equal(new long[] { 120, 60 }, ruleVersions.Select(r => r.Definition.IntervalSeconds));
+        await Assert.ThrowsAsync<SchedulerValidationException>(() => engine.UpdateTriggerCheckedAsync(rule.Id, TriggerDefinition.Rate(90), rule.Generation));
+        var versions = await engine.RevisionsAsync(a.Id, default);
+        Assert.Equal(2, versions.Length);
+        Assert.All(versions, r => Assert.Null(r.Definition.PayloadJson));
+        Assert.Equal(3, await engine.RestoreAsync(a.Id, versions[^1].Id, edited.Version, default));
+        var previous = await client.GetFromJsonAsync<JobRevision[]>(root + "jobs/" + a.Id + "/versions?beforeVersion=2");
+        Assert.Equal(new long?[] { 3, 1 }, previous!.Select(x => x.Version));
+        var summaries = await (await client.PostAsync(root + "executions/export?jobId=" + a.Id, null))
+            .Content.ReadFromJsonAsync<ExecutionSummary[]>();
+        Assert.Equal(a.Id, Assert.Single(summaries!).JobId);
+    }
+
+    [Fact]
+    public async Task DashboardCanBeDisabled()
+    {
+        await using var app = await Start(false, false);
+        using var client = app.GetTestClient(); client.DefaultRequestHeaders.Add("X-Test-Admin", "yes");
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/ops/scheduler/")).StatusCode);
+    }
+    [Fact, Trait("Category", "MySql")]
+    public async Task SchemaAutoAndValidateAreRepeatable()
+    {
+        var connection = Environment.GetEnvironmentVariable("ES_TEST_MYSQL");
+        if (string.IsNullOrWhiteSpace(connection)) return;
+        await MySqlSchemaManager.MigrateAsync(connection);
+        await MySqlSchemaManager.MigrateAsync(connection);
+        await MySqlSchemaManager.MigrateAsync(connection, new MySqlSchemaOptions { Mode = SchemaMode.Validate });
+        await using var c = new MySqlConnection(connection); await c.OpenAsync();
+        using var cmd = new MySqlCommand("SELECT MAX(version) FROM es_schema_history", c);
+        Assert.Equal(MySqlSchemaManager.CurrentVersion, Convert.ToInt32(await cmd.ExecuteScalarAsync()));
+    }
+    private static async Task<WebApplication> Start(bool readOnly, bool enabled = true, Action<IServiceCollection>? configure = null)
+    {
+        var b = WebApplication.CreateBuilder(); b.WebHost.UseTestServer();
+        b.Services.AddJobOrbit().AddJob<Noop>("noop");
+        b.Services.AddAuthentication("Test").AddScheme<AuthenticationSchemeOptions, TestAuth>("Test", _ => { });
+        b.Services.AddAuthorization(o => o.AddPolicy("SchedulerAdmin", p => p.RequireAuthenticatedUser()));
+        b.Services.AddJobOrbitDashboard(configure: o => { o.Path = "/ops/scheduler"; o.ReadOnly = readOnly; o.Enabled = enabled; });
+        configure?.Invoke(b.Services);
+        var app = b.Build(); app.UseAuthentication(); app.UseAuthorization(); app.MapJobOrbitDashboard(); await app.StartAsync(); return app;
+    }
+    public sealed class Noop : IScheduledJob { public ValueTask ExecuteAsync(JobExecutionContext context, CancellationToken ct) => ValueTask.CompletedTask; }
+    public sealed class TestAuth(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder)
+        : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+    {
+        protected override Task<AuthenticateResult> HandleAuthenticateAsync() => Task.FromResult(Request.Headers["X-Test-Admin"] == "yes"
+            ? AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(new ClaimsIdentity(Request.Headers.ContainsKey("X-Test-Group") ?
+            [new Claim(ClaimTypes.NameIdentifier, "test-admin"), new Claim("scheduler.group", Request.Headers["X-Test-Group"].ToString()), new Claim("scheduler.permission", "view"), new Claim("scheduler.permission", "execute")] :
+            [new Claim(ClaimTypes.NameIdentifier, "test-admin")], Scheme.Name)), Scheme.Name))
+            : AuthenticateResult.NoResult());
+    }
+}

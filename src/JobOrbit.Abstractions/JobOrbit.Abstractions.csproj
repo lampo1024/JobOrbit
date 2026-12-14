@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Description>JobOrbit job handler interfaces, scheduling contracts, triggers and execution models for .NET 10.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="JobOrbit.Core" />
+    <InternalsVisibleTo Include="JobOrbit.AdminApi" />
+  </ItemGroup>
+</Project>

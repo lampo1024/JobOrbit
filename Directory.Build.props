@@ -6,7 +6,7 @@
     <LangVersion>14.0</LangVersion>
     <Deterministic>true</Deterministic>
     <Version>1.1.0</Version>
-    <Authors>EventScheduler Contributors</Authors>
+    <Authors>JobOrbit Contributors</Authors>
     <RepositoryType>git</RepositoryType>
   </PropertyGroup>
 </Project>

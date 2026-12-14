@@ -361,7 +361,7 @@ MigrationBackup/
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
 
-# EventScheduler local settings and dashboard build output
+# JobOrbit local settings and dashboard build output
 .idea/
 .env
 .env.*
