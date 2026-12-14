@@ -103,6 +103,18 @@ API 客户端可以将以下对象序列化为 `JobDefinition.PayloadJson`，并
 
 ## 3. 本地示例
 
+### 直接使用 NuGet 包
+
+安装 .NET 10 SDK 后即可运行[独立接入示例](samples/JobOrbit.Sample.NuGet/README.md)。该项目仅引用 NuGet.org 上的 JobOrbit 1.1.0，无需 Node.js。
+
+```shell
+dotnet run --project samples/JobOrbit.Sample.NuGet
+```
+
+打开 [本机示例面板](http://127.0.0.1:5081/)，可查看订单汇总与 HTTP 服务健康检查。默认使用内存存储，设置 `ConnectionStrings__NuGetDemo` 可启用独立 MySQL 库。本机示例会自动登录，仅供本地体验。
+
+### 从源码运行 Web API 和 Worker
+
 源码构建需 .NET 10 SDK、Node.js >=22.12、可访问 NuGet/npm。Windows PowerShell：
 
 ```powershell
