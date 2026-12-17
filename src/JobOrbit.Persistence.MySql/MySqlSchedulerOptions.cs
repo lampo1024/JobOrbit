@@ -17,8 +17,11 @@ public sealed class MySqlSchemaOptions
     /// <summary>运维面板可见的实例名，不应包含连接信息。</summary>
     public string NodeName { get; set; } = Environment.MachineName + "-" + Environment.ProcessId;
     public int CommandTimeoutSeconds { get; set; } = 120;
+    /// <summary>恢复时允许加载的未完成执行上限。0 表示沿用原有容量策略，超限时保留全部记录并拒绝部分恢复。</summary>
+    public int MaxRecoveryExecutions { get; set; }
     internal void Validate()
     {
+        if (MaxRecoveryExecutions < 0) throw new ArgumentOutOfRangeException(nameof(MaxRecoveryExecutions));
         if (HeartbeatSeconds is < 0 or > 300 || string.IsNullOrWhiteSpace(NodeName) || NodeName.Length > 128 || !Enum.IsDefined(Mode) || CommandTimeoutSeconds is < 1 or > 3600)
             throw new ArgumentOutOfRangeException(nameof(MySqlSchemaOptions));
     }

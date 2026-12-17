@@ -24,7 +24,7 @@ public sealed partial class SchedulerEngine
         SendAsync<JobPackage>(s =>
         {
             if (ids is not { Length: > 0 and <= 100 }) throw new SchedulerValidationException("请选择 1 至 100 个任务。");
-            var jobs = ids.Distinct().Select(s.ExistingJob).Select(j => new JobTemplate(
+            var jobs = ids.Distinct().Select(s.ExistingJob).Select(RequireTemplate).Select(j => new JobTemplate(
                 j.Definition with { PayloadJson = ExportParameters(j.Definition) },
                 s.RetainedRules(j.Id).Select(t => t.Definition with
                 {

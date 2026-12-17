@@ -35,7 +35,11 @@ const live = section === 'active',
   failures = section === 'failures'
 const label = live ? '运行中任务' : failures ? '失败与死信' : '执行历史'
 const states = statusOptions(
-  live ? executionStatuses.slice(0, 3) : failures ? ['Failed', 'DeadLetter'] : executionStatuses,
+  live
+    ? ['Pending', 'Running', 'Delayed', 'RetryWaiting']
+    : failures
+      ? ['Failed', 'DeadLetter']
+      : executionStatuses,
 )
 const triggerId = ref(''),
   min = ref(''),
@@ -403,9 +407,16 @@ onDeactivated(() => {
             {{ Math.max(0, snapshot.maxWorkers - snapshot.running) }} ·
             {{ Math.round((100 * snapshot.running) / snapshot.maxWorkers) }}% 占用
           </span>
-          <span>排队 {{ snapshot.pending }} · 待重试 {{ snapshot.retryWaiting }}</span>
+          <span>
+            排队 {{ snapshot.pending }} · 等待到期 {{ snapshot.delayed ?? 0 }} · 待重试
+            {{ snapshot.retryWaiting }}
+          </span>
           <span v-if="snapshot.pendingLimit">
-            未完成 {{ snapshot.running + snapshot.retryWaiting + snapshot.pending }} /
+            未完成
+            {{
+              snapshot.running + snapshot.retryWaiting + snapshot.pending + (snapshot.delayed ?? 0)
+            }}
+            /
             {{ snapshot.pendingLimit }}
           </span>
         </div>

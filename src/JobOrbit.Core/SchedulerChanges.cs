@@ -70,6 +70,7 @@ internal sealed class SchedulerChanges
         // 仅节点页保持名册基线，离开时释放，按现有 SSE 心跳发送增量。
         internal SchedulerNode[]? Nodes;
         internal volatile LiveExecutionPage? Page;
+        internal volatile LiveDelayedPlans? Plans;
         internal volatile string? Analysis;
         internal volatile AnalysisSummary? PreviousAnalysis;
         // 超过常规补跑批量的两倍时，慢连接无需继续堆积执行报告。

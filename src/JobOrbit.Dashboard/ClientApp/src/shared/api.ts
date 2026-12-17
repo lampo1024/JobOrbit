@@ -59,7 +59,9 @@ export const api = <T>(path: string, method = 'GET', body?: unknown) =>
     `api/${path}`,
     method,
     body,
-    path.startsWith('executions/overview?') || path === 'nodes',
+    path.startsWith('executions/overview?') ||
+      path === 'nodes' ||
+      path.startsWith('delayed-plans?'),
   )
 /** 仅主表订阅分页窗口，抽屉中的最近执行不能覆盖主表订阅。 @param params 当前筛选和页码。 @returns 含窗口标识的分页基线。 */
 export function loadExecutionWindow(params: URLSearchParams) {

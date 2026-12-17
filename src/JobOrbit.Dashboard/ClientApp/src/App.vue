@@ -26,6 +26,9 @@ const pages = {
   overview: OverviewPage,
   jobs: JobsPage,
   triggers: TriggersPage,
+  'delayed-plans': defineAsyncComponent(
+    () => import('./features/delayed-plans/DelayedPlansPage.vue'),
+  ),
   history: HistoryPage,
   active: HistoryPage,
   'live-log': defineAsyncComponent(() => import('./features/history/ExecutionLogPage.vue')),

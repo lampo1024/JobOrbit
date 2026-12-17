@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json;
 
 namespace JobOrbit;
 
@@ -7,7 +8,8 @@ public enum TriggerKind { Once, Cron, FixedRate, FixedDelay, Event, Custom, Afte
 public enum TriggerStatus { Active, Paused, Deleted }
 public enum MisfirePolicy { Skip, FireOnce, FireLatest, FireAll, FireLimited }
 public enum ConcurrencyPolicy { AllowConcurrent, DisallowConcurrent, QueueIfRunning, SkipIfRunning, LimitedConcurrent, ReplaceRunning }
-public enum ExecutionStatus { Pending, Running, RetryWaiting, Succeeded, Failed, Cancelled, DeadLetter, Skipped }
+// 存储层以数字持久化执行状态，新增状态只能追加，避免改变旧记录的含义。
+public enum ExecutionStatus { Pending, Running, RetryWaiting, Succeeded, Failed, Cancelled, DeadLetter, Skipped, Delayed = 8 }
 public enum AttemptOutcome { Succeeded, Failed, TimedOut, Cancelled, Interrupted }
 
 /// <summary>MaxAttempts 包含第一次执行。延迟采用指数退避，可选随机抖动。</summary>
@@ -42,6 +44,23 @@ public sealed record TriggerDefinition(TriggerKind Kind,
     public static TriggerDefinition Daily(string cron, string zone = "Asia/Shanghai") => new(TriggerKind.Cron, Cron: cron, TimeZoneId: zone);
     public static TriggerDefinition Rate(long seconds, DateTimeOffset? start = null) => new(TriggerKind.FixedRate, StartAtUtc: start, IntervalSeconds: seconds);
     public static TriggerDefinition Delay(long seconds, DateTimeOffset? start = null) => new(TriggerKind.FixedDelay, StartAtUtc: start, IntervalSeconds: seconds);
+    /// <summary>按固定时间间隔推进计划，上一轮执行耗时不改变下一次计划点。</summary>
+    /// <param name="interval">1 秒至 3650 天之间的整数秒。</param><param name="start">可选的首个计划时间。</param>
+    /// <returns>供调度器创建或更新的固定频率规则。</returns>
+    public static TriggerDefinition Rate(TimeSpan interval, DateTimeOffset? start = null) => Rate(WholeSeconds(interval), start);
+    /// <summary>每次执行结束后再等待指定时长，适合不能重叠的周期性处理。</summary>
+    /// <param name="interval">1 秒至 3650 天之间的整数秒。</param><param name="start">可选的首次执行时间。</param>
+    /// <returns>供调度器创建或更新的固定延迟规则。</returns>
+    public static TriggerDefinition Delay(TimeSpan interval, DateTimeOffset? start = null) => Delay(WholeSeconds(interval), start);
+
+    /// <summary>定时规则与延迟预约按整秒存储，禁止截断小数秒使任务提前执行。</summary>
+    /// <param name="interval">业务要求的实际等待时长。</param><returns>可存储的整数秒。</returns>
+    internal static int WholeSeconds(TimeSpan interval)
+    {
+        if (interval < TimeSpan.FromSeconds(1) || interval > TimeSpan.FromDays(3650) || interval.Ticks % TimeSpan.TicksPerSecond != 0)
+            throw new SchedulerValidationException("时间间隔须为 1 秒至 3650 天之间的整数秒。");
+        return (int)(interval.Ticks / TimeSpan.TicksPerSecond);
+    }
     public static TriggerDefinition OnEvent(string key) => new(TriggerKind.Event, EventKey: key);
     public static TriggerDefinition AfterSuccess(string sourceJobKey) => new(TriggerKind.AfterSuccess, EventKey: sourceJobKey);
 }
@@ -51,7 +70,12 @@ public sealed record ScheduleCalendar(bool Workdays = false, DateOnly[]? Holiday
     DateOnly[]? Excluded = null, TimeOnly? Open = null, TimeOnly? Close = null);
 
 public sealed record JobRecord(Guid Id, long Version, JobDefinition Definition, JobStatus Status,
-    DateTimeOffset CreatedAtUtc, DateTimeOffset UpdatedAtUtc, string? PauseReason = null);
+    DateTimeOffset CreatedAtUtc, DateTimeOffset UpdatedAtUtc, string? PauseReason = null)
+{
+    // 仅由调度器创建，不能通过客户端提交的 JobDefinition 把普通任务变成共享预约任务。
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HttpReservationsOnly { get; init; }
+}
 public sealed record TriggerRecord(Guid Id, Guid JobId, long Version, TriggerDefinition Definition,
     TriggerStatus Status, DateTimeOffset? NextAtUtc, Guid? WaitingExecutionId = null,
     DateTimeOffset? PreviousAtUtc = null, long Generation = 1, int Fired = 0, DateTimeOffset? ResumeAtUtc = null);
@@ -80,6 +104,8 @@ public sealed record ExecutionRecord(Guid Id, Guid JobId, Guid? TriggerId, long 
     public AttemptReport? LiveReport { get; init; }
     public DateTimeOffset? EnqueuedAtUtc { get; init; }
     public DateTimeOffset? AttemptDueAtUtc { get; init; }
+    // 等待结束后仍需在历史记录中区分立即执行和延迟执行。
+    public int? DelaySeconds { get; init; }
     // 补跑批次约束随执行快照持久化，重启或跨重试后继续按相同顺序派发。
     public Guid? WorkflowId { get; init; }
     public string? NodeKey { get; init; }
@@ -110,6 +136,15 @@ public sealed record JobExecutionContext(Guid ExecutionId, Guid JobId, Guid? Tri
 {
     /// <summary>处理器可在这里记录进度和业务结果，由调度器随尝试一起保存。</summary>
     public JobJournal Journal { get; init; } = new(TimeProvider.System);
+
+    /// <summary>读取本次执行的业务参数，使用与类型化调度入口一致的 JSON 约定。缺少参数时拒绝执行业务操作。</summary>
+    /// <typeparam name="T">业务命令或参数类型。</typeparam><returns>从执行快照反序列化的非空参数。</returns>
+    public T GetPayload<T>() where T : notnull
+    {
+        if (PayloadJson is null || JsonSerializer.Deserialize<T>(PayloadJson, JsonSerializerOptions.Web) is not { } payload)
+            throw new SchedulerValidationException("本次执行缺少业务参数。");
+        return payload;
+    }
 }
 
 public sealed record SchedulerSnapshot(int Jobs, int Triggers, int Pending, int Running,
@@ -118,6 +153,10 @@ public sealed record SchedulerSnapshot(int Jobs, int Triggers, int Pending, int 
     // 分组账号也要知道任务排队的原因及可用操作，不需要授予读取完整配置的权限。
     public bool DispatchEnabled { get; init; } = true;
     public bool ManualRunsEnabled { get; init; } = true;
+    /// <summary>尚未到期的延迟执行数，占用未完成名额，不占用运行槽或就绪队列。</summary>
+    public int Delayed { get; init; }
+    // 任务列表首次读取全部计数，事件流只发送本批次涉及的任务，避免每次推送携带整个字典。
+    internal IReadOnlyDictionary<Guid, int> DelayedByJob { get; init; } = System.Collections.Immutable.ImmutableDictionary<Guid, int>.Empty;
 
     // 只传正在占用工作槽的任务。一个任务可并行运行多个实例，单个实例结束不能提前熄灭指示器。
     public IReadOnlyDictionary<Guid, int> RunningByJob { get; init; } = new Dictionary<Guid, int>();

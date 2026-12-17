@@ -1,6 +1,14 @@
 using JobOrbit.Dashboard;
 using JobOrbit;
+using JobOrbit.Sample.Scenarios;
 using Microsoft.Extensions.Hosting;
+
+// 独立演示不使用 Web 端口、管理凭据或业务数据库，便于在已有示例旁重复运行。
+if (args.Contains("--demo", StringComparer.Ordinal))
+{
+    await ScenarioRunner.RunAsync();
+    return;
+}
 
 var builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseUrls(builder.Configuration["Urls"] ?? "http://127.0.0.1:5080");
@@ -10,7 +18,7 @@ builder.Services.Configure<HostOptions>(o =>
     o.ShutdownTimeout = TimeSpan.FromSeconds(60);
 });
 // 从应用程序集发现 DemoJob、LoggingMiddleware、LastWeekdayTriggerRule，HTTP 目标由宿主配置。
-builder.AddJobOrbit();
+builder.AddJobOrbit().AddSampleScenarios();
 var app = builder.Build();
 app.MapGet("/", (DashboardOptions dashboard) => Results.Ok(new { service = "JobOrbit", dashboard = dashboard.Path }));
 app.MapJobOrbit();

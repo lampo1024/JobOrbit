@@ -2,7 +2,7 @@
 
 JobOrbit 是运行在 .NET 10 / .NET 11 宿主中的任务调度器。它把时间计划、业务事件、工作流和执行记录放在一起管理。任务可调用 C# 处理器或 HTTP 接口。内嵌管理面板提供中文 Cron 编辑器、执行详情、版本回滚、负载巡检和实时进度。
 
-**JobOrbit 1.3.0** 提供 Web 整合包、内置管理员、首装向导、自动扫描、启动工作日志和实时执行日志。仓库中的 [NuGet 独立示例](samples/JobOrbit.Sample.NuGet/README.md) 固定使用 1.2.1，演示旧版手工接入。两种示例的认证和启动方式不同。
+**JobOrbit 1.4.0** 支持在 C# 中创建定时任务和延迟预约，可在面板中直接预约 HTTP 请求、查看倒计时和取消计划。仓库中的 [NuGet 独立示例](samples/JobOrbit.Sample.NuGet/README.md) 固定使用 1.2.1，演示旧版手工接入。两种示例的认证和启动方式不同。
 
 [快速运行](#快速运行) · [Web 接入](#web-接入) · [Worker 接入](#worker-接入) · [扫描与注册](#扫描与注册) · [调度场景](#调度场景) · [HTTP 任务](#http-任务) · [配置参考](#配置参考) · [工作日志](#工作日志) · [实时执行日志](#实时执行日志) · [运维与排障](#运维与排障) · [构建与升级](#构建与升级)
 
@@ -35,12 +35,35 @@ dotnet run --project samples/JobOrbit.Sample.WebApi -f net10.0
 
 只想体验已发布的 1.2.1 可运行 `dotnet run --project samples/JobOrbit.Sample.NuGet`，然后打开 [5081 示例](http://127.0.0.1:5081/)。该示例仅在本地自动登录，不能用于验证内置首装和工作日志。
 
+### 用示例演示订单超时和定时任务
+
+以下场景使用 1.4.0 新增的调度接口。想快速查看全部结果，可以直接运行独立演示，约 8 秒后自动退出。演示使用独立内存宿主，不占用 Web 端口，也不会修改现有数据库。
+
+```powershell
+dotnet run --project samples/JobOrbit.Sample.WebApi -f net10.0 -- --demo
+```
+
+在 Web 示例的「任务管理」中按「订单演示」或「调度演示」分组筛选，点击执行图标并选择「立即执行」。在「执行历史 → 详情」查看返回结果。
+
+| 演示入口 | 操作和预期结果 |
+| --- | --- |
+| 下单 · 超时未支付自动取消 | 默认创建一笔 30 秒后到期的模拟订单。执行结果中有订单 ID、截止时间和预约 ID。在「延迟计划」粘贴订单 ID 即可查看倒计时。到期仍未付款时订单变为已取消 |
+| 付款 · 撤销超时检查 | 不传参数时新建一笔订单并立即支付。要给上一笔订单付款，勾选「使用临时参数」并填入 `{"orderId":"上一笔结果中的订单 GUID"}`。支付成功后，对应的检查记录变为已取消，订单状态为已支付 |
+| 查询最近订单 | 返回最近 20 笔订单，可在到期前后各执行一次对照结果 |
+| 创建定时任务与事件示例 | 创建 7 种触发规则，另预约 5 秒后的提醒。观察打包和发货通知的先后顺序、固定频率和固定延迟的差异，并在触发器中查看工作日早报和月末对账的下次时间 |
+
+下单时可用临时参数 `{"timeoutSeconds":1800}` 演示完整的 30 分钟支付窗口。为方便观察，命令行演示将窗口缩短到 3 秒。示例订单保存在进程内，即使调度器使用 MySQL，重启也不会恢复这些模拟订单。示例不会调用真实支付、物流或通知服务。
+
+「订单到期检查」和「延迟提醒」由前述操作自动预约。重复运行定时演示会再次发布付款事件和预约提醒，已完成的一次性任务与已达到三次上限的高频规则不会重复创建。
+
+示例源码包括 [订单和支付回调](samples/JobOrbit.Sample.WebApi/Scenarios/Orders.cs)、[调度场景](samples/JobOrbit.Sample.WebApi/Scenarios/SchedulingScenarios.cs) 和 [命令行演示](samples/JobOrbit.Sample.WebApi/Scenarios/ScenarioRunner.cs)。
+
 ### 从 NuGet.org 安装
 
-ASP.NET Core 项目只需直接引用 [JobOrbit.AspNetCore](https://www.nuget.org/packages/JobOrbit.AspNetCore/1.3.0)。已有 Generic Host 的 Worker 项目可直接引用 [JobOrbit.Persistence.MySql](https://www.nuget.org/packages/JobOrbit.Persistence.MySql/1.3.0)。请将直接引用的 JobOrbit 包保持在同一版本。
+ASP.NET Core 项目只需直接引用 [JobOrbit.AspNetCore](https://www.nuget.org/packages/JobOrbit.AspNetCore/1.4.0)。已有 Generic Host 的 Worker 项目可直接引用 [JobOrbit.Persistence.MySql](https://www.nuget.org/packages/JobOrbit.Persistence.MySql/1.4.0)。请将直接引用的 JobOrbit 包保持在同一版本。
 
 ```shell
-dotnet add package JobOrbit.AspNetCore --version 1.3.0
+dotnet add package JobOrbit.AspNetCore --version 1.4.0
 ```
 
 ### 安装本地包
@@ -49,7 +72,7 @@ dotnet add package JobOrbit.AspNetCore --version 1.3.0
 
 ```powershell
 $feed = 'D:\packages\joborbit'
-dotnet add package JobOrbit.AspNetCore --version 1.3.0 --no-restore
+dotnet add package JobOrbit.AspNetCore --version 1.4.0 --no-restore
 dotnet restore -p:RestoreAdditionalProjectSources="$feed"
 ```
 
@@ -282,6 +305,122 @@ await scheduler.AddTriggerAsync(manual.Id, TriggerDefinition.OnEvent("support.re
 
 如需在租户开通时创建全新任务，可调用 `await scheduler.RegisterAsync(new JobDefinition("tenant-42", "report"), TriggerDefinition.Daily("0 0 2 * * *"), ct)`。返回的 `JobRecord.Id` 用于后续增加规则。请为并发的开通请求设计唯一 Key，并处理重复注册。不要直接修改存储表。
 
+### 在 C# 中按处理器类型预约
+
+使用源码版 `builder.AddJobOrbit()` 自动扫描处理器，在业务服务中注入 `IScheduler scheduler`。初始化完成后即可按类型调用，无需提前到面板创建任务或查询任务 ID。处理器须实现 `IScheduledJob` 或 `IScheduledJob<TResult>`，建议通过 `[JobHandler("orders.expire")]` 指定跨版本稳定的标识。以下代码使用示例中的 `ExpireUnpaidOrder` 和 `CheckPayment`，两种预约方式选择一种即可。
+
+**按订单截止时间预约**。订单创建时记录 `createdAtUtc` 和 `Guid` 类型的 `orderId`。即使下单消息经队列中转或重投，支付窗口仍从订单创建时开始计算。
+
+```csharp
+var executionId = await scheduler.ScheduleAtAsync<ExpireUnpaidOrder>(
+    createdAtUtc.AddMinutes(30), new CheckPayment(orderId), requestId: orderId, ct: ct);
+```
+
+**按相对延迟预约**。下单后立即调用时，也可以从发起预约的时刻开始计时。
+
+```csharp
+var executionId = await scheduler.ScheduleAfterAsync<ExpireUnpaidOrder>(
+    TimeSpan.FromMinutes(30), new CheckPayment(orderId), requestId: orderId, ct: ct);
+```
+
+**支付成功后撤销预约**。在支付回调中先提交订单的已支付状态，再取出下单时保存的 `executionId`。
+
+```csharp
+await scheduler.CancelExecutionAsync(executionId, ct);
+```
+
+- 两种预约都返回执行 ID。默认按处理器标识共用一个任务定义，首次创建与首笔预约原子提交。每个订单只新增一条执行记录，业务参数保存在独立快照中。处理器内通过 `context.GetPayload<CheckPayment>()` 取回参数。可指定 `jobKey` 区分不同业务。
+- 同一任务的两种预约共用请求去重范围，同一个 `requestId` 返回原执行 ID，不会更新截止时间。省略时每次新建。若同一订单允许多次独立预约，为不同业务动作或不同支付轮次分配不同的请求标识。
+- 相对延迟支持 1 秒至 3650 天之间的整数秒。绝对时间接受带偏移量的 `DateTimeOffset`，已过期的请求保留原计划时刻并尽快派发。自动预约不受手动执行开关影响，仍受任务状态、并发策略、派发开关和容量限制。容量不足时抛出 `SchedulerValidationException`，业务方可按原请求标识重试。
+- 生产环境建议在同一业务事务中写入订单和待投递消息，再由可靠投递程序调用 `ScheduleAtAsync`。保存返回的执行 ID，支付完成后撤销预约。调度存储需要持久化，处理器也应从业务数据库重新读取订单，只有状态仍为待支付且已到期才能关闭。以条件更新或事务保证付款和关单互斥，避免因并发、重试或消息迟到误关已付款订单。
+
+### 在 C# 中创建定时计划
+
+`ScheduleAsync<TJob>` 返回任务记录，支持所有 `TriggerDefinition` 类型。示例中的 `DemoStep` 是已注册的处理器。每个计划使用独立的任务标识，重复声明相同计划不会重置执行次数、游标或暂停状态。与已有处理器、参数或规则冲突时会拒绝覆盖，需显式调用更新接口。
+
+```csharp
+var report = await scheduler.ScheduleAsync<DemoStep>("report.daily",
+    TriggerDefinition.Daily("0 0 9 * * *", "Asia/Shanghai") with { Calendar = new(Workdays: true) },
+    name: "工作日早报", group: "报表", ct: ct);
+await scheduler.ScheduleAsync<DemoStep>("stock.snapshot",
+    TriggerDefinition.Rate(TimeSpan.FromMinutes(5)), ct: ct);
+await scheduler.ScheduleAsync<DemoStep>("orders.pull",
+    TriggerDefinition.Delay(TimeSpan.FromSeconds(20)), ct: ct);
+await scheduler.ScheduleAsync<DemoStep>("report.once", TriggerDefinition.Once(reportAtUtc), ct: ct);
+await scheduler.ScheduleAsync<DemoStep>("pack", TriggerDefinition.OnEvent("order.paid"), ct: ct);
+await scheduler.ScheduleAsync<DemoStep>("notify", TriggerDefinition.AfterSuccess("pack"), ct: ct);
+await scheduler.PublishEventAsync("order.paid", eventId, ct);
+
+// 使用任务 ID 管理生命周期，也可以用 AddTriggerAsync 为同一任务添加多条规则。
+await scheduler.SetJobStatusAsync(report.Id, JobStatus.Paused, ct);
+await scheduler.SetJobStatusAsync(report.Id, JobStatus.Active, ct);
+```
+
+如需指定优先级、重试、超时和并发策略，可使用下方的 `RegisterAsync` 或通过 `AddStartupJob` 提前配置同名任务。若同一个处理器类型绑定了多个不同标识，请显式使用 `JobDefinition` 指定处理器。
+
+### 在管理面板或按任务 ID 延迟执行一次
+
+例如下单 30 分钟后检查订单状态、导入完成 10 秒后通知下游，或在 2 小时后生成报告。先注册好处理器和任务，任务可以没有触发器。每次预约只生成一条执行记录，原有 Cron 和其他规则照常运行。
+
+打开「任务调度 → 延迟计划 → 新建延迟计划」，选择「延迟提醒 · demo.reminder」，点击「30 秒」并确认创建。可通过临时参数 `{"message":"检查订单支付状态"}` 自定义提醒内容。也可以从「任务管理」的执行弹窗中选择「延迟执行」，单位支持秒、分钟、小时和天。
+
+#### 单次 HTTP 预约
+
+启用[内置 HTTP 处理器](#http-任务)后，具有全局范围和执行权限的用户可在「新建延迟计划 → HTTP 请求」直接填写预约名称、延迟时长、请求方法、地址、Query 参数、请求头及请求体。可先用示例的默认地址和 GET 预约 30 秒后的检查。提交时只校验配置，到期再发送，失败不自动重试。需要多次尝试时，请创建配置了重试策略的普通 HTTP 任务，再选择「已有任务」预约。
+
+管理接口为 `POST /scheduler/api/http/run-after`，使用登录会话和防伪令牌，遵守只读模式和手动执行开关。请求包含 `delaySeconds`、非空 GUID `requestId`、序列化后的 HTTP 请求配置 `payloadJson` 和可选的 `name`（最多 80 字）。同一笔提交重试时复用 `requestId`，新预约请更换标识。见 [scheduler.http](samples/JobOrbit.Sample.WebApi/scheduler.http)。
+
+C# 业务调用可直接使用已注册的 `HttpJob`。下面的 `orderId` 是订单的 GUID，接收端也应按业务标识幂等处理。
+
+```csharp
+var executionId = await scheduler.ScheduleAfterAsync<HttpJob>(
+    TimeSpan.FromMinutes(30),
+    new {
+        method = "POST", url = "https://api.example.org/orders/check",
+        body = new { orderId }, saveResponse = false
+    },
+    requestId: orderId, ct: ct);
+```
+
+未指定 `jobKey` 的 `ScheduleAfterAsync<HttpJob>`、`ScheduleAtAsync<HttpJob>` 和面板中的独立 HTTP 预约共用默认分组的 `joborbit.http.delayed`。首次受理时自动创建，任务定义不保存请求参数。该任务可在「任务管理」统一暂停和恢复，暂停期间到期的预约会跳过。单笔取消请在「延迟计划」打开详情。预约名称会显示在列表和历史中，请勿填入敏感数据。每笔请求配置单独加密，使用持久化存储时请同时保留宿主数据保护密钥。面板默认不记录响应正文。
+
+「延迟计划」把手动预约、C# 业务预约和仍有下次时间的单次触发器按计划时间从近到远排列。同一任务的多笔订单各占一行。可按任务、来源、执行 ID、请求 ID 或触发器 ID 筛选。示例把订单 ID 作为请求 ID，因此可以直接粘贴订单 ID 定位。时间按浏览器本地时区显示，倒计时以服务器时间校准，在可见页面本地更新，不轮询数据库。计划时间是最早应执行的时刻，实际启动时间还受并发、容量和派发开关影响。
+
+「任务管理」里的预约数量可以跳转到该任务的待执行计划。打开预约详情可确认取消单笔预约，单次触发器请到「触发器」管理。到期派发或取消后条目自动移出，实际结果可在「执行历史」查看。接口 `GET /scheduler/api/delayed-plans` 支持 `page`、`pageSize`（默认 15，最大 100）、`jobId`、`source`（`manual`、`scheduled`、`once`）和 `search`。返回的 `nowUtc` 和每行 `scheduledAtUtc` 可用于计算剩余时间。完整请求见 [scheduler.http](samples/JobOrbit.Sample.WebApi/scheduler.http)。
+
+业务代码可以直接使用注入的 `IScheduler`。假设 `jobId` 是已启用的订单检查任务，`requestId` 是为这次检查保存的唯一请求标识。
+
+```csharp
+var executionId = await scheduler.TriggerAfterAsync(
+    jobId, TimeSpan.FromMinutes(30),
+    requestId: requestId,
+    payloadJson: System.Text.Json.JsonSerializer.Serialize(new { orderId = "A1024" }),
+    ct: ct);
+
+// 受理后即可返回业务响应。可将执行标识保存到订单，供查询和取消使用。
+var reservation = await scheduler.GetExecutionAsync(executionId, ct);
+var dueAtUtc = reservation?.ScheduledAtUtc;
+
+// 订单先完成支付时，可在支付回调里取消尚未到期的预约。
+// await scheduler.CancelExecutionAsync(executionId, ct);
+```
+
+- 把 `TimeSpan.FromMinutes(30)` 换成 `TimeSpan.FromSeconds(10)`、`TimeSpan.FromHours(2)` 或 `TimeSpan.FromDays(1)` 即可改变等待时长。按服务端受理时刻起算，支持 1 秒到 3650 天之间的整数秒，1 天按 24 小时计算。
+- 同一任务的立即执行和延迟执行共用手动请求标识。同一笔请求重试需复用 `requestId`，返回原执行 ID，不会推迟原计划。省略标识时每次调用都会新建预约。临时参数只覆盖本次执行快照。
+- 预约期间状态为 `Delayed`，占用未完成执行名额，不占用工作线程。到期才按当前并发策略入队、跳过或替换。届时任务已暂停或删除会记录为跳过。全局暂停派发时已到期的执行留在就绪队列。实际开始时间还受并发和限流影响。
+- 首次延迟只应用一次。失败后按任务重试策略处理，同一执行 ID 可能有多次尝试，业务处理器仍需保证幂等。取消请求的 `ct` 只停止调用方等待，已受理的预约需按执行 ID 取消。
+- MySQL 持久化原计划时间，进程重启后恢复等待，停机期间到期的预约在恢复后进入正常调度。内存模式下进程退出即丢失。若需要每次完成后再等一段时间循环执行，可使用 `FixedDelay` 触发器。
+
+管理面板默认接口为 `POST /scheduler/api/jobs/{jobId}/run-after`，使用已登录会话和防伪请求头，要求 `execute` 权限及任务所属分组的访问权限。关闭「允许手动执行」后不能新增预约。请求体中的 `delaySeconds` 以秒为单位，接口返回 `executionId`。
+
+```json
+{
+  "delaySeconds": 1800,
+  "requestId": "873a1db7-fc86-4207-b434-ddfb12581c4c",
+  "payloadJson": "{\"orderId\":\"A1024\"}"
+}
+```
+
 ### 触发规则速查
 
 启动任务的 `Cron`、`IntervalSeconds`、`Trigger` 三选一，也可全部省略。快捷的 `IntervalSeconds` 等价于 `FixedRate`。下表列出完整 `Trigger` 对象中的 `Kind` 和配套字段。
@@ -300,7 +439,8 @@ Cron 使用五段（分、时、日、月、周）或六段（首段为秒）。
 
 - `StartAtUtc` 包含起点，`EndAtUtc` 不包含终点。`MaxFires=0` 不限制触发次数。`IntervalSeconds` 取 1～315360000。
 - `MisfireThreshold` 控制多久算错过计划。`Misfire` 可选 `Skip` 跳过、`FireOnce` 补一次（默认）、`FireLatest` 补最近一次、`FireAll` 全补、`FireLimited` 按 `CatchUpLimit` 限制补偿（默认 10，范围 1～1000）。长时间停机后使用全补要留意下游容量。
-- 需要补指定日期时在「补跑管理」先预览计划时间，再分批启动。对已执行的历史记录做重放前，先检查原业务是否已提交。
+- 在「补跑管理」选择「按触发器时间段补跑」，可预览 Cron 或固定频率规则在 31 天内的计划点，包含起止时刻。预览可以选择未来时间，不会产生执行记录。面板显示前 100 个时间点，匹配数超过 10,000 时显示计数下限。
+- 实际补跑只接受结束时间不晚于当前时间的历史区间，每批最多 100 个计划点。运行中跳过、替换运行中任务两种并发策略每批仅允许 1 个计划点。修改规则或范围后需要重新预览。补跑也会重新执行已成功的时间点，提交前请确认业务操作可重复。
 
 ### 并发、重试与执行结果
 
@@ -422,6 +562,7 @@ API 客户端可以将以下对象序列化为 `JobDefinition.PayloadJson`，并
 | `NodeName` | 机器名与进程 ID | 最长 128 个字符，主备分开命名，不要包含连接信息 |
 | `HeartbeatSeconds` | 0 | 0 关闭调度心跳，最大 300 秒。启用后可在节点管理中检查运行状态 |
 | `WaitForOwner` | `false` | 同一数据库只允许一个调度所有者。开启后，在启动阶段等候当前所有者释放独占锁 |
+| `MaxRecoveryExecutions` | 0 | 仅 MySQL，0 不额外限制。大于 0 时先检查未完成执行数。超限则记录错误、释放锁并保留全部原记录，核对内存预算和上限后重新启动 |
 
 **容器部署**　主备使用同一调度库、相同版本的处理器和兼容的 Data Protection 应用标识及密钥环。分别挂载各自的管理员目录和工作日志目录。备机等待时不要把它当作就绪的 API 节点。切换后，原进程的实时日志不会同步给新节点。结构升级前备份数据库和密钥环，先在副本验证，详细步骤见[配置与数据库升级](docs/配置与数据库升级.md)。
 
@@ -468,9 +609,18 @@ Docker 只创建空库，组件负责表结构。另一 Worker 示例 `dotnet ru
 | `PauseAfterFailures` | 0 | 连续失败后自动暂停的次数，0 关闭 |
 | `DrainTimeoutSeconds` | 0 | 停机宽限时间，0～3600 秒。还需配合宿主关闭超时 |
 | `CommandCapacity` | 2048 | 命令队列容量，最大 1000000 |
+| `WaitForStartup` | `true` | 普通 Worker 等待调度器就绪，启动校验失败会向调用方报告。设为 `false` 时宿主先启动，调度器在后台恢复。内置管理面板始终后台恢复 |
 | `CommandBatchSize` / `DueBatchSize` | 各 64 | 每轮处理的命令数和到期记录数，范围 1～4096 |
 | `MisfireThreshold` / `MaxClockWait` | `00:00:30` / `00:01:00` | 错过计划阈值与本地时钟校准最长等待 |
 | `ExecutionLogCapacity` | 300 | 当前节点保留的实时日志条数，1～5000。可在线修改 |
+
+### 宿主隔离与重启
+
+Web 示例使用后台恢复，未完成执行上限为 10,000，示例切到 MySQL 时恢复上限同为 10,000。这是演示配置。生产环境应结合任务参数大小、处理器内存占用和下游并发能力设置上限。记录条数不能代替内存预算。调整在线排队上限时，也要检查下次启动的恢复上限。
+
+调度器恢复完成前，宿主能响应自己的请求。依赖调度的业务应等待其就绪并传递取消令牌，通过 `GetSnapshotAsync` 确认可用。开库失败或运行中出现提交结果不确定时，不要把预约当作成功。记录业务请求 ID，在核实存储状态后复用该 ID 重试。JobOrbit 遇到运行时基础设施故障会停止接单和派发，记录工作日志，不修改整个进程的后台异常策略。后台恢复模式可让其他宿主服务继续运行，显式同步等待启动时仍会向启动方报告失败。
+
+MySQL 使用恢复索引读取未完成记录，保留原计划时间。停机期间到期的预约按批次受理，已运行但未确认完成的记录按中断和重试策略处理。业务操作需要幂等。若任务代码可能耗尽内存、调用不受控的本地库或长期阻塞，建议把执行器部署到独立进程并限制资源。同进程调度无法隔离操作系统终止、进程级故障或内存耗尽。
 
 **示例**　订单同步需要优先取得两个槽位，大批量报表最多占一个槽位。
 
@@ -601,9 +751,9 @@ Docker 只创建空库，组件负责表结构。另一 Worker 示例 `dotnet ru
 
 ## 构建与升级
 
-### 从 1.1.0 升级
+### 升级到 1.4.0
 
-将直接引用的 JobOrbit 包一并更新到 1.3.0。MySQL 仍使用第 8 版表结构。如果项目自行构造 `RuntimeSettings`，请在初始化时设置新增的必填属性 `Policy`、`PolicyDefaults` 和 `Revisions`。
+将直接引用的 JobOrbit 包一并更新到 1.4.0。MySQL 仍使用第 8 版表结构。启用延迟预约后，旧版本无法识别新增的 `Delayed` 状态。回退前请先处理所有待执行预约并备份数据库。如果从 1.1.0 升级且项目自行构造 `RuntimeSettings`，请在初始化时设置必填属性 `Policy`、`PolicyDefaults` 和 `Revisions`。
 
 ### 从旧源码升级
 

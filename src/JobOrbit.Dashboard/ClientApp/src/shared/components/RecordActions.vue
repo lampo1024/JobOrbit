@@ -12,9 +12,10 @@ const props = defineProps<{
   state: string
   name: string
   version?: number
+  httpReservationsOnly?: boolean
 }>()
 const emit = defineEmits<{ edit: []; copy: []; versions: [] }>()
-const { busy, confirmAction, readOnly, navigate, can } = useDashboard()
+const { busy, confirmAction, readOnly, navigate, can, access } = useDashboard()
 function recover() {
   confirmAction({
     title: '从回收站恢复任务',
@@ -25,6 +26,19 @@ function recover() {
 }
 const actions = computed<HysContextMenuItem[]>(() => {
   const items: HysContextMenuItem[] = []
+  if (props.httpReservationsOnly) {
+    items.push(
+      { label: '延迟计划', value: 'delayed-plans', icon: Timer },
+      { label: '执行历史', value: 'history', icon: History },
+    )
+    if (can('edit') && access.value?.global)
+      items.push(
+        props.state === 'Active'
+          ? { label: '暂停 HTTP 预约', value: 'pause', icon: Pause }
+          : { label: '恢复 HTTP 预约', value: 'resume', icon: Play },
+      )
+    return items
+  }
   if (can('edit')) items.push({ label: '编辑任务', value: 'edit', icon: Pencil })
   items.push(
     { label: '触发器', value: 'triggers', icon: Timer },
@@ -44,7 +58,7 @@ const actions = computed<HysContextMenuItem[]>(() => {
 })
 function select(value: string) {
   if (busy.value || props.state === 'Deleted') return
-  if (value === 'history' || value === 'triggers') {
+  if (value === 'history' || value === 'triggers' || value === 'delayed-plans') {
     navigate(value, { jobId: props.id })
     return
   }
@@ -72,11 +86,13 @@ function change(status: number) {
   const action = ['恢复', '暂停', '删除'][status]
   const title = action + (props.type === 'jobs' ? '任务' : '触发器')
   const extra =
-    status === 2
-      ? props.type === 'jobs'
-        ? '可从回收站恢复，标识仍保留。'
-        : '删除后无法恢复。'
-      : ''
+    props.httpReservationsOnly && status === 1
+      ? '暂停期间将无法新增 HTTP 预约，已预约的请求若在暂停期间到期会被跳过。'
+      : status === 2
+        ? props.type === 'jobs'
+          ? '可从回收站恢复，标识仍保留。'
+          : '删除后无法恢复。'
+        : ''
   confirmAction({
     title,
     action,

@@ -44,7 +44,7 @@ const running = shallowRef<Job>(),
 const details = ref(''),
   checked = ref<string[]>([])
 const editing = shallowRef<Job | null>()
-const { load, stats, schedules, period, range } = useJobStatistics()
+const { load, stats, schedules, period, range, delayed } = useJobStatistics()
 function successRate(id: string) {
   const row = stats.value.get(id)
   return row?.total ? (row.succeeded / row.total) * 100 : null
@@ -68,6 +68,7 @@ const {
   busy,
   readOnly,
   confirmAction,
+  navigate,
   refreshTable,
   error,
   can,
@@ -313,6 +314,7 @@ function copy(job: Job) {
               :label="'选择 ' + row.definition.key"
               :disabled="
                 busy ||
+                row.httpReservationsOnly ||
                 jobState(row.status) === 'Deleted' ||
                 (checked.length >= 100 && !checked.includes(row.id))
               "
@@ -325,6 +327,7 @@ function copy(job: Job) {
           <div class="job-version">
             <JobIdentity :job="row.definition" :running="snapshot?.runningByJob?.[row.id]" />
             <UiButton
+              v-if="!row.httpReservationsOnly"
               variant="text"
               :label="'版本历史 · ' + row.definition.key"
               @click.stop="versionId = row.id"
@@ -340,6 +343,15 @@ function copy(job: Job) {
           {{ policyLabel(row.definition.concurrency, concurrencyPolicies, concurrencyLabels) }}
         </template>
         <template #schedule="{ row }">
+          <UiButton
+            v-if="delayed.has(row.id)"
+            variant="text"
+            class="delayed-link"
+            label="查看此任务的延迟计划"
+            @click.stop="navigate('delayed-plans', { jobId: row.id })"
+          >
+            {{ delayed.get(row.id) }} 笔延迟计划
+          </UiButton>
           <div v-if="schedules.has(row.id)" class="pair">
             <span>{{ schedules.get(row.id)?.count }} 个触发器</span>
             <small>
@@ -352,7 +364,9 @@ function copy(job: Job) {
               }}
             </small>
           </div>
-          <small v-else>未配置</small>
+          <small v-else-if="!delayed.has(row.id)">
+            {{ row.httpReservationsOnly ? '暂无预约' : '未配置' }}
+          </small>
         </template>
         <template #last="{ row }">
           <div v-if="stats.has(row.id)" class="pair">
@@ -382,7 +396,11 @@ function copy(job: Job) {
           <div class="es-row-actions" @click.stop>
             <UiButton variant="quiet" label="详情" :icon="Eye" @click="details = row.id" />
             <UiButton
-              v-if="(canRunNow || can('backfill')) && jobState(row.status) !== 'Deleted'"
+              v-if="
+                !row.httpReservationsOnly &&
+                (canRunNow || can('backfill')) &&
+                jobState(row.status) !== 'Deleted'
+              "
               variant="text"
               :icon="Play"
               :label="canRunNow ? '执行' : '补跑'"
@@ -391,6 +409,7 @@ function copy(job: Job) {
             />
             <RecordActions
               type="jobs"
+              :http-reservations-only="row.httpReservationsOnly"
               :version="row.version"
               :id="row.id"
               :state="jobState(row.status)"
@@ -492,6 +511,11 @@ function copy(job: Job) {
   display: grid;
   gap: 2px;
   justify-items: start;
+}
+.delayed-link.es-button {
+  padding: 0;
+  height: auto;
+  font-size: 13px;
 }
 small {
   font-size: 12px;

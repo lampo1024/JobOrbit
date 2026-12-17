@@ -12,7 +12,7 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
 {
     // 引擎与管理 API 共享通知源，未启用管理端时没有订阅者或后台服务。
     internal SchedulerChanges Changes { get; } = new();
-    // 仅由内置面板在映射路由时设置。Worker 及普通宿主仍同步等待存储就绪。
+    // 仅由内置面板在映射路由时设置，面板必须能在调度启动之前展示进度。
     internal SchedulerInitialization? Initialization { get; set; }
     private JobOrbitWorkLog WorkLog => _registry.WorkLog;
     private readonly SchedulerAlerts _alerts;
@@ -27,6 +27,7 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
     private readonly Channel<ICommand> _mailbox;
     private readonly Channel<WorkItem> _work;
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private volatile bool _faulted;
     private readonly Dictionary<Guid, JobRecord> _jobs = new();
     private readonly Dictionary<string, Guid> _jobKeys = new(StringComparer.Ordinal);
     private readonly Dictionary<Guid, TriggerRecord> _triggers = new();
@@ -38,6 +39,8 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
     private readonly Dictionary<Guid, long> _readySince = new();
     private readonly Dictionary<Guid, int> _runningByJob = new();
     private readonly Dictionary<Guid, int> _activeByJob = new();
+    // 补跑只需检查同批未结束的成员，不能让普通预约数量决定一次派发的开销。
+    private readonly Dictionary<(Guid Job, Guid Batch), HashSet<Guid>> _batchMembers = new();
     private readonly Dictionary<Guid, HashSet<Guid>> _triggersByJob = new();
     private readonly ISchedulerTimerQueue _heap;
     private CancellationToken _stop;
@@ -103,6 +106,7 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
     }
     private async Task<T> SendAsync<T>(Func<SchedulerEngine, ValueTask<T>> action, CancellationToken ct)
     {
+        if (_faulted) throw new SchedulerValidationException("JobOrbit 已停止调度，请检查工作日志并恢复服务。");
         if (_closing) throw new SchedulerValidationException("调度器正在停机，已停止接单。");
         // 宿主的其他服务可能在开始监听前调用 IScheduler，此时不能无限等待浏览器发出首装命令。
         while (!_ready.Task.IsCompleted && Initialization is { } setup)
@@ -126,7 +130,7 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
         WorkLog.Connect(_log);
         WorkLog.Write("启动", $"调度引擎启动，处理器 {_registry.Keys.Count} 个，存储 {_store.GetType().Name}，计时队列 {_heap.GetType().Name}");
         await base.StartAsync(cancellationToken);
-        if (Initialization != null) return;
+        if (Initialization != null || !_options.WaitForStartup) return;
         try { await _ready.Task.WaitAsync(cancellationToken); }
         catch { await base.StopAsync(cancellationToken); throw; }
     }
@@ -163,7 +167,21 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
         }
     }
 
+    /// <summary>隔离调度故障。存储状态不确定时绝不继续派发，也不修改宿主的后台异常策略。</summary>
+    /// <param name="stoppingToken">宿主停机令牌。</param><returns>本次调度器生命周期。</returns>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try { await RunEngineAsync(stoppingToken); }
+        catch (Exception ex)
+        {
+            // 包括 Worker 退出和自定义存储释放异常。启动时要求同步校验的 Worker 仍通过 _ready 感知失败。
+            _faulted = true;
+            _ready.TrySetException(ex);
+            _log.LogCritical(ex, "JobOrbit stopped. Other hosted services remain active.");
+        }
+    }
+
+    private async Task RunEngineAsync(CancellationToken stoppingToken)
     {
         _stop = stoppingToken;
         Task[] workers = [];
@@ -198,11 +216,10 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
             await InitializeStartupJobsAsync();
             Initialization?.Report(92, "恢复未完成的执行记录，启动调度引擎");
             var recoverStarted = Stopwatch.GetTimestamp();
-            foreach (var e in snapshot.ActiveExecutions.OrderBy(x => x.CreatedAtUtc).ThenBy(x => x.Id)) ApplyExecution(e);
-            // 独占存储所有者已取得，旧 Running 不可能由本进程中的 Worker 继续执行。
-            foreach (var e in snapshot.ActiveExecutions.Where(x => x.Status == ExecutionStatus.Running))
-                await RecoverRunningAsync(e);
-            WorkLog.Write("恢复", $"已处理上次中断的运行 {snapshot.ActiveExecutions.Count(x => x.Status == ExecutionStatus.Running)} 条，当前未完成 {_active.Count} 条", recoverStarted);
+            var interrupted = await RestoreExecutionsAsync(snapshot.ActiveExecutions);
+            // 长寿命调度循环不持有开库时的集合，尤其不能一直引用已完成的初始执行快照。
+            snapshot = null!;
+            WorkLog.Write("恢复", $"已处理上次中断的运行 {interrupted} 条，当前未完成 {_active.Count} 条", recoverStarted);
             Initialization?.Installed();
             workers = Enumerable.Range(0, _options.MaxWorkers).Select(_ => WorkerAsync(_stop)).ToArray();
             WorkLog.Write("就绪", $"调度引擎就绪，Worker {workers.Length} 个，任务 {_jobs.Count} 个，触发器 {_triggers.Count} 个，未完成 {_active.Count} 条");
@@ -212,6 +229,7 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
             var owner = _store as ISchedulerOwnership;
             var interval = TimeSpan.FromSeconds(owner?.HeartbeatSeconds ?? 0);
             var pulse = interval > TimeSpan.Zero ? Now + interval : DateTimeOffset.MaxValue;
+            var watchAt = DateTimeOffset.MinValue;
             while (!_stop.IsCancellationRequested)
             {
                 if (Now >= pulse)
@@ -226,7 +244,8 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
                 {
                     if (!TryPeek(out var item, out var at) || at > Now) break;
                     _heap.TryDequeue(out _);
-                    if (item.Retry) await ActivateRetryAsync(_active[item.Id]);
+                    if (item.Delayed) await ActivateDelayedAsync(_active[item.Id]);
+                    else if (item.Retry) await ActivateRetryAsync(_active[item.Id]);
                     else if (_triggers[item.Id] is { Status: TriggerStatus.Paused } paused)
                         await CommitAsync(new(Triggers: [paused with { Status = TriggerStatus.Active, ResumeAtUtc = null, Version = paused.Version + 1 }]));
                     else await FireAsync(_triggers[item.Id]);
@@ -234,7 +253,13 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
                 await DispatchAsync();
                 if (_policy.AlertQueueThreshold > 0)
                     _alerts.Health(null, "等待队列积压", _pendingNodes.Count >= _policy.AlertQueueThreshold, Now);
-                if (_alerts.HasWatch) _alerts.Watch(_jobs.Values, Now);
+                // 无成功告警按分钟配置，不能让高频调度或管理请求反复遍历所有任务。
+                if (_alerts.HasWatch && Now >= watchAt)
+                {
+                    var at = Now;
+                    _alerts.Watch(_jobs.Values, at);
+                    watchAt = at.AddMinutes(1);
+                }
                 var alerts = _alerts.Drain();
                 if (alerts.Length > 0 && _store is IManagementHistory) await CommitAsync(new(Entries: alerts));
                 CompactHeap();
@@ -244,7 +269,7 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
                 var next = !_closing && TryPeek(out _, out var due) ? due : DateTimeOffset.MaxValue;
                 if (_rateWakeAt is { } wake && wake < next) next = wake;
                 if (pulse < next) next = pulse;
-                if (_alerts.HasWatch && next > Now.AddMinutes(1)) next = Now.AddMinutes(1);
+                if (_alerts.HasWatch && next > watchAt) next = watchAt;
                 if (next == DateTimeOffset.MaxValue)
                 {
                     if (!await _mailbox.Reader.WaitToReadAsync(_stop)) break;
@@ -263,18 +288,19 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
         }
         catch (Exception ex) when (!_ready.Task.IsCompleted)
         {
+            _faulted = true;
             WorkLog.Write("启动", $"启动失败（{ex.GetType().Name}），未开放任务派发", level: LogLevel.Error);
             WorkLog.Checkpoint("failed");
             // 内置模式保留登录和进度端点用于排障，Worker 和宿主认证模式向调用方传播原始错误。
             Initialization?.Failed();
             _ready.TrySetException(ex);
-            if (Initialization == null) throw;
         }
         catch (Exception ex)
         {
-            _ready.TrySetException(ex);
-            _log.LogCritical(ex, "Scheduler stopped on uncertain state. Restart host to recover from store.");
-            throw;
+            _faulted = true;
+            WorkLog.Write("运行", $"调度已停止（{ex.GetType().Name}），请检查存储与节点状态后重启恢复", level: LogLevel.Critical);
+            WorkLog.Checkpoint("failed");
+            _log.LogCritical(ex, "JobOrbit stopped on uncertain state. Recover from persistent storage before resuming.");
         }
         finally
         {
@@ -292,6 +318,36 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
             }
         }
     }
+    // MySQL 的恢复索引已有创建时间和 ID 顺序，不重复排序。第三方存储乱序时保留原有 FIFO 语义。
+    private async Task<int> RestoreExecutionsAsync(IReadOnlyList<ExecutionRecord> rows)
+    {
+        IEnumerable<ExecutionRecord> ordered = rows;
+        for (var i = 1; i < rows.Count; i++)
+        {
+            var a = rows[i - 1];
+            var b = rows[i];
+            if (a.CreatedAtUtc < b.CreatedAtUtc || a.CreatedAtUtc == b.CreatedAtUtc && a.Id.CompareTo(b.Id) <= 0)
+                continue;
+            ordered = rows.OrderBy(e => e.CreatedAtUtc).ThenBy(e => e.Id);
+            break;
+        }
+        var interrupted = new List<ExecutionRecord>();
+        var loaded = 0;
+        foreach (var row in ordered)
+        {
+            if (++loaded % 1024 == 0)
+            {
+                _stop.ThrowIfCancellationRequested();
+                await Task.Yield();
+            }
+            ApplyExecution(row);
+            if (row.Status == ExecutionStatus.Running) interrupted.Add(row);
+        }
+        // 所有活动记录纳入并发和批次计数后，再逐项恢复上一次被中断的执行。
+        foreach (var row in interrupted) await RecoverRunningAsync(row);
+        return interrupted.Count;
+    }
+
     private async Task WaitAsync(DateTimeOffset due)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(_stop);
@@ -322,13 +378,26 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
     private DateTimeOffset? WakeAt(TriggerRecord t) => t.Status == TriggerStatus.Paused ? t.ResumeAtUtc : Eligible(t) ? t.NextAtUtc : null;
     private void EnqueueTrigger(TriggerRecord t)
     { if (WakeAt(t) is { } at) EnqueueTimer(t.Id, t.Version, false, at); }
+    // 启动恢复、压缩堆和接收新执行共用同一绝对时间，避免重启重新计算延迟。
+    private void EnqueueExecutionTimer(ExecutionRecord e)
+    {
+        if (e.Status == ExecutionStatus.Delayed)
+            _heap.Enqueue(new(e.Id, e.Version, false, e.ScheduledAtUtc) { Delayed = true });
+        else if (e.Status == ExecutionStatus.RetryWaiting && e.NextRetryAtUtc is { } at)
+            EnqueueTimer(e.Id, e.Version, true, at);
+    }
     private bool TryPeek(out ScheduledTimer item, out DateTimeOffset at)
     {
         while (_heap.TryPeek(out item))
         {
-            bool valid = item.Retry
-                ? _active.TryGetValue(item.Id, out var e) && e.Version == item.Version && e.Status == ExecutionStatus.RetryWaiting && e.NextRetryAtUtc?.UtcTicks == item.AtUtc.UtcTicks
-                : _triggers.TryGetValue(item.Id, out var t) && t.Version == item.Version && WakeAt(t)?.UtcTicks == item.AtUtc.UtcTicks;
+            bool valid = item switch
+            {
+                { Delayed: true } => _active.TryGetValue(item.Id, out var e) && e.Version == item.Version
+                    && e.Status == ExecutionStatus.Delayed && e.ScheduledAtUtc == item.AtUtc,
+                { Retry: true } => _active.TryGetValue(item.Id, out var e) && e.Version == item.Version
+                    && e.Status == ExecutionStatus.RetryWaiting && e.NextRetryAtUtc == item.AtUtc,
+                _ => _triggers.TryGetValue(item.Id, out var t) && t.Version == item.Version && WakeAt(t) == item.AtUtc
+            };
             if (valid) { at = item.AtUtc; return true; }
             _heap.TryDequeue(out _);
         }
@@ -339,11 +408,13 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
         if (_heap.Count <= 2L * (_triggers.Count + _active.Count) + 128) return;
         _heap.Clear();
         foreach (var t in _triggers.Values) EnqueueTrigger(t);
-        foreach (var e in _active.Values)
-            if (e.Status == ExecutionStatus.RetryWaiting && e.NextRetryAtUtc is { } at) EnqueueTimer(e.Id, e.Version, true, at);
+        foreach (var e in _active.Values) EnqueueExecutionTimer(e);
     }
     private void ApplyJob(JobRecord j)
     {
+        var old = _jobs.GetValueOrDefault(j.Id);
+        IndexPlanJob(j, old);
+        _jobCount += (j.Status == JobStatus.Deleted ? 0 : 1) - (old == null || old.Status == JobStatus.Deleted ? 0 : 1);
         if (j.Status == JobStatus.Active && _jobs.GetValueOrDefault(j.Id)?.Status == JobStatus.Paused) _failureStreaks.Remove(j.Id);
         _alerts.Configure(j);
         _jobs[j.Id] = j; _jobKeys[j.Definition.Key] = j.Id;
@@ -353,6 +424,9 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
     }
     private void ApplyTrigger(TriggerRecord t)
     {
+        var old = _triggers.GetValueOrDefault(t.Id);
+        IndexOnce(t, old);
+        _triggerCount += (t.Status == TriggerStatus.Deleted ? 0 : 1) - (old == null || old.Status == TriggerStatus.Deleted ? 0 : 1);
         _triggers[t.Id] = t;
         if (!_triggersByJob.TryGetValue(t.JobId, out var ids)) _triggersByJob[t.JobId] = ids = [];
         ids.Add(t.Id);
@@ -362,19 +436,40 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
     private void ApplyExecution(ExecutionRecord e)
     {
         var existed = _active.TryGetValue(e.Id, out var previous);
+        if (e.BatchId is { } batch && e.BatchLimit > 0)
+        {
+            var key = (e.JobId, batch);
+            if (!e.IsTerminal && !existed)
+            {
+                if (!_batchMembers.TryGetValue(key, out var ids)) _batchMembers[key] = ids = [];
+                ids.Add(e.Id);
+            }
+            else if (e.IsTerminal && _batchMembers.TryGetValue(key, out var remaining) &&
+                remaining.Remove(e.Id) && remaining.Count == 0) _batchMembers.Remove(key);
+        }
+        if (previous?.Status == ExecutionStatus.Delayed || e.Status == ExecutionStatus.Delayed)
+            IndexReservation(e, previous);
+        if (e.Status != previous?.Status)
+        {
+            if (previous != null) TrackActive(previous, -1);
+            if (!e.IsTerminal) TrackActive(e, 1);
+        }
         if (previous?.Status == ExecutionStatus.Pending && _pendingNodes.Remove(e.Id, out var node))
         {
             if (previous.Snapshot.Priority > 0) _prioritized--;
             var queue = _pending[e.JobId]; queue.Remove(node);
             if (queue.Count == 0) _pending.Remove(e.JobId);
         }
+        // 预约占用全局未完成容量，但到期前不能让同任务的正常调度误判为忙。
+        var wasBusy = existed && previous!.Status != ExecutionStatus.Delayed;
+        var busy = !e.IsTerminal && e.Status != ExecutionStatus.Delayed;
+        if (wasBusy != busy) ChangeCount(_activeByJob, e.JobId, busy ? 1 : -1);
         if (e.IsTerminal)
         {
-            if (existed) { _active.Remove(e.Id); ChangeCount(_activeByJob, e.JobId, -1); }
+            _active.Remove(e.Id);
             MarkReady(e.JobId);
             return;
         }
-        if (!existed) ChangeCount(_activeByJob, e.JobId, 1);
         _active[e.Id] = e;
         if (e.Status == ExecutionStatus.Pending)
         {
@@ -383,7 +478,7 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
             _pendingNodes[e.Id] = queue.AddLast(e.Id);
             MarkReady(e.JobId);
         }
-        if (e.Status == ExecutionStatus.RetryWaiting && e.NextRetryAtUtc is { } at) EnqueueTimer(e.Id, e.Version, true, at);
+        EnqueueExecutionTimer(e);
     }
     private static void ChangeCount(Dictionary<Guid, int> counts, Guid id, int delta)
     {

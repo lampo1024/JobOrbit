@@ -49,6 +49,52 @@ public interface IScheduler
     Task<TriggerRecord> UpdateTriggerAsync(Guid triggerId, TriggerDefinition definition, CancellationToken ct = default);
     Task<TriggerRecord> SetTriggerStatusAsync(Guid triggerId, TriggerStatus status, CancellationToken ct = default);
     Task<Guid> TriggerNowAsync(Guid jobId, Guid? requestId = null, CancellationToken ct = default);
+    /// <summary>按受理时的任务快照预约一次执行，返回后无需调用方保持连接。</summary>
+    /// <param name="jobId">已启用任务的标识。</param>
+    /// <param name="delay">从受理时刻起算的整数秒，最短 1 秒，最长 3650 天。</param>
+    /// <param name="requestId">同一任务的手动请求去重标识。重投时传入相同值，不传则每次独立预约。</param>
+    /// <param name="payloadJson">仅覆盖这次执行的 JSON 参数，空引用表示沿用任务配置。</param>
+    /// <param name="ct">取消本次请求的等待。已受理的预约请通过 CancelExecutionAsync 取消。</param>
+    /// <returns>可用于查询、取消的执行标识。</returns>
+    Task<Guid> TriggerAfterAsync(Guid jobId, TimeSpan delay, Guid? requestId = null, string? payloadJson = null,
+        CancellationToken ct = default) => throw new NotSupportedException("当前调度器不支持延迟执行。");
+
+    /// <summary>通过已注册的处理器类型预约一次业务操作。首次受理时自动创建可复用的任务，参数仅属于本次执行。</summary>
+    /// <typeparam name="TJob">自动扫描或手动注册的处理器。</typeparam>
+    /// <param name="delay">从受理起等待的整数秒，范围为 1 秒至 3650 天。</param>
+    /// <param name="payload">可序列化的业务参数，省略时使用任务默认参数。</param>
+    /// <param name="requestId">同一任务内稳定的业务请求标识，重投返回原执行标识。</param>
+    /// <param name="jobKey">可选的共享任务标识，默认使用处理器标识。</param>
+    /// <param name="ct">取消本次调用的等待，已受理的预约须按执行标识取消。</param>
+    /// <returns>可用于查询和取消的执行标识。</returns>
+    Task<Guid> ScheduleAfterAsync<TJob>(TimeSpan delay, object? payload = null, Guid? requestId = null,
+        string? jobKey = null, CancellationToken ct = default) where TJob : class, IScheduledJob
+        => throw new NotSupportedException("当前调度器不支持按处理器类型预约执行。");
+
+    /// <summary>按业务截止时刻预约一次执行。若消息送达时已经过期，直接进入到期处理，不重新开始计时。</summary>
+    /// <typeparam name="TJob">自动扫描或手动注册的处理器。</typeparam>
+    /// <param name="dueAt">带偏移量的业务截止时刻，内部保存为 UTC。</param>
+    /// <param name="payload">可序列化的业务参数，省略时使用任务默认参数。</param>
+    /// <param name="requestId">业务请求标识，与同一任务的相对延迟预约共用去重范围。</param>
+    /// <param name="jobKey">共享任务标识，默认使用处理器标识。</param>
+    /// <param name="ct">取消本次调用的等待。</param>
+    /// <returns>可用于查询和取消的执行标识。</returns>
+    Task<Guid> ScheduleAtAsync<TJob>(DateTimeOffset dueAt, object? payload = null, Guid? requestId = null,
+        string? jobKey = null, CancellationToken ct = default) where TJob : class, IScheduledJob
+        => throw new NotSupportedException("当前调度器不支持按处理器类型预约执行。");
+
+    /// <summary>一次创建任务和首条调度规则。重复声明相同计划时保留原游标、执行次数和暂停状态，冲突时拒绝覆盖。</summary>
+    /// <typeparam name="TJob">自动扫描或手动注册的处理器。</typeparam>
+    /// <param name="jobKey">稳定的任务标识。同一处理器可使用不同标识创建多份计划。</param>
+    /// <param name="trigger">一次性、Cron、固定频率、固定延迟、事件、成功依赖或自定义规则。</param>
+    /// <param name="payload">写入任务定义、供各次执行使用的默认参数。</param>
+    /// <param name="name">首次创建时的任务显示名称，不覆盖面板中的后续改名。</param>
+    /// <param name="group">首次创建时的任务分组。</param>
+    /// <param name="ct">取消本次调用的等待。</param>
+    /// <returns>用于调整任务状态和增减触发器的任务记录。</returns>
+    Task<JobRecord> ScheduleAsync<TJob>(string jobKey, TriggerDefinition trigger, object? payload = null,
+        string? name = null, string group = "default", CancellationToken ct = default) where TJob : class, IScheduledJob
+        => throw new NotSupportedException("当前调度器不支持按处理器类型创建计划。");
     Task<IReadOnlyList<Guid>> PublishEventAsync(string eventKey, Guid eventId, CancellationToken ct = default);
     Task<ExecutionRecord> CancelExecutionAsync(Guid executionId, CancellationToken ct = default);
     Task<IReadOnlyList<JobRecord>> ListJobsAsync(CancellationToken ct = default);
@@ -69,7 +115,7 @@ public sealed record StoreChange(IReadOnlyList<JobRecord>? Jobs = null,
     public ConsoleState? Console { get; init; }
 }
 
-/// <summary>单调度所有者。写入或提交结果不确定时必须抛异常，由宿主停止并从持久化恢复。</summary>
+/// <summary>单调度所有者。提交结果不确定时必须抛异常，调度器停止派发并等待从持久化恢复。</summary>
 public interface ISchedulerStore : IAsyncDisposable
 {
     Task<StoreSnapshot> OpenAsync(CancellationToken ct);
@@ -80,7 +126,11 @@ public interface ISchedulerStore : IAsyncDisposable
 }
 
 /// <summary>引擎只通过本接口访问时间队列。实现必须在单写者上下文中按到期时间升序返回。</summary>
-public readonly record struct ScheduledTimer(Guid Id, long Version, bool Retry, DateTimeOffset AtUtc);
+public readonly record struct ScheduledTimer(Guid Id, long Version, bool Retry, DateTimeOffset AtUtc)
+{
+    // 保留原有构造签名。首次延迟唤醒按执行 ID 查找，不消耗重试次数。
+    public bool Delayed { get; init; }
+}
 public interface ISchedulerTimerQueue
 {
     int Count { get; }

@@ -122,7 +122,14 @@ onMounted(reload)
           按创建时间统计。成功率以全部终态为分母，平均耗时仅统计有起止时间的最后一次尝试。
         </small>
       </section>
-      <JobTriggers :job-id="job.id" :locked="state === 'Deleted'" />
+      <UiButton
+        v-if="job.httpReservationsOnly"
+        variant="text"
+        @click="navigate('delayed-plans', { jobId: job.id })"
+      >
+        查看 HTTP 延迟计划
+      </UiButton>
+      <JobTriggers v-else :job-id="job.id" :locked="state === 'Deleted'" />
       <div>
         <div class="line">
           <strong>最近执行</strong>
@@ -172,7 +179,7 @@ onMounted(reload)
     <template #actions>
       <UiButton @click="versions = true">版本历史</UiButton>
       <UiButton
-        v-if="can('edit') && state !== 'Deleted'"
+        v-if="!job.httpReservationsOnly && can('edit') && state !== 'Deleted'"
         :icon="Copy"
         :disabled="busy"
         @click="emit('copy')"
@@ -180,7 +187,7 @@ onMounted(reload)
         复制任务
       </UiButton>
       <UiButton
-        v-if="(canRunNow || can('backfill')) && state === 'Active'"
+        v-if="!job.httpReservationsOnly && (canRunNow || can('backfill')) && state === 'Active'"
         :icon="Play"
         :disabled="busy"
         variant="primary"

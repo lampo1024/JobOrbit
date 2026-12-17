@@ -172,12 +172,16 @@ internal sealed class SchedulerChangeStream(SchedulerEngine engine, SchedulerAcc
         }
         var history = subscription.Page is { } page && (executions.Length != 0 || page.IsBacklog && backlogChanged)
             ? await page.ApplyAsync(engine, batch.Executions.Values, ct) : null;
-        if (batch.Count == 0 && analysis == null && history == null && nodes == null) return null;
+        var plans = subscription.Plans is { } window ? await window.ApplyAsync(engine, ct) : null;
+        if (batch.Count == 0 && analysis == null && history == null && nodes == null && plans == null) return null;
         var snapshot = batch.LimitsChanged || executions.Length + batch.Jobs.Count + batch.Triggers.Count > 0
             ? await engine.GetSnapshotAsync(ct) : null;
         return new
         {
-            snapshot, analysis, batch.Groups, batch.Settings, batch.Operations, batch.Maintenance, nodes,
+            snapshot, analysis, batch.Groups, batch.Settings, batch.Operations, batch.Maintenance, nodes, plans,
+            delayedCounts = snapshot == null ? null : batch.Executions.Values
+                .Where(e => e.Before == ExecutionStatus.Delayed || e.Row.Status == ExecutionStatus.Delayed)
+                .Select(e => e.Row.JobId).Distinct().ToDictionary(id => id, id => snapshot.DelayedByJob.GetValueOrDefault(id)),
             // 配置编辑时单独读取，推送不携带任务模板或受保护的版本原件。
             jobs = batch.Jobs.Values.Select(j => j with { Definition = j.Definition with { PayloadJson = null } }),
             triggers = batch.Triggers.Values.Select(AdminEndpoints.VisibleTrigger),

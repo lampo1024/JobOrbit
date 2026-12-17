@@ -19,6 +19,7 @@ const names: Record<Page, string> = {
   maintenance: '数据维护',
   backfills: '补跑管理',
   triggers: '触发器',
+  'delayed-plans': '延迟计划',
   active: '运行中任务',
   'live-log': '实时日志',
   failures: '失败与死信',

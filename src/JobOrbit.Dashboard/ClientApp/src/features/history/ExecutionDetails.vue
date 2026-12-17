@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onBeforeUnmount, shallowRef } from 'vue'
 import RunDialog from '../jobs/RunDialog.vue'
+import { delayText } from '../jobs/delay'
 import HttpRequestDetails from './HttpRequestDetails.vue'
 import ExecutionResult from './ExecutionResult.vue'
 import ReportPanel from './ReportPanel.vue'
@@ -35,7 +36,7 @@ async function openFollow(id: string) {
 }
 const props = defineProps<{ record: Execution; archived?: boolean; fullRecord?: boolean }>()
 defineEmits<{ close: [] }>()
-const { busy, can, confirmAction, jobs } = useDashboard()
+const { busy, can, confirmAction, jobs, access } = useDashboard()
 const record = shallowRef(props.record)
 const keyword = ref(''),
   level = ref('')
@@ -72,8 +73,10 @@ const completed = computed(() => (record.value.isTerminal ? latest.value : undef
 const loading = ref(false),
   replay = ref(false),
   error = ref('')
-const active = computed(() =>
-  jobs.value.some((j) => j.id === record.value.jobId && jobState(j.status) === 'Active'),
+const job = computed(() => jobs.value.find((j) => j.id === record.value.jobId))
+const active = computed(() => !!job.value && jobState(job.value.status) === 'Active')
+const canReplay = computed(
+  () => can('replay') && (!job.value?.httpReservationsOnly || access.value?.global),
 )
 import { triggerRule, kinds } from '../triggers/rules'
 import { type Trigger, enumIndex, triggerKinds } from '../../shared/models'
@@ -90,13 +93,19 @@ onMounted(async () => {
 })
 const sources: Record<string, string> = {
   manual: '手动执行',
+  scheduled: '业务预约',
   workflow: '工作流',
   replay: '历史重放',
   backfill: props.record.triggerId ? '按触发器补跑' : '按日期补跑',
   event: '业务事件',
   dependency: '成功依赖',
 }
-const source = computed(() => sources[record.value.fireKey?.split(':')[0]] ?? '触发器')
+const delayed = computed(() => executionState(record.value.status) === 'Delayed')
+const source = computed(() =>
+  record.value.delaySeconds
+    ? '延迟执行 · ' + delayText(record.value.delaySeconds)
+    : (sources[record.value.fireKey?.split(':')[0]] ?? '触发器'),
+)
 let pending = false
 let disposed = false
 useDashboardChange(
@@ -149,10 +158,12 @@ const outcomes = ['Succeeded', 'Failed', 'TimedOut', 'Cancelled', 'Interrupted']
 function cancel() {
   const id = props.record.id
   confirmAction({
-    title: '请求取消执行',
+    title: delayed.value ? '取消预约' : '请求取消执行',
     action: '确认取消',
     danger: true,
-    message: '确认请求取消该次执行吗？任务收到请求后会协作停止。',
+    message: delayed.value
+      ? '确认取消计划于 ' + dateTime(record.value.scheduledAtUtc) + ' 执行的这次预约吗？'
+      : '确认请求取消该次执行吗？任务收到请求后会协作停止。',
     submit: () => api('executions/' + id + '/cancel', 'POST'),
   })
 }
@@ -329,7 +340,7 @@ function cancel() {
         刷新
       </UiButton>
       <UiButton
-        v-if="!archived && can('replay') && record.isTerminal && !loading && !error"
+        v-if="!archived && canReplay && record.isTerminal && !loading && !error"
         :disabled="busy || !active"
         :icon="RotateCcw"
         @click="replay = true"
@@ -342,7 +353,7 @@ function cancel() {
         :icon="Ban"
         @click="cancel"
       >
-        {{ record.cancelRequested ? '已请求取消' : '请求取消' }}
+        {{ record.cancelRequested ? '已请求取消' : delayed ? '取消预约' : '请求取消' }}
       </UiButton>
     </template>
   </UiDrawer>

@@ -69,6 +69,12 @@ public sealed partial class SchedulerEngine
             if (plan.Range is null && plan.ReplayId is null && plan.FromDate is null && plan.ToDate is null &&
                 await s.ResolveAsync($"manual:{jobId:N}:{plan.RequestId:N}") is { } accepted) return [accepted];
             var job = s.ExistingJob(jobId);
+            if (job.HttpReservationsOnly)
+            {
+                // 允许有权的操作者重放已完成的快照，普通执行和补跑不能绕过独立预约的全局授权。
+                if (SchedulerAccess.Current is { Global: false }) throw new SchedulerAccessDeniedException();
+                if (plan.ReplayId == null) RequireTemplate(job);
+            }
             if (job.Status != JobStatus.Active) throw new SchedulerValidationException("该任务未启用。");
             var slots = new List<(DateTimeOffset At, string Key)>();
             ExecutionRecord? deadLetter = null;
@@ -158,7 +164,7 @@ public sealed partial class SchedulerEngine
         {
             if (ids is not { Length: > 0 and <= 100 } || !Enum.IsDefined(status))
                 throw new SchedulerValidationException("每批请选择 1 至 100 个任务和有效状态。");
-            var changed = ids.Distinct().Select(s.ExistingJob).Where(j => j.Status != status)
+            var changed = ids.Distinct().Select(s.ExistingJob).Select(RequireTemplate).Where(j => j.Status != status)
                 .Select(j => j with { Version = j.Version + 1, Status = status, PauseReason = null, UpdatedAtUtc = s.Now }).ToArray();
             if (changed.Length != 0) await s.CommitAsync(new(Jobs: changed));
             return changed.Length;

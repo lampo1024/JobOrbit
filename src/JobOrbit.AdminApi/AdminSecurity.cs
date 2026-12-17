@@ -87,6 +87,7 @@ internal static class AdminSecurity
             return ("delete", "删除", false);
         if (path.EndsWith("/prune")) return ("delete", "清理历史", true);
         if (path.EndsWith("/http/test")) return ("execute", "测试请求", true);
+        if (path.EndsWith("/http/run-after")) return ("execute", "预约 HTTP 请求", true);
         if (path.EndsWith("/events")) return ("execute", "发布事件", true);
         if (path.EndsWith("/run-plan"))
         {
@@ -99,6 +100,7 @@ internal static class AdminSecurity
         if (path.EndsWith("/review")) return ("execute", "死信处置", false);
         if (path.EndsWith("/preview-backfill")) return ("backfill", "补跑预览", false);
         if (path.EndsWith("/run")) return ("execute", "执行", false);
+        if (path.EndsWith("/run-after")) return ("execute", "延迟执行", false);
         if (path.EndsWith("/suspend") || path.EndsWith("/check")) return ("edit", "暂停或校验规则", false);
         if (path.EndsWith("/restore")) return ("edit", "回滚任务", false);
         if (path.EndsWith("/status") || path.EndsWith("/batch-status")) return ("edit", "调整状态", false);

@@ -15,6 +15,7 @@ export const statusText: Record<string, string> = {
   Pending: '待执行',
   Running: '执行中',
   RetryWaiting: '等待重试',
+  Delayed: '等待到期',
   Succeeded: '成功',
   Failed: '失败',
   Cancelled: '已取消',

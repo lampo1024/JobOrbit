@@ -143,6 +143,8 @@ public static class DashboardExtensions
                 token = tokens.RequestToken,
                 headerName = tokens.HeaderName,
                 httpJobOrigins = http.RequestServices.GetService<HttpJobOptions>()?.AllowedOrigins,
+                // 前端开发服务可独立升级，旧后端仅支持 HTTP 任务模板，不能提交独立预约。
+                supportsHttpReservations = true,
                 readOnly = options.ReadOnly,
                 title = options.Title
             });

@@ -5,6 +5,7 @@ export const pages = [
   'jobs',
   'groups',
   'triggers',
+  'delayed-plans',
   'active',
   'live-log',
   'failures',

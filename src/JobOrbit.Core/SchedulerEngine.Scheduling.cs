@@ -112,7 +112,8 @@ public sealed partial class SchedulerEngine
     {
         if (_jobs[jobId].Definition.Concurrency != ConcurrencyPolicy.ReplaceRunning) return;
         // 只取消正在运行的旧实例。必须等待真实退出，不能提前释放并发槽。
-        foreach (var e in _active.Values.Where(x => x.JobId == jobId && x.Status == ExecutionStatus.Running && _running.ContainsKey(x.Id) && !x.CancelRequested).ToArray())
+        foreach (var e in _running.Keys.Select(id => _active.GetValueOrDefault(id)).OfType<ExecutionRecord>()
+                     .Where(x => x.JobId == jobId && x.Status == ExecutionStatus.Running && !x.CancelRequested).ToArray())
             await CancelActiveAsync(e);
     }
 

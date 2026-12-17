@@ -15,6 +15,10 @@ public sealed partial class SchedulerEngine
         if (j.Status == JobStatus.Deleted) throw new SchedulerValidationException("Job deleted.");
         return j;
     }
+    // 共享预约没有默认请求，普通任务操作不能让它在缺少输入时派发，也不能覆盖其他预约的配置。
+    private static JobRecord RequireTemplate(JobRecord job) => job.HttpReservationsOnly
+        ? throw new SchedulerValidationException("该任务仅用于独立 HTTP 预约，请在延迟计划中创建请求。")
+        : job;
     private void ValidateJob(JobDefinition d)
     {
         if (d is null) throw new SchedulerValidationException("Job definition required.");
@@ -71,25 +75,29 @@ public sealed partial class SchedulerEngine
     /// <param name="copyFrom">可选的源任务，与首个触发器互斥。</param><param name="ct">取消等待令牌。</param>
     /// <returns>持久化后的新任务。</returns>
     public Task<JobRecord> RegisterWithRulesAsync(JobDefinition definition, TriggerDefinition? trigger, Guid? copyFrom, CancellationToken ct)
-        => SendAsync<JobRecord>(async s =>
+        => SendAsync<JobRecord>(s => s.CreateJobAsync(definition, trigger, copyFrom), ct);
+
+    // 仅在调度线程内调用。程序化计划已检查过重复声明，创建时仍需走与管理界面相同的校验。
+    private async ValueTask<JobRecord> CreateJobAsync(JobDefinition definition, TriggerDefinition? trigger, Guid? copyFrom)
+    {
+        ValidateJob(definition);
+        CheckGroup(definition.Group);
+        if (_jobKeys.ContainsKey(definition.Key)) throw new SchedulerValidationException("Job key already exists (including tombstones).");
+        var now = Now;
+        var j = new JobRecord(Guid.NewGuid(), 1, definition, JobStatus.Active, now, now);
+        var rules = new List<TriggerRecord>();
+        if (trigger is not null) rules.Add(NewTrigger(j.Id, definition.Key, trigger));
+        if (copyFrom is { } source)
         {
-            s.ValidateJob(definition);
-            CheckGroup(definition.Group);
-            if (s._jobKeys.ContainsKey(definition.Key)) throw new SchedulerValidationException("Job key already exists (including tombstones).");
-            var now = s.Now;
-            var j = new JobRecord(Guid.NewGuid(), 1, definition, JobStatus.Active, now, now);
-            var rules = new List<TriggerRecord>();
-            if (trigger is not null) rules.Add(s.NewTrigger(j.Id, definition.Key, trigger));
-            if (copyFrom is { } source)
-            {
-                if (trigger is not null) throw new SchedulerValidationException("复制规则和新建触发器不能同时使用。");
-                s.ExistingJob(source);
-                foreach (var original in s._triggers.Values.Where(t => t.JobId == source && t.Status != TriggerStatus.Deleted))
-                    rules.Add(s.NewTrigger(j.Id, definition.Key, original.Definition) with { Status = TriggerStatus.Paused });
-            }
-            await s.CommitAsync(new(Jobs: [j], Triggers: rules));
-            return j;
-        }, ct);
+            if (trigger is not null) throw new SchedulerValidationException("复制规则和新建触发器不能同时使用。");
+            ExistingJob(source);
+            foreach (var original in _triggers.Values.Where(t => t.JobId == source && t.Status != TriggerStatus.Deleted))
+                rules.Add(NewTrigger(j.Id, definition.Key, original.Definition) with { Status = TriggerStatus.Paused });
+        }
+        await CommitAsync(new(Jobs: [j], Triggers: rules));
+        return j;
+    }
+
     public Task<JobRecord> UpdateJobAsync(Guid jobId, JobDefinition definition, CancellationToken ct = default)
         => UpdateJobCheckedAsync(jobId, definition, null, ct);
 
@@ -102,7 +110,7 @@ public sealed partial class SchedulerEngine
     // 编辑和回滚在同一写入边界复查当前归属与目标分组，旧版本不能绕过新的宿主校验。
     private async ValueTask<JobRecord> SaveDefinitionAsync(Guid jobId, JobDefinition definition, long? expectedVersion, long? restoredFrom)
     {
-        var job = ExistingJob(jobId);
+        var job = RequireTemplate(ExistingJob(jobId));
         if (expectedVersion.HasValue && expectedVersion != job.Version)
             throw new SchedulerValidationException("任务已被其他人修改，请刷新后对比版本。");
         if (definition == null || job.Definition.Key != definition.Key) throw new SchedulerValidationException("Job key is immutable.");
@@ -116,6 +124,11 @@ public sealed partial class SchedulerEngine
         => SendAsync<JobRecord>(async s =>
         {
             var j = s.GetJob(jobId);
+            if (j.HttpReservationsOnly)
+            {
+                if (SchedulerAccess.Current is { Global: false }) throw new SchedulerAccessDeniedException();
+                if (status == JobStatus.Deleted) throw new SchedulerValidationException("共享 HTTP 预约任务只允许暂停或恢复。");
+            }
             if (!Enum.IsDefined(status) || (j.Status == JobStatus.Deleted && status != JobStatus.Deleted))
                 throw new SchedulerValidationException("Invalid job status transition.");
             if (j.Status == status) return j;
@@ -126,7 +139,7 @@ public sealed partial class SchedulerEngine
     public Task<TriggerRecord> AddTriggerAsync(Guid jobId, TriggerDefinition definition, CancellationToken ct = default)
         => SendAsync<TriggerRecord>(async s =>
         {
-            var job = s.ExistingJob(jobId);
+            var job = RequireTemplate(s.ExistingJob(jobId));
             var t = s.NewTrigger(jobId, job.Definition.Key, definition);
             await s.CommitAsync(new(Triggers: [t]));
             return t;
@@ -146,7 +159,7 @@ public sealed partial class SchedulerEngine
             // 规则变更使用新版本，重置等待中的 fixed-delay 关联。
             var normalized = s._calculator.Validate(definition);
             // 日历日期数组反序列化后引用不同，相同表单不能重置次数上限和已推进的游标。
-            if (normalized == t.Definition || System.Text.Json.JsonSerializer.Serialize(normalized) == System.Text.Json.JsonSerializer.Serialize(t.Definition)) return t;
+            if (SameRule(normalized, t.Definition)) return t;
             s.ValidateDependency(s._jobs[t.JobId].Definition.Key, normalized, t.Id);
             t = t with { Version = t.Version + 1, Generation = t.Generation + 1, Fired = 0, Definition = normalized, WaitingExecutionId = null, PreviousAtUtc = null };
             t = t with { NextAtUtc = s._calculator.First(t, s.Now) };
@@ -174,7 +187,7 @@ public sealed partial class SchedulerEngine
     public Task<Guid> TriggerNowAsync(Guid jobId, Guid? requestId = null, CancellationToken ct = default)
         => SendAsync<Guid>(async s =>
         {
-            var job = s.GetJob(jobId);
+            var job = RequireTemplate(s.GetJob(jobId));
             var key = $"manual:{jobId:N}:{(requestId ?? Guid.NewGuid()):N}";
             if (requestId is not null && await s.ResolveAsync(key) is { } existing) return existing;
             if (!s._policy.ManualRunsEnabled) throw new SchedulerValidationException("管理员已关闭手动执行。");
@@ -217,6 +230,26 @@ public sealed partial class SchedulerEngine
             if (limit is < 1 or > 1000) throw new SchedulerValidationException("Limit must be 1~1000.");
             return await s._store.HistoryAsync(jobId, limit, s._stop);
         }, ct);
+    // 这些计数只在 Apply 阶段修改，存储恢复与正常提交共用入口。分组账号按任务及原始分组聚合，
+    // 同一个任务积压数万笔订单时，读取快照不再复制、扫描全部订单。
+    private int _jobCount, _triggerCount, _delayedCount, _retryCount;
+    private readonly Dictionary<(Guid Job, string Group, ExecutionStatus Status), int> _scopeCounts = [];
+    private System.Collections.Immutable.ImmutableDictionary<Guid, int> _delayedByJob =
+        System.Collections.Immutable.ImmutableDictionary<Guid, int>.Empty;
+
+    private void TrackActive(ExecutionRecord row, int delta)
+    {
+        var key = (row.JobId, row.Snapshot.Group, row.Status);
+        var count = _scopeCounts.GetValueOrDefault(key) + delta;
+        if (count == 0) _scopeCounts.Remove(key);
+        else _scopeCounts[key] = count;
+        if (row.Status == ExecutionStatus.RetryWaiting) _retryCount += delta;
+        if (row.Status != ExecutionStatus.Delayed) return;
+        _delayedCount += delta;
+        var next = _delayedByJob.GetValueOrDefault(row.JobId) + delta;
+        _delayedByJob = next == 0 ? _delayedByJob.Remove(row.JobId) : _delayedByJob.SetItem(row.JobId, next);
+    }
+
     /// <summary>在调度线程一次读取运行槽及分组可见性，快照和实时通知复用同一份任务并发计数。</summary>
     /// <param name="ct">请求取消令牌。</param><returns>当前账号可见的运行状态与各任务的运行实例数。</returns>
     public Task<SchedulerSnapshot> GetSnapshotAsync(CancellationToken ct = default) =>
@@ -226,27 +259,38 @@ public sealed partial class SchedulerEngine
             if (access is { Global: false })
             {
                 // 任务迁组时还要核验已接受执行的快照分组，避免通过汇总推断其他分组的活动。
-                var active = s._active.Values.Where(e => Visible(s._jobs[e.JobId]) && access.Contains(e.Snapshot.Group)).ToArray();
-                var byJob = active.Where(e => e.Status == ExecutionStatus.Running)
-                    .GroupBy(e => e.JobId).ToDictionary(g => g.Key, g => g.Count());
+                var byJob = new Dictionary<Guid, int>();
+                var delayed = new Dictionary<Guid, int>();
+                int pending = 0, retries = 0;
+                foreach (var (key, count) in s._scopeCounts)
+                {
+                    if (!Visible(s._jobs[key.Job]) || !access.Contains(key.Group)) continue;
+                    switch (key.Status)
+                    {
+                        case ExecutionStatus.Pending: pending += count; break;
+                        case ExecutionStatus.RetryWaiting: retries += count; break;
+                        case ExecutionStatus.Running: ChangeCount(byJob, key.Job, count); break;
+                        case ExecutionStatus.Delayed: ChangeCount(delayed, key.Job, count); break;
+                    }
+                }
                 return ValueTask.FromResult(new SchedulerSnapshot(
                     s._jobs.Values.Count(j => Visible(j) && j.Status != JobStatus.Deleted),
                     s._triggers.Values.Count(t => Visible(s._jobs[t.JobId]) && t.Status != TriggerStatus.Deleted),
-                    active.Count(e => e.Status == ExecutionStatus.Pending), byJob.Values.Sum(),
-                    active.Count(e => e.Status == ExecutionStatus.RetryWaiting),
+                    pending, byJob.Values.Sum(), retries,
                     0, null, s._policy.ConcurrencyLimit, s._limits.PendingLimit)
                 {
+                    Delayed = delayed.Values.Sum(), DelayedByJob = delayed,
                     DispatchEnabled = s._policy.DispatchEnabled,
                     ManualRunsEnabled = s._policy.ManualRunsEnabled,
                     RunningByJob = byJob
                 });
             }
             return ValueTask.FromResult(new SchedulerSnapshot(
-                s._jobs.Values.Count(x => x.Status != JobStatus.Deleted),
-                s._triggers.Values.Count(x => x.Status != TriggerStatus.Deleted), s._pendingNodes.Count, s._running.Count,
-                s._active.Values.Count(x => x.Status == ExecutionStatus.RetryWaiting), s._heap.Count,
+                s._jobCount, s._triggerCount, s._pendingNodes.Count, s._running.Count,
+                s._retryCount, s._heap.Count,
                 s.TryPeek(out _, out var at) ? at : null, s._policy.ConcurrencyLimit, s._limits.PendingLimit)
             {
+                Delayed = s._delayedCount, DelayedByJob = s._delayedByJob,
                 DispatchEnabled = s._policy.DispatchEnabled,
                 ManualRunsEnabled = s._policy.ManualRunsEnabled,
                 RunningByJob = new Dictionary<Guid, int>(s._runningByJob)

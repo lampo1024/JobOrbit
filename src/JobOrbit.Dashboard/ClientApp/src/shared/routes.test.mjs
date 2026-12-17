@@ -4,7 +4,8 @@ import { pages, pageAllowed, parseRoute, routeHash } from './routes.ts'
 
 test('每个菜单都有唯一地址，刷新和直达保留宿主基础路径及查询参数', () => {
   const base = 'https://example.test/ops/scheduler/?host=local'
-  assert.equal(new Set(pages.map((p) => routeHash(p))).size, 14)
+  assert.equal(new Set(pages.map((p) => routeHash(p))).size, pages.length)
+  assert.equal(parseRoute('#/delayed-plans').page, 'delayed-plans')
   assert.equal(parseRoute('#/live-log').page, 'live-log')
   for (const page of pages) {
     const url = new URL(routeHash(page), base)

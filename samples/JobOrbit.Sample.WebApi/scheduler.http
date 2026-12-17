@@ -29,6 +29,39 @@ GET {{root}}/auth/progress
 @triggerId = REPLACE_WITH_TRIGGER_ID
 @executionId = REPLACE_WITH_EXECUTION_ID
 
+### 从任务列表中找到 demo.reminder，复制 id 到下面的 reminderId
+GET {{base}}/jobs
+
+### 预约 30 秒后执行一次，重试同一请求时复用 requestId，新预约换一个 GUID
+@reminderId = REPLACE_WITH_REMINDER_JOB_ID
+POST {{base}}/jobs/{{reminderId}}/run-after
+RequestVerificationToken: {{account.response.body.$.token}}
+Content-Type: application/json
+
+{
+  "requestId": "123756de-79ff-489f-a360-616842c520ac",
+  "delaySeconds": 30,
+  "payloadJson": "{\"message\":\"请检查本次模拟订单的支付状态\"}"
+}
+
+### 直接预约 HTTP 请求，无需先创建任务。地址须与示例中配置的允许来源一致
+POST {{base}}/http/run-after
+RequestVerificationToken: {{account.response.body.$.token}}
+Content-Type: application/json
+
+{
+  "requestId": "ff99d7eb-5ef4-4721-9393-b07e8a83f9b4",
+  "delaySeconds": 30,
+  "name": "延迟检查服务状态",
+  "payloadJson": "{\"method\":\"GET\",\"url\":\"http://127.0.0.1:5080/\",\"saveResponse\":false}"
+}
+
+### 查看全部待执行计划（包括 HTTP 预约）
+GET {{base}}/delayed-plans?page=1&pageSize=15
+
+### 查看待执行计划、调度器时间和每笔截止时间
+GET {{base}}/delayed-plans?jobId={{reminderId}}&page=1&pageSize=15
+
 ### 每天北京时间 02:00
 POST {{base}}/jobs
 RequestVerificationToken: {{account.response.body.$.token}}

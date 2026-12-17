@@ -10,6 +10,8 @@ public sealed class WorkerGroupOptions
 /// <summary>由宿主配置并在调度器启动前校验的调度、告警和清理选项。</summary>
 public sealed class SchedulerOptions
 {
+    /// <summary>普通 Worker 默认等待恢复完成，嵌入业务宿主时可设为 false 让宿主先启动。内置面板始终后台恢复。</summary>
+    public bool WaitForStartup { get; set; } = true;
     /// <summary>启动工作日志的独立持久目录。内置面板默认复用管理员私有目录，其他宿主可按需配置。</summary>
     public string? WorkLogDirectory { get; set; }
     /// <summary>每个调度节点的实时日志容量，按单条事件计数。管理端可以在线修改。</summary>

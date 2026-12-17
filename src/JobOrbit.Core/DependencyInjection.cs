@@ -10,6 +10,8 @@ public sealed class JobRegistry
     internal JobOrbitWorkLog WorkLog { get; } = new();
     internal Dictionary<string, (JobDefinition Definition, TriggerDefinition? Trigger)> StartupJobs { get; } = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (Type Handler, Action<string?>? Validate)> _handlers = new(StringComparer.Ordinal);
+    // 类型调用不能任意选取同一实现绑定的多个处理器标识，避免投递给错误的业务配置。
+    private readonly Dictionary<Type, string?> _keysByType = new();
 
     /// <summary>将处理器与对应的参数校验一起注册，保存任务时无需实例化执行器。</summary>
     /// <param name="key">任务定义引用的唯一处理器标识。</param>
@@ -19,10 +21,19 @@ public sealed class JobRegistry
     {
         TriggerCalculator.ValidateKey(key, "HandlerKey");
         if (!_handlers.TryAdd(key, (handler, validate))) throw new InvalidOperationException($"Handler '{key}' already registered.");
+        if (!_keysByType.TryAdd(handler, key)) _keysByType[handler] = null;
         WorkLog.Write("注册", $"任务处理器 {key} → {handler.FullName}");
     }
     public IReadOnlyList<string> Keys => _handlers.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray();
     public bool Contains(string key) => _handlers.ContainsKey(key);
+    /// <summary>解析代码中引用的处理器，只允许已通过扫描或显式注册的类型。</summary>
+    /// <param name="type">业务方指定的任务类型。</param><returns>注册表中与该类型唯一对应的标识。</returns>
+    internal string HandlerKey(Type type)
+    {
+        if (!_keysByType.TryGetValue(type, out var key))
+            throw new SchedulerValidationException($"处理器 {type.Name} 未注册，请检查自动扫描或 AddJob 注册。");
+        return key ?? throw new SchedulerValidationException($"处理器 {type.Name} 对应多个标识，请使用明确的处理器标识注册任务。");
+    }
     public Type GetHandler(string key) => _handlers.TryGetValue(key, out var entry) ? entry.Handler
         : throw new InvalidOperationException($"Handler '{key}' is not registered in this deployment.");
 

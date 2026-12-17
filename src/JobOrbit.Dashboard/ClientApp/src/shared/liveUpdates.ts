@@ -11,6 +11,8 @@ import type { EventRow } from '../features/history/AlertHistory.vue'
 
 /** 已提交的主键增量。分页变化只补充窗口边界和相邻页移入的行，日志不会触发列表渲染。 */
 export interface DashboardChange {
+  delayedCounts?: Record<string, number> | null
+  plans?: import('../features/delayed-plans/plans').PlanPatch | null
   backfills?: import('../features/backfills/batches').BackfillItem[]
   analysis?: AnalysisSummary | null
   settings?: import('../features/settings/settings').RuntimeSettings | null

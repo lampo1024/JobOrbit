@@ -19,6 +19,7 @@ export const executionStatuses = [
   'Cancelled',
   'DeadLetter',
   'Skipped',
+  'Delayed',
 ]
 export const concurrencyPolicies = [
   'AllowConcurrent',
@@ -70,6 +71,7 @@ export interface JobDefinition {
 /** 服务端返回的任务及版本，供任务管理、触发器和历史页面共用。 */
 export interface Job {
   id: string
+  httpReservationsOnly?: boolean
   version: number
   pauseReason?: string | null
   definition: JobDefinition
@@ -173,6 +175,7 @@ export interface Execution {
   status: EnumValue
   snapshot: JobDefinition
   scheduledAtUtc: string
+  delaySeconds?: number | null
   startedAtUtc: string | null
   completedAtUtc: string | null
   nextRetryAtUtc: string | null
@@ -193,6 +196,7 @@ export interface Snapshot {
   manualRunsEnabled?: boolean
   runningByJob?: Record<string, number>
   retryWaiting: number
+  delayed?: number
   maxWorkers: number
   pendingLimit: number
   heapEntries: number
@@ -202,6 +206,7 @@ export interface Snapshot {
 export interface Session {
   // 仅宿主启用了内置 HTTP 处理器时提供，兼容使用同名自定义处理器的旧宿主。
   httpJobOrigins?: string[] | null
+  supportsHttpReservations?: boolean
   token: string
   headerName: string
   readOnly: boolean

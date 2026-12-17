@@ -1,4 +1,4 @@
-import { computed, ref, shallowRef } from 'vue'
+import { computed, ref, shallowRef, shallowReactive } from 'vue'
 import type { EnumValue, Trigger } from '../../shared/models'
 import { useDashboardChange } from '../../shared/dashboard'
 import { executionState, duration, jobState } from '../../shared/display'
@@ -25,6 +25,7 @@ export function useJobStatistics() {
   const range = ref<[Date | null, Date | null] | null>(null)
   const stats = shallowRef(new Map<string, JobStatistics>())
   const rules = shallowRef(new Map<string, Trigger[]>())
+  const delayed = shallowReactive(new Map<string, number>())
   const period = computed(() => (range.value?.[0] && range.value?.[1] ? '选定期间' : '近 7 天'))
   async function load() {
     const params = new URLSearchParams()
@@ -36,10 +37,13 @@ export function useJobStatistics() {
       )
       params.set('toUtc', new Date(to.getFullYear(), to.getMonth(), to.getDate() + 1).toISOString())
     }
-    const [data, all] = await Promise.all([
+    const [data, all, counts] = await Promise.all([
       api<JobStatistics[]>('jobs/statistics?' + params),
       api<Trigger[]>('triggers'),
+      api<Record<string, number>>('delayed-plans/counts'),
     ])
+    delayed.clear()
+    for (const [id, count] of Object.entries(counts)) delayed.set(id, count)
     stats.value = new Map(data.map((s) => [s.jobId, s]))
     const index = new Map<string, Trigger[]>()
     for (const t of all) {
@@ -50,7 +54,11 @@ export function useJobStatistics() {
     }
     rules.value = index
   }
-  useDashboardChange(({ triggers, executions }) => {
+  useDashboardChange(({ triggers, executions, delayedCounts }) => {
+    for (const [id, count] of Object.entries(delayedCounts ?? {})) {
+      if (count) delayed.set(id, count)
+      else delayed.delete(id)
+    }
     // 按任务和规则双重主键覆盖，保留其他任务的规则集合引用。
     if (triggers.length) {
       const next = new Map(rules.value)
@@ -120,5 +128,5 @@ export function useJobStatistics() {
         }),
       ),
   )
-  return { load, stats, schedules, period, range }
+  return { load, stats, schedules, period, range, delayed }
 }

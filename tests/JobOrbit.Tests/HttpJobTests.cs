@@ -1,11 +1,13 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
+using JobOrbit.Persistence.MySql;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace JobOrbit.Tests;
@@ -13,6 +15,126 @@ namespace JobOrbit.Tests;
 /// <summary>使用本机临时 HTTP 服务验证从任务保存到调度执行的完整调用链。</summary>
 public sealed class HttpJobTests
 {
+    /// <summary>以真实 MySQL 和可控时钟重启调度器，确保 HTTP 密文和原计划点可以跨宿主实例恢复。</summary>
+    /// <returns>验证重启前不发送，同一业务请求重投后仍只发送一次。</returns>
+    [Fact, Trait("Category", "MySql")]
+    public async Task MySqlRecoversEncryptedHttpReservation()
+    {
+        var connection = Environment.GetEnvironmentVariable("ES_TEST_MYSQL") ?? throw new InvalidOperationException("Set ES_TEST_MYSQL.");
+        var received = new ConcurrentQueue<string>();
+        await using var app = Receiver();
+        app.MapGet("/notice", (HttpContext ctx) =>
+        {
+            received.Enqueue(ctx.Request.Headers["X-API-Key"].ToString());
+            return Results.NoContent();
+        });
+        await app.StartAsync();
+        var origin = app.Urls.Single();
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 1, 1, 17, 59, 0, TimeSpan.Zero));
+        var due = clock.GetUtcNow().AddMinutes(30);
+        var request = Guid.NewGuid();
+        var payload = new { url = origin + "/notice", headers = new Dictionary<string, string> { ["X-API-Key"] = "private-key" } };
+        Guid id;
+        using (var first = await StartScheduler(origin, connection, clock))
+        {
+            id = await first.Services.GetRequiredService<IScheduler>().ScheduleAtAsync<HttpJob>(due, payload, request);
+            await first.StopAsync();
+        }
+        using var second = await StartScheduler(origin, connection, clock);
+        var engine = second.Services.GetRequiredService<SchedulerEngine>();
+        Assert.Equal(id, await engine.ScheduleAfterAsync<HttpJob>(TimeSpan.FromMinutes(1), payload, request));
+        var plan = Assert.Single((await engine.DelayedPlansAsync(new(Search: request.ToString()))).Items);
+        Assert.Equal(due, plan.ScheduledAtUtc);
+        Assert.Equal("HTTP 延迟请求", plan.HttpName);
+        Assert.DoesNotContain("private-key", JsonSerializer.Serialize(await engine.GetExecutionAsync(id)));
+        Assert.Empty(received);
+        clock.Advance(TimeSpan.FromMinutes(30));
+        Assert.Equal(ExecutionStatus.Succeeded, (await WaitForCompletion(engine, id)).Status);
+        Assert.Equal("private-key", Assert.Single(received));
+        await second.StopAsync();
+    }
+
+    /// <summary>模拟业务回调，核验延迟、幂等、单次尝试、隔离请求及脱敏记录。</summary>
+    /// <returns>本机接收端和调度宿主完成验证的任务。</returns>
+    [Fact]
+    public async Task HttpReservationsShareOnlyTheDefinitionAndSendOnceWhenDue()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var calls = new ConcurrentQueue<(DateTimeOffset At, string Key, string Body)>();
+        await using var app = Receiver();
+        app.MapPost("/notify", async (HttpContext ctx) =>
+        {
+            using var reader = new StreamReader(ctx.Request.Body);
+            calls.Enqueue((clock.GetUtcNow(), ctx.Request.Headers["X-API-Key"].ToString(), await reader.ReadToEndAsync()));
+            return Results.StatusCode(503);
+        });
+        await app.StartAsync();
+        var origin = app.Urls.Single();
+        using var host = await StartScheduler(origin, clock: clock);
+        var engine = host.Services.GetRequiredService<SchedulerEngine>();
+        var payload = JsonSerializer.Serialize(new
+        {
+            url = origin + "/notify", method = "POST",
+            headers = new Dictionary<string, string> { ["X-API-Key"] = "private-key" },
+            body = new { order = 42, password = "private-body" }
+        });
+        var requestId = Guid.NewGuid();
+        var id = await engine.TriggerHttpAfterAsync(TimeSpan.FromSeconds(2), payload, requestId, "订单通知");
+        Assert.Equal(id, await engine.TriggerHttpAfterAsync(TimeSpan.FromMinutes(1), payload, requestId));
+        var cancelled = await engine.ScheduleAfterAsync<HttpJob>(TimeSpan.FromMinutes(2), new { url = origin + "/elsewhere" });
+        var job = Assert.Single(await engine.ListJobsAsync());
+        Assert.True(job.HttpReservationsOnly);
+        Assert.Null(job.Definition.PayloadJson);
+        var plans = await engine.DelayedPlansAsync();
+        Assert.Equal(2, plans.Total);
+        Assert.Equal("订单通知", plans.Items[0].HttpName);
+        Assert.Equal("scheduled", plans.Items[1].Source);
+        Assert.DoesNotContain("private-", JsonSerializer.Serialize(plans));
+        Assert.DoesNotContain("private-", JsonSerializer.Serialize(await engine.GetExecutionAsync(id)));
+        Assert.Empty(calls);
+        Assert.Equal(ExecutionStatus.Cancelled, (await engine.CancelExecutionAsync(cancelled)).Status);
+        clock.Advance(TimeSpan.FromSeconds(2));
+        var result = await WaitForCompletion(engine, id);
+        var call = Assert.Single(calls);
+        Assert.True(call.At >= result.ScheduledAtUtc);
+        Assert.Equal("private-key", call.Key);
+        Assert.Contains("private-body", call.Body);
+        var attempt = Assert.Single(result.Attempts);
+        Assert.Equal(503, attempt.HttpStatusCode);
+        Assert.Equal("***", attempt.Report!.HttpRequest!.Headers["X-API-Key"]);
+        Assert.DoesNotContain("private-", JsonSerializer.Serialize(result));
+        Assert.Empty((await engine.DelayedPlansAsync()).Items);
+        await host.StopAsync();
+    }
+
+    /// <summary>非法或无权的首笔预约不能留下空任务，普通入口也不能把共享定义当成可执行的模板。</summary>
+    /// <returns>完成授权、校验和共享任务生命周期断言的任务。</returns>
+    [Fact]
+    public async Task HttpReservationsValidateBeforeCommitAndProtectSharedJob()
+    {
+        using var host = await StartScheduler("https://example.org");
+        var engine = host.Services.GetRequiredService<SchedulerEngine>();
+        const string payload = """{"url":"https://example.org/check"}""";
+        var delay = TimeSpan.FromMinutes(2);
+        using (SchedulerAccess.Enter(new("member", ["default"], ["execute"])))
+            await Assert.ThrowsAsync<SchedulerAccessDeniedException>(() => engine.TriggerHttpAfterAsync(delay, payload, Guid.NewGuid()));
+        await Assert.ThrowsAsync<SchedulerValidationException>(() => engine.TriggerHttpAfterAsync(delay,
+            """{"url":"https://other.example.org"}""", Guid.NewGuid()));
+        await Assert.ThrowsAsync<SchedulerValidationException>(() => engine.TriggerHttpAfterAsync(delay, "", Guid.NewGuid()));
+        await Assert.ThrowsAsync<SchedulerValidationException>(() => engine.TriggerHttpAfterAsync(delay, payload, Guid.Empty));
+        Assert.Empty(await engine.ListJobsAsync());
+        var id = await engine.TriggerHttpAfterAsync(delay, payload, Guid.NewGuid());
+        var job = Assert.Single(await engine.ListJobsAsync());
+        await Assert.ThrowsAsync<SchedulerValidationException>(() => engine.TriggerNowAsync(job.Id));
+        await Assert.ThrowsAsync<SchedulerValidationException>(() => engine.AddTriggerAsync(job.Id, new(TriggerKind.Once)));
+        await Assert.ThrowsAsync<SchedulerValidationException>(() => engine.UpdateJobAsync(job.Id, job.Definition with { PayloadJson = payload }));
+        await Assert.ThrowsAsync<SchedulerValidationException>(() => engine.SetJobStatusAsync(job.Id, JobStatus.Deleted));
+        await engine.SetJobStatusAsync(job.Id, JobStatus.Paused);
+        await Assert.ThrowsAsync<SchedulerValidationException>(() => engine.TriggerHttpAfterAsync(delay, payload, Guid.NewGuid()));
+        await engine.CancelExecutionAsync(id);
+        await host.StopAsync();
+    }
+
     /// <summary>启动时应拒绝空配置、带路径的源地址和其他协议。</summary>
     [Fact]
     public void RejectsInvalidOrigins()
@@ -420,11 +542,13 @@ public sealed class HttpJobTests
         return builder.Build();
     }
 
-    private static async Task<IHost> StartScheduler(string origin)
+    private static async Task<IHost> StartScheduler(string origin, string? connection = null, TimeProvider? clock = null)
     {
         var builder = Host.CreateApplicationBuilder();
         builder.Logging.ClearProviders();
-        builder.Services.AddJobOrbit().AddHttpJob(origin);
+        var scheduler = builder.Services.AddJobOrbit().AddHttpJob(origin);
+        if (connection != null) scheduler.UseMySql(connection);
+        if (clock != null) scheduler.UseClock(clock);
         var host = builder.Build();
         await host.StartAsync();
         return host;

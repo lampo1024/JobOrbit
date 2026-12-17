@@ -158,6 +158,10 @@ svg.lucide {
   color: var(--danger);
   background: var(--danger-soft);
 }
+.es-badge--Delayed {
+  color: var(--violet);
+  background: var(--violet-soft);
+}
 .es-badge--Paused,
 .es-badge--Pending,
 .es-badge--RetryWaiting {

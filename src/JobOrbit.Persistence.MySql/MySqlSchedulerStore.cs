@@ -42,6 +42,19 @@ public sealed partial class MySqlSchedulerStore(string connectionString, MySqlSc
             progress?.Report(15, "已连接 MySQL，检查服务器版本和迁移记录");
             await MySqlSchemaManager.EnsureAsync(connection, options, ct, progress);
             progress?.Report(68, "表结构校验通过，获取节点所有权");
+            // 已持有独占锁。只读恢复索引，超限时不加载任何执行正文、不写入新的所有权世代。
+            if (options.MaxRecoveryExecutions > 0)
+            {
+                using var check = new MySqlCommand(
+                    "SELECT 1 FROM es_executions WHERE is_terminal=0 LIMIT 1 OFFSET @cap", connection);
+                check.Parameters.AddWithValue("@cap", options.MaxRecoveryExecutions);
+                if (await check.ExecuteScalarAsync(ct) != null)
+                {
+                    const string reason = "未完成执行数超过 MaxRecoveryExecutions，已保留全部数据。请核对可用内存与恢复上限。";
+                    progress?.StorageLog?.Write("恢复", reason, level: Microsoft.Extensions.Logging.LogLevel.Error);
+                    throw new SchedulerValidationException(reason);
+                }
+            }
             await ClaimAsync(options, ct);
             progress?.Report(72, "加载已有任务、触发器和执行快照");
             SavedConsole = (await ReadAsync<ConsoleState>("SELECT document FROM es_console WHERE slot=1", null, ct))

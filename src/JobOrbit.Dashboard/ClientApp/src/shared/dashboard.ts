@@ -73,7 +73,14 @@ function createDashboard() {
   const canRunNow = computed(() => can('execute') && snapshot.value?.manualRunsEnabled !== false)
   const jobs = shallowRef<Job[]>([])
   const handlers = shallowRef<string[]>([])
-  const activeJobs = computed(() => jobs.value.filter((j) => jobState(j.status) !== 'Deleted'))
+  // 共享 HTTP 预约没有可复用的请求模板，只能从独立入口填写每笔请求。
+  const activeJobs = computed(() =>
+    jobs.value.filter((j) => !j.httpReservationsOnly && jobState(j.status) !== 'Deleted'),
+  )
+  const canReserveHttp = computed(
+    () =>
+      canRunNow.value && access.value?.global === true && !!session.value?.httpJobOrigins?.length,
+  )
   const busy = ref(false),
     updated = ref(''),
     error = ref(''),
@@ -277,6 +284,7 @@ function createDashboard() {
     can,
     allows,
     canRunNow,
+    canReserveHttp,
     readOnly,
     busy,
     updated,

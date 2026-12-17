@@ -23,6 +23,21 @@ public static class AdminEndpoints
         api.AddEndpointFilter((ctx, next) => AdminSecurity.InvokeAsync(ctx, next, readOnly));
         api.MapGet("/work-log", (JobOrbitWorkLog log) => log.Recent());
         api.MapGet("/inspection", (SchedulerEngine engine, CancellationToken ct) => engine.InspectScheduleAsync(ct));
+        api.MapGet("/delayed-plans/counts", async (SchedulerEngine engine, CancellationToken ct) =>
+            (await engine.GetSnapshotAsync(ct)).DelayedByJob);
+        api.MapGet("/delayed-plans", async ([AsParameters] DelayedPlanQuery query, SchedulerEngine engine, HttpContext http, CancellationToken ct) =>
+        {
+            var subscription = Connection(http, engine);
+            if (subscription == null) return await engine.DelayedPlansAsync(query, ct);
+            var window = new LiveDelayedPlans(query);
+            subscription.Plans = window;
+            try { return await window.OpenAsync(engine, ct); }
+            catch
+            {
+                if (subscription.Plans == window) subscription.Plans = null;
+                throw;
+            }
+        });
         api.MapGet("/backfills", (string? before, SchedulerEngine engine, CancellationToken ct) => engine.BackfillsAsync(before, ct));
         api.MapGet("/nodes", async (HttpContext http, SchedulerEngine engine, ISchedulerStore store, CancellationToken ct) =>
         {
@@ -66,6 +81,7 @@ public static class AdminEndpoints
             if (Connection(http, engine) is { } subscription)
             {
                 subscription.Page = null;
+                subscription.Plans = null;
                 Interlocked.Exchange(ref subscription.Nodes, null);
                 subscription.Analysis = null;
                 subscription.PreviousAnalysis = null;
@@ -123,8 +139,11 @@ public static class AdminEndpoints
             if (store is not IHistoryMaintenance m || await m.ArchivedAsync(id, ct) is not { } row) return Results.NotFound();
             return Results.Ok(ForDisplay(row));
         });
-        api.MapPost("/jobs/{id:guid}/preview-backfill", (Guid id, SlotRange range, SchedulerEngine engine, CancellationToken ct) =>
-            engine.PreviewBackfillAsync(id, range, ct));
+        // 旧客户端仍接收可补跑的时间数组，新客户端可单独查看未来计划和超量区间。
+        api.MapPost("/jobs/{id:guid}/preview-backfill", async (Guid id, SlotRange range, bool? summary, SchedulerEngine engine, CancellationToken ct) =>
+            summary == true
+                ? Results.Ok(await engine.PreviewBackfillRangeAsync(id, range, ct))
+                : Results.Ok(await engine.PreviewBackfillAsync(id, range, ct)));
         api.MapPost("/executions/{id:guid}/review", (Guid id, ReviewRequest request, SchedulerEngine engine, CancellationToken ct) =>
             engine.ReviewAsync(id, request.State, request.Note, request.Version, ct));
         api.MapPost("/jobs/{id:guid}/run-plan", (Guid id, RunPlan plan, SchedulerEngine engine, CancellationToken ct) =>
@@ -242,6 +261,11 @@ public static class AdminEndpoints
         api.MapPut("/triggers/{id:guid}/status", (Guid id, TriggerStatusRequest r, IScheduler s, CancellationToken ct) => s.SetTriggerStatusAsync(id, r.Status, ct));
         api.MapDelete("/triggers/{id:guid}", (Guid id, IScheduler s, CancellationToken ct) => s.SetTriggerStatusAsync(id, TriggerStatus.Deleted, ct));
         api.MapPost("/jobs/{id:guid}/run", async (Guid id, RunRequest r, IScheduler s, CancellationToken ct) => new { executionId = await s.TriggerNowAsync(id, r.RequestId, ct) });
+        // 使用独立路由，避免旧服务端忽略延迟字段并立即执行。
+        api.MapPost("/jobs/{id:guid}/run-after", async (Guid id, DelayedRunRequest r, IScheduler s, CancellationToken ct) =>
+            new { executionId = await s.TriggerAfterAsync(id, TimeSpan.FromSeconds(r.DelaySeconds), r.RequestId, r.PayloadJson, ct) });
+        api.MapPost("/http/run-after", async (HttpReservationRequest r, SchedulerEngine s, CancellationToken ct) =>
+            new { executionId = await s.TriggerHttpAfterAsync(TimeSpan.FromSeconds(r.DelaySeconds), r.PayloadJson, r.RequestId, r.Name, ct) });
         api.MapPost("/events", (EventRequest r, IScheduler s, CancellationToken ct) => s.PublishEventAsync(r.EventKey, r.EventId, ct));
         api.MapGet("/executions/{id:guid}", async (Guid id, IScheduler s, CancellationToken ct) =>
         {
@@ -350,6 +374,10 @@ public sealed record RegisterRequest(JobDefinition Definition, TriggerDefinition
 public sealed record JobStatusRequest(JobStatus Status);
 public sealed record TriggerStatusRequest(TriggerStatus Status);
 public sealed record RunRequest(Guid? RequestId);
+/// <summary>管理端将不同时间单位折算成整秒，交由 IScheduler 按服务端时间受理。</summary>
+public sealed record DelayedRunRequest(int DelaySeconds, Guid? RequestId = null, string? PayloadJson = null);
+/// <summary>独立 HTTP 预约由调度器选择内置处理器，调用方只提供本次请求和计划信息。</summary>
+public sealed record HttpReservationRequest(int DelaySeconds, Guid RequestId, string PayloadJson, string? Name = null);
 /// <summary>仅引用渠道名称，测试接口不接收任意目标。</summary>
 public sealed record ChannelTest(string Name);
 /// <summary>仅改变已授权渠道的工作状态，不接受任意地址或凭据。</summary>

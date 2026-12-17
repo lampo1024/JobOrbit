@@ -13,7 +13,7 @@ import { useDashboard } from '../../shared/dashboard'
 import { requestUrl, httpPayload, contentTypes, httpMethods, type HttpDraft } from './httpJob'
 
 const draft = defineModel<HttpDraft>({ required: true })
-const props = defineProps<{ origins: string[]; jobKey: string }>()
+const props = defineProps<{ origins: string[]; jobKey: string; singleAttempt?: boolean }>()
 const advanced = ref(!!draft.value.successPath || draft.value.timeZoneId !== 'Asia/Shanghai')
 const { can, access } = useDashboard()
 const preview = ref('')
@@ -138,10 +138,16 @@ const hasBody = computed(() => !['GET', 'HEAD'].includes(draft.value.method))
     </UiField>
     <div class="headers">
       <UiButton variant="text" @click="advanced = !advanced">
-        {{ advanced ? '收起高级配置' : '认证、重试与业务校验' }}
+        {{
+          advanced
+            ? '收起高级配置'
+            : singleAttempt
+              ? '认证、超时与业务校验'
+              : '认证、重试与业务校验'
+        }}
       </UiButton>
       <UiButton
-        v-if="!awaiting && can('execute') && access?.global"
+        v-if="!singleAttempt && !awaiting && can('execute') && access?.global"
         :loading="testing"
         @click="awaiting = true"
       >
@@ -183,7 +189,7 @@ const hasBody = computed(() => !['GET', 'HEAD'].includes(draft.value.method))
         <UiField label="成功状态码">
           <UiInput v-model="draft.successStatus" label="成功状态码" placeholder="默认 2xx" />
         </UiField>
-        <UiField label="重试状态码">
+        <UiField v-if="!singleAttempt" label="重试状态码">
           <UiInput
             v-model="draft.retryStatuses"
             label="重试状态码"
@@ -191,14 +197,14 @@ const hasBody = computed(() => !['GET', 'HEAD'].includes(draft.value.method))
           />
         </UiField>
       </div>
-      <div class="conditions">
+      <div v-if="!singleAttempt" class="conditions">
         <UiCheck v-model="draft.retryNetwork" label="网络异常重试">网络异常重试</UiCheck>
         <UiCheck v-model="draft.retryTimeout" label="请求超时重试">请求超时重试</UiCheck>
         <UiCheck v-model="draft.retryBusiness" label="业务失败重试">业务失败重试</UiCheck>
       </div>
       <p>
-        重试状态码填 none
-        可关闭按状态码重试。凭据由宿主绑定到任务和指定目标，使用凭据时不记录或预览响应正文。
+        <template v-if="!singleAttempt">重试状态码填 none 可关闭按状态码重试。</template>
+        凭据由宿主绑定到任务和指定目标，使用凭据时不记录或预览响应正文。
       </p>
       <p>默认 HTTP 2xx 即成功。指定路径后，JSON 响应字段还需与期望值一致。</p>
       <p>

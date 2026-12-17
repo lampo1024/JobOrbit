@@ -247,6 +247,23 @@ public sealed partial class ConfigurationAndDashboardTests
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "groups", new GroupCommand("create", 0, "east"))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(root + "backfills")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync(root + "jobs/batch-run", new BatchRun(Guid.NewGuid(), [a.Id]))).StatusCode);
+        // 延迟执行沿用执行权限，分组边界与普通手动执行一致。
+        var reservation = new { delaySeconds = 300, requestId = Guid.NewGuid(), payloadJson = "2" };
+        // 独立 HTTP 请求没有任务分组可授权，不能由通用 run-after 路由放行。
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "http/run-after", reservation)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "jobs/" + b.Id + "/run-after", reservation)).StatusCode);
+        var delayedUrl = root + "jobs/" + a.Id + "/run-after";
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(delayedUrl, new { delaySeconds = 0 })).StatusCode);
+        var reserved = await client.PostAsJsonAsync(delayedUrl, reservation);
+        reserved.EnsureSuccessStatusCode();
+        var executionId = (await reserved.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("executionId").GetGuid();
+        Assert.Equal(ExecutionStatus.Delayed, (await engine.GetExecutionAsync(executionId))!.Status);
+        var plan = Assert.Single((await client.GetFromJsonAsync<DelayedPlanPage>(root + "delayed-plans"))!.Items,
+            p => p.Id == executionId);
+        Assert.Equal(reservation.requestId, plan.RequestId);
+        Assert.Equal("manual", plan.Source);
+        Assert.Equal(TimeSpan.FromMinutes(5), plan.ScheduledAtUtc - plan.CreatedAtUtc);
+        Assert.Equal(1, (await client.GetFromJsonAsync<SchedulerSnapshot>(root + "snapshot"))!.Delayed);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "jobs/" + a.Id + "/run-plan", new RunPlan(Guid.NewGuid(), ReplayId: hidden))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "jobs/" + a.Id + "/run-plan", new RunPlan(Guid.NewGuid(), FromDate: new(2025, 1, 1), ToDate: new(2025, 1, 1)))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "jobs/" + a.Id + "/configuration")).StatusCode);
@@ -277,7 +294,9 @@ public sealed partial class ConfigurationAndDashboardTests
         Assert.Equal(new long?[] { 3, 1 }, previous!.Select(x => x.Version));
         var summaries = await (await client.PostAsync(root + "executions/export?jobId=" + a.Id, null))
             .Content.ReadFromJsonAsync<ExecutionSummary[]>();
-        Assert.Equal(a.Id, Assert.Single(summaries!).JobId);
+        Assert.Equal(2, summaries!.Length);
+        Assert.All(summaries, item => Assert.Equal(a.Id, item.JobId));
+        Assert.Equal("Delayed", Assert.Single(summaries, item => item.ExecutionId == executionId).Status);
     }
 
     [Fact]

@@ -13,9 +13,25 @@ JobOrbit 可直接运行在 .NET 宿主中，支持内存和 MySQL 存储。管�
 | JobOrbit.AdminApi | ASP.NET Core 管理接口 |
 | JobOrbit.Dashboard | 含管理接口的可嵌入控制台，支持实时更新、版本回滚和运行统计 |
 
-## 1.3.0 更新
+## 1.4.0 更新
 
 六个包均提供 `net10.0` 和 `net11.0`。请将直接引用的 JobOrbit 包更新到同一版本。MySQL 沿用第 8 版表结构。原有 `IServiceCollection` 手工注册方式仍可使用。
+
+- 使用 `IScheduler.ScheduleAsync<TJob>` 创建定时任务，使用 `ScheduleAfterAsync<TJob>` 或 `ScheduleAtAsync<TJob>` 预约一次执行。已有任务可以通过 `TriggerAfterAsync` 延迟执行。
+- 在「延迟计划」中按时间查看待执行的预约、剩余时间和单次触发器。点开预约详情可以取消该次执行。补跑支持预览计划点。
+- 配置 `JobOrbit:Http:AllowedOrigins` 后，具有全局执行权限的管理员可以直接预约 HTTP 请求。请求参数单独加密，执行详情展示脱敏记录。独立预约失败后不自动重试。
+- 使用 MySQL 时，可通过 `JobOrbit:Storage:Schema:MaxRecoveryExecutions` 限制启动时恢复的未完成执行数量。超过上限时调度器保留记录并停止恢复，核对容量后调整配置再启动。
+
+### 30 分钟后检查订单
+
+在注入了 `IScheduler scheduler` 的业务方法中调用以下代码。`orderId` 是该笔订单的 GUID，`CheckPaymentJob` 是已注册的处理器。业务重投时沿用原请求标识，并在处理器中重新核对订单状态。
+
+```csharp
+var executionId = await scheduler.ScheduleAfterAsync<CheckPaymentJob>(
+    TimeSpan.FromMinutes(30), new { orderId }, requestId: orderId, ct: ct);
+```
+
+保存返回的 `executionId`。订单提前支付时可以调用 `await scheduler.CancelExecutionAsync(executionId, ct)`。若需重启后恢复，请使用持久化存储并保留 Data Protection 密钥环。
 
 ### 日志与排障
 
@@ -28,7 +44,7 @@ JobOrbit 可直接运行在 .NET 宿主中，支持内存和 MySQL 存储。管�
 安装一个包即可接入。只运行调度器时可以省略 `app.MapJobOrbit()`，此时无需登录服务。
 
 ```shell
-dotnet add package JobOrbit.AspNetCore --version 1.3.0
+dotnet add package JobOrbit.AspNetCore --version 1.4.0
 ```
 
 ```csharp
@@ -58,7 +74,7 @@ app.Run();
 
 ## Worker 项目
 
-已有 Generic Host 的项目安装 `JobOrbit.Persistence.MySql` 1.3.0 即可。新建控制台项目还需安装与目标框架对应的 `Microsoft.Extensions.Hosting`。默认使用内存，启动时无需 MySQL。
+已有 Generic Host 的项目安装 `JobOrbit.Persistence.MySql` 1.4.0 即可。新建控制台项目还需安装与目标框架对应的 `Microsoft.Extensions.Hosting`。默认使用内存，启动时无需 MySQL。
 
 ```csharp
 using JobOrbit;

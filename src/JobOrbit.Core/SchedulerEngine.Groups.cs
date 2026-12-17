@@ -66,7 +66,7 @@ public sealed partial class SchedulerEngine
                 {
                     if (!members.TryGetValue(member.Id, out var job) || job.Version != member.Version)
                         throw new SchedulerValidationException("成员已变更，请重新选择。");
-                    var definition = job.Definition with { Group = target! };
+                    var definition = RequireTemplate(job).Definition with { Group = target! };
                     s.ValidateJob(definition);
                     changes.Add(job with { Definition = definition, Version = job.Version + 1, UpdatedAtUtc = s.Now });
                 }

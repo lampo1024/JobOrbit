@@ -43,7 +43,14 @@ public sealed class MySqlSchedulerMonitor(string connectionString, TimeSpan time
         var last = DateTimeOffset.MinValue;
         while (!stoppingToken.IsCancellationRequested)
         {
-            var sample = await ProbeAsync(stoppingToken);
+            // 监控探针故障只影响监控本身，不能终止与其共用宿主的业务服务。
+            OwnerHealth sample;
+            try { sample = await ProbeAsync(stoppingToken); }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                logger.LogError("JobOrbit 监控探针异常 {ErrorType}，下轮重新采样", ex.GetType().Name);
+                sample = new("监控探针异常");
+            }
             var now = DateTimeOffset.UtcNow;
             if (previous != sample.Status || sample.Status != "正常" && now - last >= TimeSpan.FromMinutes(5))
             {

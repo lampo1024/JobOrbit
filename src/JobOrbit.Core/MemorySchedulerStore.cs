@@ -32,6 +32,8 @@ public sealed partial class MemorySchedulerStore : ISchedulerStore, IManagementH
     }
     private readonly object _gate = new();
     private readonly Dictionary<Guid, JobRecord> _jobs = new();
+    // 任务标识不可变，回收站也保留。避免每次写入执行进度都重建全量任务标识集合。
+    private readonly HashSet<string> _jobKeys = new(StringComparer.Ordinal);
     private readonly Dictionary<Guid, TriggerRecord> _triggers = new();
     private readonly Dictionary<Guid, ExecutionRecord> _executions = new();
     private readonly Dictionary<string, Guid> _fireKeys = new(StringComparer.Ordinal);
@@ -61,12 +63,13 @@ public sealed partial class MemorySchedulerStore : ISchedulerStore, IManagementH
             Validate(_jobs, change.Jobs, x => x.Id, x => x.Version);
             Validate(_triggers, change.Triggers, x => x.Id, x => x.Version);
             Validate(_executions, change.Executions, x => x.Id, x => x.Version);
-            var newKeys = new HashSet<string>(_jobs.Values.Select(x => x.Definition.Key), StringComparer.Ordinal);
+            var newKeys = change.Jobs?.Count > 1 ? new HashSet<string>(StringComparer.Ordinal) : null;
             foreach (var j in change.Jobs ?? [])
-                if (j.Version == 1 && !newKeys.Add(j.Definition.Key)) throw new InvalidOperationException("Duplicate job key.");
-            var localFireKeys = new HashSet<string>(StringComparer.Ordinal);
+                if (j.Version == 1 && (_jobKeys.Contains(j.Definition.Key) || newKeys?.Add(j.Definition.Key) == false))
+                    throw new InvalidOperationException("Duplicate job key.");
+            var localFireKeys = change.Executions?.Count > 1 ? new HashSet<string>(StringComparer.Ordinal) : null;
             foreach (var e in change.Executions ?? [])
-                if (e.Version == 1 && (_fireKeys.ContainsKey(e.FireKey) || !localFireKeys.Add(e.FireKey)))
+                if (e.Version == 1 && (_fireKeys.ContainsKey(e.FireKey) || localFireKeys?.Add(e.FireKey) == false))
                     throw new InvalidOperationException("Duplicate fire key.");
             if (change.Workflow is { } flow)
             {
@@ -75,7 +78,11 @@ public sealed partial class MemorySchedulerStore : ISchedulerStore, IManagementH
             }
             if (change.Console != null) SavedConsole = change.Console;
             if (change.Entries != null) _entries.AddRange(change.Entries);
-            foreach (var j in change.Jobs ?? []) _jobs[j.Id] = j;
+            foreach (var j in change.Jobs ?? [])
+            {
+                _jobs[j.Id] = j;
+                if (j.Version == 1) _jobKeys.Add(j.Definition.Key);
+            }
             foreach (var t in change.Triggers ?? []) _triggers[t.Id] = t;
             foreach (var e in change.Executions ?? []) { _executions[e.Id] = e; _fireKeys[e.FireKey] = e.Id; }
         }
@@ -84,11 +91,12 @@ public sealed partial class MemorySchedulerStore : ISchedulerStore, IManagementH
 
     private static void Validate<T>(Dictionary<Guid, T> current, IReadOnlyList<T>? changes, Func<T, Guid> id, Func<T, long> version)
     {
-        var seen = new HashSet<Guid>();
-        foreach (var x in changes ?? [])
+        if (changes == null || changes.Count == 0) return;
+        var seen = changes.Count > 1 ? new HashSet<Guid>() : null;
+        foreach (var x in changes)
         {
             var expected = current.TryGetValue(id(x), out var old) ? version(old) + 1 : 1;
-            if (!seen.Add(id(x)) || version(x) != expected) throw new InvalidOperationException("Store version conflict.");
+            if (seen?.Add(id(x)) == false || version(x) != expected) throw new InvalidOperationException("Store version conflict.");
         }
     }
     public Task<ExecutionRecord?> FindExecutionAsync(Guid id, CancellationToken ct)

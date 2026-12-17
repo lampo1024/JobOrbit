@@ -36,7 +36,7 @@ public sealed partial class SchedulerEngine
                 node.When is not ("all" or "any" or "failure" or "default") || node.After.Length == 0 && node.When != "all")
                 throw new SchedulerValidationException("请检查节点标识、前置条件及重复节点。");
             TriggerCalculator.ValidateKey(node.Key, "Node");
-            var job = ExistingJob(node.JobId);
+            var job = RequireTemplate(ExistingJob(node.JobId));
             if (job.Definition.Concurrency == ConcurrencyPolicy.ReplaceRunning)
                 throw new SchedulerValidationException("替换并发策略会取消其他实例，不可作为工作流节点。");
             if (node.When == "default" && (node.Field != null || node.Parameter != null || node.Expected != null))
