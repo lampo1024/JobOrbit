@@ -91,6 +91,7 @@ public sealed partial class SchedulerEngine
                     var context = new JobExecutionContext(e.Id, e.JobId, e.TriggerId, e.Snapshot.Key, e.FireKey,
                         e.ScheduledAtUtc, e.StartedAtUtc!.Value, e.Attempt, _httpPayload?.Read(e) ?? e.Snapshot.PayloadJson)
                     { Journal = item.Journal };
+                    LogAttempt(e, "Running", Now);
                     item.Journal.Log($"开始第 {e.Attempt} 次尝试，处理器 {e.Snapshot.HandlerKey}");
                     JobExecutionDelegate pipeline = handler.ExecuteAsync;
                     foreach (var middleware in scope.ServiceProvider.GetServices<IJobExecutionMiddleware>().Reverse())

@@ -72,7 +72,7 @@ h2 {
   white-space: nowrap;
 }
 h2 svg {
-  color: #14aa92;
+  color: var(--green);
 }
 .risk-actions {
   flex: 1;
@@ -93,12 +93,12 @@ h2 svg {
   color: var(--text);
 }
 .risk.warning {
-  border-color: #f7d7aa;
-  background: linear-gradient(100deg, #fff8ed, white 50%);
+  border-color: color-mix(in srgb, var(--warning) 28%, var(--surface));
+  background: linear-gradient(100deg, var(--warning-soft), var(--surface) 50%);
 }
 .warning h2 svg,
 .late strong {
-  color: #ce620b;
+  color: var(--warning);
 }
 @container overview (max-width:810px) {
   .risk-actions {

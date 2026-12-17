@@ -34,6 +34,8 @@ async function request<T>(
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   if (!response.ok) {
+    if (response.status === 401 && document.querySelector('meta[name="joborbit-auth"]'))
+      window.location.reload()
     const text = await response.text()
     let error = ''
     try {

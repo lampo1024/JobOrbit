@@ -1,5 +1,7 @@
 # JobOrbit.Dashboard · 可独立安装的嵌入式 NuGet
 
+1.3.0 新项目可以只安装 `JobOrbit.AspNetCore`，通过 `builder.AddJobOrbit()` 和 `app.MapJobOrbit()` 使用下文的面板能力。详见[接入说明](../README.md#web-接入)。后文介绍独立安装与手动注册的方式。
+
 ## 设计定位
 
 类似 Hangfire Dashboard：宿主应用可选择是否安装和启用，不是独立网站，不是前端 npm 组件交付，不创建新的调度器或数据库连接。
@@ -19,6 +21,10 @@ ASP.NET Core 宿主
 
 ## 接入
 
+使用整合包时，`app.MapJobOrbit()` 默认启用内置管理员、分步初始化和实时记录。可用 `JobOrbit:Dashboard:SetupTheme` 选择 `Dark` 或 `Light`。进入控制台后通过顶栏调色板选择配色，修改会即时应用到侧栏、表格、图表和弹层。详见[内置管理员与首装](配置与数据库升级.md#内置管理员与首装)。
+
+以下手工映射适合需复用宿主认证的项目。
+
 ```csharp
 using JobOrbit.Dashboard;
 // 宿主已注册 IScheduler、浏览器认证方案和 SchedulerAdmin 授权策略
@@ -32,6 +38,7 @@ app.MapJobOrbitDashboard();
 
 ## 页面与操作
 
+- 调度巡检提供未来 60 分钟的计划负载、同秒冲突、规则风险与错峰试算。访问 `#/inspection` 即可查看。
 - 运行概览：任务数、触发器数、待执行、执行中、等待重试、堆项数、下一次唤醒、最近记录。
 - 任务：搜索/状态过滤、创建、编辑、暂停、恢复、删除、立即执行、事件发布；HandlerKey 必须来自宿主已注册处理器。
 - 触发器：按任务查看、创建、修改、暂停/恢复/删除；一次性、Cron、固定频率、固定延迟、事件、自定义规则、成功依赖。Cron 通过预设或可视化面板选择分、时、日、月和星期，秒规则单独配置。生成结果只读。使用第 0 秒且没有同时限定日期和星期时，面板可预览接下来的 3 次执行。实际调度以宿主 Cronos 为准。
@@ -52,7 +59,7 @@ app.MapJobOrbitDashboard();
 
 ## 前端开发与预览
 
-启动 WebApi 示例后，在 `src/JobOrbit.Dashboard/ClientApp` 下执行 `npm ci` 和 `npm run dev`，访问 `http://127.0.0.1:5173/`。Vite 仅监听本机，将会话和管理请求转发到 `http://127.0.0.1:5080/scheduler/`，沿用示例的 Basic 登录和防伪保护。预览操作会读写示例使用的数据库。修改了示例端口或挂载路径时，同步调整 `vite.config.ts` 中的开发代理。
+启动 WebApi 示例后，在 `src/JobOrbit.Dashboard/ClientApp` 下执行 `npm ci` 和 `npm run dev`，访问 `http://127.0.0.1:5174/`。Vite 仅监听本机，将登录、初始化进度、会话和管理请求转发到 `http://127.0.0.1:5080/scheduler/`，使用示例的内置登录和防伪保护。预览操作会读写示例使用的数据库。前端固定使用 `5174`，支持热更新，端口被占用时停止启动。若示例端口有变，在同目录的 `.env.development.local` 设置 `JOBORBIT_API_PORT` 为实际后端端口，前端地址保持不变。若挂载路径有变，请同步调整 `vite.config.ts` 中的代理路径和 Cookie 路径。
 
 - `src/features` 按 overview、jobs、triggers、history 聚合页面、编辑器和领域规则。
 - `src/shared/components` 集中封装 HYS-UI 控件和跨页面组件。页面通过这些组件使用表格、选择器、输入框、日期时间和对话框。
@@ -62,14 +69,14 @@ app.MapJobOrbitDashboard();
 
 ## 路由与安全
 
-默认 `/scheduler/`、`/scheduler/assets/{file}`、`/scheduler/session` 和 `/scheduler/api/*` 均受同一个宿主授权策略约束。默认策略名 SchedulerAdmin，**宿主必须定义该策略及认证方案**，不要使用允许匿名的策略。推荐 Cookie/OIDC 的交互式登录；仅 JWT Header 的 API 项目需要为浏览器提供适当的认证接入（不会把 JWT 放进 URL/localStorage）。示例使用 Basic，仅用于本地开发。
+内置模式只公开登录外壳、静态资源、匿名防伪握手及登录入口。初始化控制、进度推送、改密和退出需要独立会话。管理 API 同时验证登录和就绪状态。手工调用 `MapJobOrbitDashboard()` 时，资源和接口沿用宿主的 `SchedulerAdmin` 策略，需要宿主注册认证方案与策略。
 
-所有写操作校验 ASP.NET Core IAntiforgery token；session 生成 cookie 与 request token，Vue 使用内存保存 token、同源 credentials 和宿主配置的 header。只读模式在服务端拒绝所有写操作，不仅隐藏按钮。宿主不要禁用 antiforgery Header，生产用 HTTPS、持久化 Data Protection keys、严格授权、限流和审计。不允许跨域通配的凭据策略。静态资源及 API 响应设 no-store、nosniff、DENY framing；不使用外部 CDN。业务 Payload、错误详情可能含敏感数据，面板只允许可信管理员访问；不提供字段级脱敏/租户级隔离。若宿主另行映射 AdminApi，必须单独限制为非浏览器凭证或实现防伪；Dashboard 的 ReadOnly 不会管控其他端点。
+所有写操作校验 ASP.NET Core IAntiforgery token；session 生成 cookie 与 request token，Vue 使用内存保存 token、同源 credentials 和宿主配置的 header。只读模式在服务端拒绝业务写操作，不仅隐藏按钮。宿主不要禁用 antiforgery Header，生产用 HTTPS、持久化 Data Protection keys、严格授权、限流和审计。不允许跨域通配的凭据策略。静态资源及 API 响应设 no-store、nosniff、DENY framing；不使用外部 CDN。业务 Payload、错误详情可能含敏感数据，面板只允许可信管理员访问；不提供字段级脱敏/租户级隔离。若宿主另行映射 AdminApi，必须单独限制为非浏览器凭证或实现防伪；Dashboard 的 ReadOnly 不会管控其他端点。
 
 API 使用 ASP.NET Core Web 默认 camelCase JSON；前端兼容整数及字符串枚举（写入整数），自定义全局 JSON 序列化策略须维持此契约。宿主认证失败、只读和验证失败均由服务器处理。
 
 ## 构建/打包
 
-维护者使用 Node 22.12+ 和 .NET 10 SDK。`ClientApp` 通过 npm install（首次）/npm ci（有 lock）+ vue-tsc + vite build 产出相对路径资源。MSBuild 在 AssignTargetPaths 前将 dist/index.html 和 dist/assets/* 以资源名 `JobOrbit.Dashboard.Asset.<filename>` 嵌入 DLL；`dotnet pack` 只需发布程序集和依赖元数据。资源缺失时构建/映射直接失败，禁止静默打包空面板。`SkipDashboardClientBuild=true` 仅在维护者已生成 dist 时用于复用构建产物。消费者安装 NuGet 后不运行上述 Target，不需要 Node 或 npm，也无需复制 wwwroot 文件。运行时不访问网络下载前端。
+维护者使用 Node 22.12+。单独开发 net10.0 可用 .NET 10 SDK，双目标构建和打包需要 .NET 11 SDK。`ClientApp` 通过 npm install（首次）/npm ci（有 lock）+ vue-tsc + vite build 产出相对路径资源。MSBuild 在 AssignTargetPaths 前将 dist/index.html 和 dist/assets/* 以资源名 `JobOrbit.Dashboard.Asset.<filename>` 嵌入 DLL；`dotnet pack` 只需发布程序集和依赖元数据。资源缺失时构建/映射直接失败，禁止静默打包空面板。`SkipDashboardClientBuild=true` 仅在维护者已生成 dist 时用于复用构建产物。消费者安装 NuGet 后不运行上述 Target，不需要 Node 或 npm，也无需复制 wwwroot 文件。运行时不访问网络下载前端。
 
 前端通过 `package-lock.json` 锁定依赖。发布时请检查 HYS-UI、Lucide 等第三方依赖的许可声明。

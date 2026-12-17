@@ -4,8 +4,11 @@ using Microsoft.Extensions.Hosting;
 
 namespace JobOrbit;
 
+/// <summary>SchedulerBuilder 收集的处理器和启动任务，由调度引擎统一校验与解析。</summary>
 public sealed class JobRegistry
 {
+    internal JobOrbitWorkLog WorkLog { get; } = new();
+    internal Dictionary<string, (JobDefinition Definition, TriggerDefinition? Trigger)> StartupJobs { get; } = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (Type Handler, Action<string?>? Validate)> _handlers = new(StringComparer.Ordinal);
 
     /// <summary>将处理器与对应的参数校验一起注册，保存任务时无需实例化执行器。</summary>
@@ -16,6 +19,7 @@ public sealed class JobRegistry
     {
         TriggerCalculator.ValidateKey(key, "HandlerKey");
         if (!_handlers.TryAdd(key, (handler, validate))) throw new InvalidOperationException($"Handler '{key}' already registered.");
+        WorkLog.Write("注册", $"任务处理器 {key} → {handler.FullName}");
     }
     public IReadOnlyList<string> Keys => _handlers.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray();
     public bool Contains(string key) => _handlers.ContainsKey(key);
@@ -28,10 +32,11 @@ public sealed class JobRegistry
     internal void ValidatePayload(string key, string? payload) => _handlers[key].Validate?.Invoke(payload);
 }
 
-public sealed class SchedulerBuilder
+public sealed partial class SchedulerBuilder
 {
     public IServiceCollection Services { get; }
     private readonly JobRegistry _registry;
+    internal JobOrbitWorkLog WorkLog => _registry.WorkLog;
     internal SchedulerBuilder(IServiceCollection services, JobRegistry registry) => (Services, _registry) = (services, registry);
     public SchedulerBuilder AddJob<T>(string handlerKey) where T : class, IScheduledJob
     {
@@ -56,11 +61,13 @@ public sealed class SchedulerBuilder
     public SchedulerBuilder AddMiddleware<T>() where T : class, IJobExecutionMiddleware
     {
         Services.AddScoped<IJobExecutionMiddleware, T>();
+        WorkLog.Write("注册", $"执行中间件 {typeof(T).FullName}（手动）");
         return this;
     }
     public SchedulerBuilder AddCustomTrigger<T>() where T : class, ICustomTriggerRule
     {
         Services.AddSingleton<ICustomTriggerRule, T>();
+        WorkLog.Write("注册", $"自定义触发规则 {typeof(T).FullName}（手动）");
         return this;
     }
     public SchedulerBuilder UseStore<T>() where T : class, ISchedulerStore
@@ -97,6 +104,9 @@ public static class SchedulerServiceCollectionExtensions
             throw new InvalidOperationException("Only one JobOrbit per service provider.");
         var options = new SchedulerOptions(); configure?.Invoke(options); options.Validate();
         var registry = new JobRegistry();
+        registry.WorkLog.DirectoryPath = options.WorkLogDirectory;
+        registry.WorkLog.Write("配置", $"调度参数已校验，Worker 上限 {options.MaxWorkers}，命令容量 {options.CommandCapacity}，工作组 {options.WorkerGroups.Count} 个");
+        services.AddSingleton(registry.WorkLog);
         services.AddSingleton(options);
         services.AddSingleton(registry);
         services.AddDataProtection();

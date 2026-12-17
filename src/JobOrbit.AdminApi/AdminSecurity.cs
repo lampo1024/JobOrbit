@@ -18,6 +18,8 @@ internal static class AdminSecurity
 {
     private static ValueTask<SchedulerAccess?> Resolve(HttpContext http)
     {
+        // 内置面板使用独立的会话来源，即使宿主拥有管理员权限也不能代替面板登录。
+        if (http.Features.Get<ISchedulerAccessProvider>() is { } local) return local.GetAsync(http);
         if (http.RequestServices.GetService<ISchedulerAccessProvider>() is { } provider) return provider.GetAsync(http);
         var user = http.User;
         var actor = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? user.Identity?.Name ?? "host";
@@ -48,6 +50,8 @@ internal static class AdminSecurity
         var path = (http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "";
         if (path.EndsWith("/groups") && http.Request.Method != "GET") return ("edit", "维护任务分组", false);
         if (path.EndsWith("/nodes")) return ("view", "查看节点名册", true);
+        if (path.EndsWith("/work-log"))
+            return (SchedulerAccess.Current?.Allows("audit") == true ? "audit" : "admin", "查看启动工作日志", true);
         if (path.EndsWith("/maintenance") || path.EndsWith("/maintenance/tables"))
             return (SchedulerAccess.Current?.Allows("admin") == true ? "admin" :
                 SchedulerAccess.Current?.Allows("audit") == true ? "audit" : "delete", "查看数据维护", true);

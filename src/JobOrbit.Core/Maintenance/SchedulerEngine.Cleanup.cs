@@ -182,6 +182,8 @@ public sealed partial class SchedulerEngine
     /// <param name="ct">宿主停机令牌。</param><returns>维护服务的生命周期任务。</returns>
     internal async Task RunRetentionAsync(CancellationToken ct)
     {
+        // 内部维护线程可以随首装长时间等待，不能像外部命令一样提前返回。
+        await _ready.Task.WaitAsync(ct);
         while (!ct.IsCancellationRequested)
         {
             var plan = await SendAsync<(Task Changed, DateTimeOffset? Next, long Version)>(
@@ -194,12 +196,21 @@ public sealed partial class SchedulerEngine
             var remaining = plan.Next.Value - Now;
             if (remaining > TimeSpan.Zero)
             {
-                try
+                // 计算相对时长后到计时器注册前，时钟可能已越过计划点。注册后再核对绝对时间，避免多等一轮。
+                using var timeout = new CancellationTokenSource(remaining, _clock);
+                using var wake = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+                if (Now < plan.Next.Value)
                 {
-                    await plan.Changed.WaitAsync(remaining, _clock, ct);
-                    continue;
+                    try
+                    {
+                        await plan.Changed.WaitAsync(wake.Token);
+                        continue;
+                    }
+                    catch (OperationCanceledException) when (timeout.IsCancellationRequested && !ct.IsCancellationRequested)
+                    {
+                        // 仅到期信号允许执行，实际清理仍会核对策略版本。
+                    }
                 }
-                catch (TimeoutException) { /* 只有到期才运行，配置变更只重新计算时间。 */ }
             }
             try
             {

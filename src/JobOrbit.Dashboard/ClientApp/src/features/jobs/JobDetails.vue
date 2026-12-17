@@ -26,6 +26,7 @@ import StatusBadge from '../../shared/components/StatusBadge.vue'
 import ExecutionDetails from '../history/ExecutionDetails.vue'
 import { concurrencyLabels } from './policies'
 import JobTriggers from './JobTriggers.vue'
+import { groupLabel } from '../groups/groupLabels'
 import RunDialog from './RunDialog.vue'
 import { rate, type JobStatistics } from './jobStatistics'
 import JobVersions from './JobVersions.vue'
@@ -71,7 +72,7 @@ onMounted(reload)
         <dt>标识</dt>
         <dd>{{ definition.key }}</dd>
         <dt>分组</dt>
-        <dd>{{ definition.group }}</dd>
+        <dd>{{ groupLabel(definition.group) }}</dd>
         <dt>负责人</dt>
         <dd>{{ definition.owner || '未指派' }}</dd>
         <dt>标签</dt>

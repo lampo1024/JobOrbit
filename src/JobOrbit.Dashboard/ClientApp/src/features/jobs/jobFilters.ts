@@ -3,6 +3,7 @@ import type { HysTableFilters, HysTableColumn } from 'hys-ui'
 import { concurrencyPolicies, jobStatuses, type Job } from '../../shared/models'
 import { contains, jobState, policyLabel, statusOptions } from '../../shared/display'
 import { concurrencyLabels } from './policies'
+import { groupLabel, groupOption } from '../groups/groupLabels'
 
 // 列菜单和批量勾选都以同一组字段读取函数为准。枚举先转为与界面一致的选项值。
 const fields = {
@@ -34,7 +35,15 @@ export function useJobFilters(jobs: Ref<Job[]>) {
       ({ definition: d }) =>
         (!tag.value || d.tags?.includes(tag.value)) &&
         contains(
-          [d.key, d.name, d.group, d.handlerKey, d.owner, ...(d.tags ?? [])].join(' '),
+          [
+            d.key,
+            d.name,
+            d.group,
+            groupLabel(d.group),
+            d.handlerKey,
+            d.owner,
+            ...(d.tags ?? []),
+          ].join(' '),
           query.value,
         ),
     ),
@@ -63,7 +72,7 @@ export function useJobFilters(jobs: Ref<Job[]>) {
     const choices = new Set(jobs.value.map(fields[key]))
     return Array.from(choices)
       .sort((a, b) => a.localeCompare(b, 'zh-CN'))
-      .map((value) => ({ value, label: value }))
+      .map((value) => (key === 'group' ? groupOption(value) : { value, label: value }))
   }
   const options = computed(() => ({
     group: values('group'),

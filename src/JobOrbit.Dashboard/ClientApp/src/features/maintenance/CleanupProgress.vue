@@ -51,8 +51,8 @@ const status = computed(() =>
   display: grid;
   gap: 9px;
   padding: 14px 18px;
-  border: 1px solid #dae5ff;
-  background: #f5f8ff;
+  border: 1px solid color-mix(in srgb, var(--primary) 17%, var(--surface));
+  background: var(--subtle);
   color: var(--primary);
   border-radius: 12px;
   font-size: 14px;
@@ -74,12 +74,12 @@ strong {
 }
 .success {
   color: var(--green);
-  border-color: #d3eee6;
-  background: #f3fcf8;
+  border-color: color-mix(in srgb, var(--green) 22%, var(--surface));
+  background: var(--success-soft);
 }
 .error {
   color: var(--danger);
-  border-color: #ffe1e7;
-  background: #fff6f7;
+  border-color: color-mix(in srgb, var(--danger) 22%, var(--surface));
+  background: var(--danger-soft);
 }
 </style>

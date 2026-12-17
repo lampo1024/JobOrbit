@@ -24,6 +24,7 @@ export interface Destination {
   jobId?: string
   create?: boolean
   maintenancePolicy?: boolean
+  logSettings?: boolean
   operations?: boolean
 }
 type Loader = (destination?: Destination) => Promise<void>
@@ -33,9 +34,12 @@ interface Confirmation {
   message: string
   action: string
   danger?: boolean
+  standalone?: boolean
   submit: () => Promise<unknown>
 }
-const dashboardKey: InjectionKey<ReturnType<typeof createDashboard>> = Symbol('dashboard')
+// 开发时增量更新页面也需要取到已挂载的面板，避免因模块重新执行而失去上下文。
+const dashboardKey: InjectionKey<ReturnType<typeof createDashboard>> =
+  Symbol.for('JobOrbit.Dashboard')
 
 /** 共享会话及宿主数据。各页面的数据、过滤器和分页由 KeepAlive 内的页面实例持有。 */
 function createDashboard() {
@@ -82,7 +86,9 @@ function createDashboard() {
     change: incoming,
     connection,
     start,
+    withSessionRotation,
     serverMinute,
+    executionLog,
     maintenanceProgress,
   } = useLiveUpdates()
   const change = shallowRef<DashboardChange>()
@@ -241,10 +247,23 @@ function createDashboard() {
   function confirmAction(action: Confirmation) {
     prompt.value = action
   }
+  /** 仅在用户主动放弃输入时提示，推送同步、保存成功后的草稿更新均不弹窗。 */
+  function confirmDiscard(scope: string, count: number, discard: () => void) {
+    confirmAction({
+      title: '丢弃' + scope + '草稿',
+      message:
+        '将丢弃 ' + count + ' 项未保存的修改，并载入当前生效的' + scope + '。此操作无法撤销。',
+      action: '丢弃草稿',
+      danger: true,
+      standalone: true,
+      submit: async () => discard(),
+    })
+  }
   return {
     page,
     maintenancePolicy,
     maintenanceProgress,
+    executionLog,
     change,
     resync,
     connection,
@@ -269,7 +288,10 @@ function createDashboard() {
     refreshingTable,
     activate,
     save,
+    showNotice,
+    withSessionRotation,
     confirmAction,
+    confirmDiscard,
     prompt,
   }
 }

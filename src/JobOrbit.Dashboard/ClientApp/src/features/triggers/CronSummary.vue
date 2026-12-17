@@ -65,7 +65,7 @@ p {
   justify-content: space-between;
   align-items: baseline;
   margin-top: 8px;
-  border-top: 1px solid #315ff422;
+  border-top: 1px solid color-mix(in srgb, var(--primary) 14%, transparent);
   padding-top: 7px;
 }
 .cron-summary:not(.compact) code {

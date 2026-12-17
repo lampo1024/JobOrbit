@@ -5,6 +5,7 @@ import { useDashboard } from '../../shared/dashboard'
 import { dateTime, errorMessage, jobState, policyLabel } from '../../shared/display'
 import { RefreshCw, RotateCcw, History } from '@lucide/vue'
 import { concurrencyLabels } from './policies'
+import { groupLabel } from '../groups/groupLabels'
 import UiCheck from '../../shared/components/UiCheck.vue'
 import UiField from '../../shared/components/UiField.vue'
 import {
@@ -89,7 +90,7 @@ const diff = computed(() => {
     const alert = d.alerts
     return {
       名称: d.name,
-      分组: d.group,
+      分组: groupLabel(d.group),
       负责人: d.owner,
       标签: d.tags?.join('、') || null,
       处理器: d.handlerKey,

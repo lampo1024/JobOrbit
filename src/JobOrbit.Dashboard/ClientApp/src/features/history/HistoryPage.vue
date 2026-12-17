@@ -252,7 +252,7 @@ onDeactivated(() => {
 </script>
 <template>
   <div class="es-page es-history">
-    <PageHeading :title="label">
+    <PageHeading :title="label" :selected="checked.length" @clear="checked = []">
       <span v-if="exported" role="status">{{ exported }}</span>
       <UiButton
         v-if="can('export')"
@@ -269,12 +269,9 @@ onDeactivated(() => {
       >
         操作审计
       </UiButton>
-      <BatchRunButton
-        v-if="failures && can('replay') && checked.length"
-        replay
-        :items="replayItems"
-        @done="checked = []"
-      />
+      <template v-if="failures && can('replay')" #selection>
+        <BatchRunButton replay :items="replayItems" @done="checked = []" />
+      </template>
       <UiButton v-if="!live" :icon="BellRing" @click="operations = true">告警与存储</UiButton>
     </PageHeading>
     <UiTablePanel
@@ -502,7 +499,7 @@ onDeactivated(() => {
 }
 .analysis-path {
   grid-column: 1/-1;
-  background: #f4f7ff;
+  background: var(--subtle);
   display: flex;
   gap: 5px 14px;
   align-items: center;

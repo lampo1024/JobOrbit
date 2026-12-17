@@ -13,6 +13,16 @@ namespace JobOrbit.AdminApi;
 /// </summary>
 internal sealed class SchedulerChangeStream(SchedulerEngine engine, SchedulerAccess access, bool readOnly) : IResult
 {
+    // 游标跟随单条 SSE 连接，避免列表合并、网络重连或切页时丢失快速任务的中间阶段。
+    private long _logCursor = -1;
+
+    private async ValueTask<ExecutionLogWindow?> ReadLogAsync(CancellationToken ct, bool reset = false)
+    {
+        var log = await engine.ReadExecutionLogAsync(reset ? -1 : _logCursor, ct);
+        _logCursor = log.Cursor;
+        return log.Window;
+    }
+
     /// <summary>连接保持期间只等待引擎通知，空闲时发送 SSE 注释以防代理回收连接。</summary>
     /// <param name="httpContext">已通过宿主策略和管理授权的请求。</param>
     /// <returns>客户端断开、权限变化或应用停止时结束的异步任务。</returns>
@@ -38,7 +48,22 @@ internal sealed class SchedulerChangeStream(SchedulerEngine engine, SchedulerAcc
         var minute = clock.GetUtcNow().ToUnixTimeSeconds() / 60;
         try
         {
-            await WriteAsync(response, "retry: 3000\nevent: ready\ndata: " + JsonSerializer.Serialize(new { streamId = subscription.Id }) + "\n\n", ct);
+            // 先订阅再读取基线。读取期间的变更仍会唤醒订阅，已包含在基线中的事件由游标去重。
+            if (!await AdminSecurity.IsCurrentAsync(httpContext, access, readOnly))
+            {
+                await WriteAsync(response, "event: revoked\ndata: {}\n\n", ct);
+                return;
+            }
+            using (SchedulerAccess.Enter(access))
+            {
+                var ready = JsonSerializer.Serialize(new { streamId = subscription.Id, executionLog = await ReadLogAsync(ct) }, json);
+                if (!await AdminSecurity.IsCurrentAsync(httpContext, access, readOnly))
+                {
+                    await WriteAsync(response, "event: revoked\ndata: {}\n\n", ct);
+                    return;
+                }
+                await WriteAsync(response, "retry: 3000\nevent: ready\ndata: " + ready + "\n\n", ct);
+            }
             var tick = heartbeat.WaitForNextTickAsync(ct).AsTask();
             var pending = subscription.ReadAsync(ct);
             while (!ct.IsCancellationRequested)
@@ -53,7 +78,8 @@ internal sealed class SchedulerChangeStream(SchedulerEngine engine, SchedulerAcc
                         : $"event: minute\ndata: {current * 60000}\n\n", ct);
                     minute = current;
                     tick = heartbeat.WaitForNextTickAsync(ct).AsTask();
-                    if (subscription.Analysis == null && subscription.Page?.IsBacklog != true &&
+                    if (httpContext.Features.Get<ISchedulerAccessProvider>() == null &&
+                        subscription.Analysis == null && subscription.Page?.IsBacklog != true &&
                         Volatile.Read(ref subscription.Nodes) == null) continue;
                 }
 
@@ -115,7 +141,7 @@ internal sealed class SchedulerChangeStream(SchedulerEngine engine, SchedulerAcc
     /// <returns>面板可直接应用的增量。</returns>
     private async Task<object?> ProjectAsync(SchedulerChanges.Subscription subscription, SchedulerChanges.Batch batch, object? nodes, CancellationToken ct)
     {
-        if (batch.Reset) return new { reset = true };
+        if (batch.Reset) return new { reset = true, executionLog = await ReadLogAsync(ct, reset: true) };
         var live = batch.Journals.Count == 0 ? [] : await engine.LiveReportsAsync(batch.Journals, ct);
         var reports = live.ToDictionary(x => x.Id);
         var executions = batch.Executions.Values.Select(change =>
@@ -132,7 +158,8 @@ internal sealed class SchedulerChangeStream(SchedulerEngine engine, SchedulerAcc
         {
             var previous = subscription.PreviousAnalysis;
             var summary = (await engine.OverviewAsync(zone, ct)).Analysis;
-            if (previous != null && previous.Id != summary.Id) return new { reset = true };
+            if (previous != null && previous.Id != summary.Id)
+                return new { reset = true, executionLog = await ReadLogAsync(ct, reset: true) };
             if (previous == null || previous.Queue != summary.Queue || summary.Queue.Waiting > 0 ||
                 previous.Costs != summary.Costs || previous.Slow.FromUtc != summary.Slow.FromUtc)
             {
@@ -156,6 +183,8 @@ internal sealed class SchedulerChangeStream(SchedulerEngine engine, SchedulerAcc
             triggers = batch.Triggers.Values.Select(AdminEndpoints.VisibleTrigger),
             workflows = batch.Workflows.Values.Select(SchedulerEngine.PublicFlow),
             executions,
+            executionLog = batch.ExecutionLogResized || batch.Executions.Count + batch.Journals.Count > 0
+                ? await ReadLogAsync(ct, batch.ExecutionLogResized) : null,
             backfills = batch.Executions.Values.Select(e => BackfillItem.From(e.Row)).OfType<BackfillItem>(),
             reports = live.Where(e => !batch.Executions.ContainsKey(e.Id))
                 .Select(e => new { e.Id, e.Version, e.LiveReport }),

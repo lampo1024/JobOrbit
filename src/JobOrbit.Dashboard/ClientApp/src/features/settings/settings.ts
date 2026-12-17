@@ -7,6 +7,7 @@ export interface RuntimeLimits {
   skipOnOverflow: boolean
 }
 interface RuntimePolicy {
+  executionLogCapacity: number
   dispatchEnabled: boolean
   manualRunsEnabled: boolean
   priorityEnabled: boolean
@@ -49,7 +50,7 @@ export const groups = [
   { id: 'dispatch', name: '调度与并发', summary: '控制派发速度与可用并发数' },
   { id: 'guard', name: '执行保护', summary: '限制手动操作和异常积压' },
   { id: 'alert', name: '告警通知', summary: '设置全局阈值，任务级规则优先' },
-  { id: 'engine', name: '引擎参数', summary: '调整调度循环和停机行为' },
+  { id: 'engine', name: '引擎参数', summary: '调整实时日志、调度循环和停机行为' },
 ] as const
 export type Group = (typeof groups)[number]['id']
 type KeysOf<T> = { [K in keyof Values]: Values[K] extends T ? K : never }[keyof Values]
@@ -192,6 +193,16 @@ export const fields: Field[] = [
     max: integer,
     unit: '秒',
     zero: '关闭',
+  },
+  {
+    group: 'engine',
+    kind: 'number',
+    key: 'executionLogCapacity',
+    label: '实时执行日志保留条数',
+    hint: '按单条日志计数，刷新页面可恢复。调低后立即移除最早的日志，节点重启后清空。',
+    min: 1,
+    max: 5000,
+    unit: '条',
   },
   {
     group: 'engine',

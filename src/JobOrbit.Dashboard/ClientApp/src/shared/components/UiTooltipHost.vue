@@ -13,18 +13,24 @@ function close() {
   open.value = false
   anchor.value = undefined
 }
+// HYS 菜单把展开状态放在触发器外层，配色面板则放在按钮本身。
+function expanded(target: HTMLElement) {
+  return target.closest('[aria-expanded="true"][aria-haspopup],button[aria-expanded="true"]')
+}
 function enter(event: Event) {
   if (!(event.target instanceof Element)) return
   const target = event.target.closest<HTMLElement>('[data-es-tooltip]')
-  if (!target?.dataset.esTooltip || target === anchor.value) return
+  if (!target?.dataset.esTooltip || target === anchor.value || expanded(target)) return
   close()
   anchor.value = target
   timer = setTimeout(
     () => {
+      if (!target.isConnected || !target.dataset.esTooltip || expanded(target)) return close()
+      // HYS 聚焦菜单首项时会自动生成与标签相同的提示，只在文字截断时显示。
+      const item = target.querySelector<HTMLElement>('.hys-ui-menu-label')
       if (
-        !target.isConnected ||
-        !target.dataset.esTooltip ||
-        target.getAttribute('aria-expanded') === 'true'
+        item?.textContent?.trim() === target.dataset.esTooltip &&
+        item.scrollWidth <= item.clientWidth
       )
         return close()
       text.value = target.dataset.esTooltip
@@ -63,9 +69,14 @@ onMounted(() => {
       if (change.type === 'attributes' && change.target instanceof Element) adopt(change.target)
       for (const node of change.addedNodes) if (node instanceof Element) scan(node)
     }
-    if (anchor.value && !anchor.value.isConnected) close()
+    // 键盘打开菜单时不会触发 pointerdown，已显示的提示也要及时让出菜单位置。
+    if (anchor.value && (!anchor.value.isConnected || expanded(anchor.value))) close()
   })
-  observer.observe(document.body, { subtree: true, childList: true, attributeFilter: ['title'] })
+  observer.observe(document.body, {
+    subtree: true,
+    childList: true,
+    attributeFilter: ['title', 'aria-expanded'],
+  })
   document.addEventListener('pointerover', enter, true)
   document.addEventListener('pointerout', leave, true)
   document.addEventListener('focusin', enter, true)

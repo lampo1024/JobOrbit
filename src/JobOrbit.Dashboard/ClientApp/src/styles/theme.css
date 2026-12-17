@@ -9,11 +9,28 @@
   --muted: #76849a;
   --line: #e7ebf3;
   --canvas: #f4f6fb;
+  --surface: #fff;
+  --on-primary: #fff;
+  --subtle: #f7f9fe;
+  --track: #eff3fa;
+  --scroll-thumb: #cbd4e5;
+  --empty-icon: #aab8d0;
   --primary: #315ff4;
+  --accent: #7955de;
+  --sky: #169edc;
   --tint: #edf3ff;
   --green: #078967;
   --danger: #da4051;
+  --danger-soft: #fff1f2;
+  --success-soft: #e6f8f1;
+  --warning: #995606;
+  --warning-soft: #fff5df;
+  --violet: #7350bf;
+  --violet-soft: #f1edff;
+  --cyan: #087f98;
+  --cyan-soft: #e0f7fb;
   --gap: 20px;
+  --status-bar-height: 39px;
   --pad: 22px;
   --hys-ui-primary: var(--primary);
   --hys-ui-theme-primary: var(--primary);
@@ -55,7 +72,7 @@ svg.lucide {
   stroke-width: 1.8;
 }
 :focus-visible {
-  outline: 2px solid #5980ff;
+  outline: 2px solid var(--primary);
   outline-offset: 2px;
 }
 .es-page {
@@ -66,9 +83,7 @@ svg.lucide {
 .es-page-head,
 .es-panel-head,
 .es-tools,
-.es-filters,
 .es-row-actions,
-.es-update,
 .es-side-foot,
 .es-live,
 .es-toast,
@@ -100,7 +115,7 @@ svg.lucide {
   padding: 3px 9px;
   font-weight: 500;
   white-space: nowrap;
-  background: #f0f3f8;
+  background: var(--track);
   color: var(--secondary);
 }
 .es-badge,
@@ -118,7 +133,7 @@ svg.lucide {
 .es-live,
 .es-badge--Succeeded,
 .es-badge--Active {
-  background: #e6f8f1;
+  background: var(--success-soft);
   color: var(--green);
 }
 .es-live {
@@ -140,19 +155,19 @@ svg.lucide {
 .es-badge--Interrupted,
 .es-badge--Failed,
 .es-alert {
-  color: #bc3545;
-  background: #fff1f2;
+  color: var(--danger);
+  background: var(--danger-soft);
 }
 .es-badge--Paused,
 .es-badge--Pending,
 .es-badge--RetryWaiting {
-  color: #ad6507;
-  background: #fff5df;
+  color: var(--warning);
+  background: var(--warning-soft);
 }
 .es-panel {
   min-width: 0;
   border: 1px solid var(--line);
-  background: white;
+  background: var(--surface);
   border-radius: 15px;
   box-shadow:
     0 2px 4px #23365c03,
@@ -176,7 +191,7 @@ svg.lucide {
   font-size: 13px;
 }
 .es-empty svg {
-  color: #aab8d0;
+  color: var(--empty-icon);
 }
 .es-toast {
   position: fixed;
@@ -184,7 +199,7 @@ svg.lucide {
   left: 50%;
   transform: translateX(-50%);
   z-index: 1000;
-  background: white;
+  background: var(--surface);
   color: var(--green);
   padding: 12px 20px;
   border-radius: 10px;

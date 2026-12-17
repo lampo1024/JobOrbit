@@ -381,7 +381,8 @@ public sealed class HttpJobTests
         await app.StartAsync();
         var origin = app.Urls.Single();
         using var host = await StartScheduler(origin);
-        var config = host.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>().GetSection("Scheduler:HttpCredentials:sample");
+        var section = type == "Basic" ? "JobOrbit" : "Scheduler";
+        var config = host.Services.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>().GetSection(section + ":HttpCredentials:sample");
         config["JobKey"] = "auth";
         config["Url"] = origin + "/bound";
         config["Method"] = "GET";

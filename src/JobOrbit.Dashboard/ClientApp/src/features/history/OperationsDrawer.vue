@@ -48,16 +48,20 @@ function growth(row: Footprint) {
   const diff = row.bytes + row.indexBytes - old.bytes - old.indexBytes
   return ' · ' + (diff > 0 ? '+' : '') + (diff / 1024).toFixed(1) + ' KiB'
 }
-async function sample() {
-  try {
-    loading.value = true
-    await api('space/baseline', 'POST')
-    await load()
-  } catch (e) {
-    error.value = errorMessage(e)
-  } finally {
-    loading.value = false
-  }
+function sample() {
+  const previous = baseline.value.atUtc
+  confirmAction({
+    title: previous ? '更新空间基线' : '记录空间基线',
+    message: previous
+      ? '将以当前表空间统计覆盖 ' + dateTime(previous) + ' 的基线，后续增量将从本次记录开始计算。'
+      : '将以当前数据和索引大小作为后续空间增量的对比起点。',
+    action: previous ? '覆盖基线' : '记录基线',
+    danger: !!previous,
+    submit: async () => {
+      await api('space/baseline', 'POST')
+      await load()
+    },
+  })
 }
 function toggle(name: string, enabled: boolean) {
   const action = enabled ? '恢复' : '暂停'

@@ -35,7 +35,7 @@ import {
 } from './settings'
 import { useSettings } from './useSettings'
 import { useDashboard } from '../../shared/dashboard'
-const { navigate } = useDashboard()
+const { navigate, confirmDiscard, confirmAction } = useDashboard()
 
 const {
   busy,
@@ -51,7 +51,7 @@ const {
   preview,
   compare,
   apply,
-} = useSettings()
+} = useSettings(() => choose('engine'))
 const historyOpen = ref(false)
 const group = ref<Group>('dispatch')
 const icons = { dispatch: Zap, guard: ShieldCheck, alert: BellRing, engine: SlidersHorizontal }
@@ -73,6 +73,25 @@ function restore(field: Field) {
   if (!draft.value || !defaults.value) return
   Object.assign(draft.value, { [field.key]: defaults.value[field.key] })
 }
+function discardDraft() {
+  confirmDiscard('系统配置', changed.value.length, discard)
+}
+function restoreGroup() {
+  const affected = visible.value.filter((f) => draft.value?.[f.key] !== defaults.value?.[f.key])
+  if (!affected.length) return
+  confirmAction({
+    title: '恢复本组默认值',
+    message:
+      '将把「' +
+      section.value.name +
+      '」中的 ' +
+      affected.length +
+      ' 项参数改为宿主默认值，覆盖这些参数的草稿。保存配置后才会生效。',
+    action: '恢复默认值',
+    standalone: true,
+    submit: async () => affected.forEach(restore),
+  })
+}
 function loadVersion(values: Values) {
   if (changed.value.length || !editable.value) return
   historyOpen.value = false
@@ -90,7 +109,7 @@ function loadVersion(values: Values) {
       <template v-if="settings">
         <UiButton :icon="History" @click="historyOpen = true">配置历史</UiButton>
         <template v-if="editable">
-          <UiButton v-if="changed.length" :icon="Undo2" :disabled="busy" @click="discard">
+          <UiButton v-if="changed.length" :icon="Undo2" :disabled="busy" @click="discardDraft">
             撤销修改
           </UiButton>
           <UiButton
@@ -122,7 +141,7 @@ function loadVersion(values: Values) {
             settings.version
           }}。合并将保留你修改的参数，其余采用最新值。请核对后再保存。
         </span>
-        <UiButton :disabled="busy" @click="discard">丢弃草稿</UiButton>
+        <UiButton :disabled="busy" @click="discardDraft">丢弃草稿</UiButton>
         <UiButton v-if="editable" :disabled="busy" variant="primary" @click="merge">
           合并并对比
         </UiButton>
@@ -196,7 +215,7 @@ function loadVersion(values: Values) {
               v-if="editable && !query"
               variant="text"
               :disabled="busy || visible.every((f) => draft?.[f.key] === defaults?.[f.key])"
-              @click="visible.forEach(restore)"
+              @click="restoreGroup"
             >
               本组恢复默认
             </UiButton>

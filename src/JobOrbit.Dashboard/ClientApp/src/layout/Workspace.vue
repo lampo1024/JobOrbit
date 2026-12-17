@@ -1,39 +1,17 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, type Component } from 'vue'
-import {
-  PanelLeft,
-  RefreshCw,
-  ChevronRight,
-  Menu,
-  Radio,
-  CloudOff,
-  CirclePause,
-  AlertCircle,
-  CircleCheck,
-} from '@lucide/vue'
+import { PanelLeft, ChevronRight, Menu, CirclePause, AlertCircle, CircleCheck } from '@lucide/vue'
 import { useDashboard, type Page } from '../shared/dashboard'
 import UiButton from '../shared/components/UiButton.vue'
 import Sidebar from './Sidebar.vue'
 import BrandMark from './BrandMark.vue'
+import WorkspaceToolbar from './WorkspaceToolbar.vue'
+import ExecutionStatusBar from '../features/history/ExecutionStatusBar.vue'
 defineProps<{ view: Component }>()
-const {
-  page,
-  snapshot,
-  navigate,
-  access,
-  allows,
-  session,
-  readOnly,
-  updated,
-  refresh,
-  refreshingTable,
-  busy,
-  error,
-  notice,
-  connection,
-} = useDashboard()
+const { page, snapshot, navigate, access, allows, session, error, notice } = useDashboard()
 const names: Record<Page, string> = {
   overview: '运行概览',
+  inspection: '调度巡检',
   jobs: '任务管理',
   groups: '任务分组',
   nodes: '节点管理',
@@ -42,6 +20,7 @@ const names: Record<Page, string> = {
   backfills: '补跑管理',
   triggers: '触发器',
   active: '运行中任务',
+  'live-log': '实时日志',
   failures: '失败与死信',
   history: '执行历史',
   workflows: '工作流',
@@ -95,30 +74,7 @@ onUnmounted(() => window.removeEventListener('keydown', closeMobile))
           <ChevronRight :size="14" />
           <strong>{{ names[page] }}</strong>
         </div>
-        <div class="es-tools">
-          <span v-if="readOnly && session" class="es-tag">只读</span>
-          <span v-if="connection === 'live' && updated" class="es-update">
-            <Radio :size="15" class="signal" />
-            实时更新 · {{ updated }}
-          </span>
-          <span
-            v-else-if="connection === 'closed' || connection === 'retrying'"
-            class="connection-warning"
-            role="status"
-          >
-            <CloudOff :size="15" />
-            {{ connection === 'retrying' ? '推送重连中' : '推送已断开' }}
-          </span>
-          <UiButton
-            :icon="RefreshCw"
-            :disabled="busy"
-            :loading="busy && !refreshingTable"
-            label="刷新数据"
-            @click="refresh"
-          >
-            <span>刷新</span>
-          </UiButton>
-        </div>
+        <WorkspaceToolbar />
       </header>
       <div
         v-if="
@@ -162,6 +118,7 @@ onUnmounted(() => window.removeEventListener('keydown', closeMobile))
           </Transition>
         </div>
       </main>
+      <ExecutionStatusBar />
     </div>
     <div v-if="notice" role="status" class="es-toast">
       <CircleCheck :size="17" />
@@ -176,8 +133,8 @@ onUnmounted(() => window.removeEventListener('keydown', closeMobile))
   justify-content: center;
   gap: 8px;
   padding: 6px 14px;
-  color: #935407;
-  background: #fff5df;
+  color: var(--warning);
+  background: var(--warning-soft);
   font-size: 13px;
   line-height: 1.6;
 }
@@ -186,21 +143,5 @@ onUnmounted(() => window.removeEventListener('keydown', closeMobile))
 }
 .policy-status .es-button {
   height: 26px;
-}
-.signal {
-  color: var(--green);
-}
-.connection-warning {
-  color: #ad6507;
-  font-size: 12px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-}
-@media (max-width: 410px) {
-  .connection-warning svg {
-    display: none;
-  }
 }
 </style>

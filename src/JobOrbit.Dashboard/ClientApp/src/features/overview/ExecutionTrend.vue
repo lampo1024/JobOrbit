@@ -112,16 +112,23 @@ function track(e: PointerEvent) {
           :key="stat.label"
           :data-es-tooltip="'tip' in stat ? stat.tip : undefined"
         >
-          <span>{{ stat.label }}</span>
-          <strong>
-            <UiAnimatedNumber :value="stat.value" :precision="stat.precision" />
+          <span>
+            {{ stat.label }}
             <small>ms</small>
+          </span>
+          <strong>
+            <UiAnimatedNumber
+              :value="stat.value"
+              :precision="stat.precision"
+              fixed-precision
+              animate-once
+            />
           </strong>
         </div>
       </div>
       <div class="plot" @pointermove="track" @pointerleave="hover = undefined">
         <div v-for="i in 5" :key="i" class="grid-line" :style="{ bottom: (i - 1) * 25 + '%' }">
-          <span><UiAnimatedNumber :value="scale.base + (i - 1) * scale.step" /></span>
+          <span><UiAnimatedNumber :value="scale.base + (i - 1) * scale.step" animate-once /></span>
         </div>
         <div
           v-if="latency"
@@ -157,9 +164,9 @@ function track(e: PointerEvent) {
               x2="100"
               y2="0"
             >
-              <stop stop-color="#7666ed" />
-              <stop offset=".5" stop-color="#3862f7" />
-              <stop offset="1" stop-color="#169edc" />
+              <stop stop-color="var(--accent)" />
+              <stop offset=".5" stop-color="var(--primary)" />
+              <stop offset="1" stop-color="var(--sky)" />
             </linearGradient>
             <linearGradient
               id="duration-fill"
@@ -169,8 +176,8 @@ function track(e: PointerEvent) {
               x2="0"
               y2="100"
             >
-              <stop stop-color="#437bff" stop-opacity=".29" />
-              <stop offset="1" stop-color="#437bff" stop-opacity=".01" />
+              <stop stop-color="var(--primary)" stop-opacity=".29" />
+              <stop offset="1" stop-color="var(--primary)" stop-opacity=".01" />
             </linearGradient>
           </defs>
           <path
@@ -193,7 +200,7 @@ function track(e: PointerEvent) {
             :d="path"
             pathLength="100"
             fill="none"
-            stroke="#68dbff"
+            stroke="color-mix(in srgb, var(--sky) 50%, var(--surface))"
             stroke-linecap="round"
             vector-effect="non-scaling-stroke"
             stroke-width="2.6"
@@ -246,7 +253,10 @@ function track(e: PointerEvent) {
 }
 .legend {
   margin: 0 var(--pad) 24px;
-  display: flex;
+  /* 三列独立分配宽度，位数变化不挤动相邻指标和分隔线。 */
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  max-width: 440px;
   align-items: center;
   gap: clamp(12px, 4cqi, 36px);
   color: var(--secondary);
@@ -254,7 +264,11 @@ function track(e: PointerEvent) {
 }
 .legend > div {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 3px;
+}
+.legend > div > span {
+  white-space: nowrap;
 }
 .legend strong {
   font-size: 19px;
@@ -279,7 +293,6 @@ function track(e: PointerEvent) {
 }
 @container trend-card (max-width: 430px) {
   .legend {
-    justify-content: space-between;
     gap: 4px;
   }
   .legend strong {
@@ -302,7 +315,7 @@ function track(e: PointerEvent) {
   min-height: 300px;
 }
 .latency .legend > div:first-child strong {
-  color: #7454df;
+  color: var(--accent);
 }
 .caption {
   font-size: 12px;
@@ -326,14 +339,14 @@ function track(e: PointerEvent) {
   width: 60%;
   max-width: 25px;
   border-radius: 4px 4px 0 0;
-  background: linear-gradient(#8366f5, #c2cfff);
+  background: linear-gradient(var(--accent), color-mix(in srgb, var(--accent) 24%, var(--surface)));
   transform-origin: center bottom;
 }
 .bar-slot.selected {
-  background: #785cf10d;
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
 }
 .bar-slot.selected i {
-  background: linear-gradient(#6746df, #9683fa);
+  background: linear-gradient(var(--accent), color-mix(in srgb, var(--accent) 66%, var(--surface)));
 }
 @media (prefers-reduced-motion: no-preference) {
   .bar-slot i {
@@ -380,21 +393,21 @@ function track(e: PointerEvent) {
   position: absolute;
   width: 9px;
   height: 9px;
-  border: 2px solid white;
-  box-shadow: 0 0 0 4px #3974fa24;
+  border: 2px solid var(--surface);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 14%, transparent);
   border-radius: 50%;
   background: var(--primary);
   transform: translate(-50%, -50%);
 }
 .point.newest {
-  background: #169edc;
-  box-shadow: 0 0 0 4px #169edc26;
+  background: var(--sky);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--sky) 15%, transparent);
 }
 .point .ripple {
   position: absolute;
   inset: -5px;
   border-radius: 50%;
-  border: 1.5px solid #169edc;
+  border: 1.5px solid var(--sky);
   opacity: 0;
 }
 .light-trail {

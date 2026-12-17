@@ -7,6 +7,9 @@ namespace JobOrbit;
 internal sealed partial class TriggerCalculator(IEnumerable<ICustomTriggerRule> customRules)
 {
     private readonly Dictionary<string, ICustomTriggerRule> _custom = customRules.ToDictionary(x => x.Key, StringComparer.Ordinal);
+    /// <summary>巡检只查启动时固定的规则索引，不在预览时调用扩展代码。</summary>
+    /// <param name="key">已保存的自定义规则标识。</param><returns>当前部署是否提供此规则。</returns>
+    internal bool HasCustomRule(string key) => _custom.ContainsKey(key);
     // 按触发器保存解析结果；配置修改时覆盖，不因历史配置不断增长。
     private readonly Dictionary<Guid, (TriggerDefinition Definition, CronExpression Cron, TimeZoneInfo Zone)> _cron = new();
 

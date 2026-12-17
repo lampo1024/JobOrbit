@@ -11,7 +11,7 @@ import {
 } from './settings'
 
 /** 编辑基线与服务器最新配置分离，跨页面切换、刷新和并发推送都不会覆盖未保存的输入。 */
-export function useSettings() {
+export function useSettings(openLogSettings: () => void) {
   const settings = shallowRef<RuntimeSettings>()
   const draft = ref<Values>()
   const base = shallowRef<{ version: number; values: Values }>()
@@ -38,9 +38,10 @@ export function useSettings() {
     reset: boolean
     applied?: boolean
   }>()
-  const { busy, can, access } = usePage(async () =>
-    accept(await api<RuntimeSettings>('settings'), 'read'),
-  )
+  const { busy, can, access } = usePage(async (target) => {
+    if (target?.logSettings) openLogSettings()
+    accept(await api<RuntimeSettings>('settings'), 'read')
+  })
   const editable = computed(
     () => !!settings.value?.canPersist && access.value?.global === true && can('admin'),
   )

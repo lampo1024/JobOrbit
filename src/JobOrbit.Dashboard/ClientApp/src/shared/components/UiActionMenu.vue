@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { ref, onDeactivated, watch } from 'vue'
+import { onDeactivated, watch } from 'vue'
 import { HysContextMenu, type HysContextMenuItem } from 'hys-ui'
 import { Ellipsis } from '@lucide/vue'
 import UiButton from './UiButton.vue'
 
 const props = defineProps<{ items: HysContextMenuItem[]; label: string; disabled?: boolean }>()
 const emit = defineEmits<{ select: [key: string] }>()
-const open = ref(false)
+const open = defineModel<boolean>('open', { default: false })
 // 表格所在页面会被缓存，切页或刷新时关闭挂载到 body 的浮层。
 onDeactivated(() => (open.value = false))
 watch(
@@ -35,15 +35,17 @@ function select(value: string | number) {
     loop-navigation
     @select="select"
   >
-    <UiButton
-      variant="quiet"
-      class="more"
-      :icon="Ellipsis"
-      label="更多操作"
-      :disabled="disabled"
-      :aria-expanded="open"
-      aria-haspopup="menu"
-    />
+    <slot>
+      <UiButton
+        variant="quiet"
+        class="more"
+        :icon="Ellipsis"
+        label="更多操作"
+        :disabled="disabled"
+        :aria-expanded="open"
+        aria-haspopup="menu"
+      />
+    </slot>
   </HysContextMenu>
 </template>
 <style scoped>

@@ -42,6 +42,117 @@ public sealed partial class ConfigurationAndDashboardTests
 
     private const string ChangesPath = "/ops/scheduler/api/changes";
 
+    /// <summary>缩容、扩容和恢复默认值都要主动更新已连接的浏览器，扩容不能找回已经淘汰的消息。</summary>
+    /// <returns>检查原连接和新连接，覆盖没有新任务时的配置推送。</returns>
+    [Fact]
+    public async Task LiveExecutionLogResizesOnlineWithoutResurrectingEntries()
+    {
+        await using var app = await Start(false);
+        var engine = app.Services.GetRequiredService<SchedulerEngine>();
+        var job = await engine.RegisterAsync(new("compact", "noop"));
+        var id = await engine.TriggerNowAsync(job.Id);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while ((await engine.GetExecutionAsync(id, timeout.Token))?.Status != ExecutionStatus.Succeeded)
+            await Task.Delay(10, timeout.Token);
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "yes");
+        using var response = await client.GetAsync(ChangesPath, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var stream = new StreamReader(await response.Content.ReadAsStreamAsync());
+        var initial = JsonSerializer.Deserialize<JsonElement>((await ReadEventAsync(stream, timeout.Token)).Data);
+        Assert.Equal(3, initial.GetProperty("executionLog").GetProperty("entries").GetArrayLength());
+        var settings = await engine.SettingsAsync();
+        foreach (var invalid in new[] { 0, 5001 })
+            await Assert.ThrowsAsync<SchedulerValidationException>(() => engine.ChangeSettingsAsync(
+                new(settings.Version, settings.Effective) { Policy = settings.Policy with { ExecutionLogCapacity = invalid } }));
+        foreach (var capacity in new[] { 2, 5, 300 })
+        {
+            settings = await engine.ChangeSettingsAsync(capacity == 300 ? new(settings.Version, Reset: true) :
+                new(settings.Version, settings.Effective) { Policy = settings.Policy with { ExecutionLogCapacity = capacity } });
+            var delta = JsonSerializer.Deserialize<JsonElement>((await ReadEventAsync(stream, timeout.Token)).Data);
+            var window = delta.GetProperty("executionLog");
+            Assert.Equal(capacity, window.GetProperty("capacity").GetInt32());
+            Assert.True(window.GetProperty("replace").GetBoolean());
+            Assert.Equal(["Running", "Succeeded"], window.GetProperty("entries").EnumerateArray().Select(e => e.GetProperty("phase").GetString()));
+        }
+        using var next = await client.GetAsync(ChangesPath, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var reader = new StreamReader(await next.Content.ReadAsStreamAsync());
+        var ready = JsonSerializer.Deserialize<JsonElement>((await ReadEventAsync(reader, timeout.Token)).Data);
+        Assert.Equal(2, ready.GetProperty("executionLog").GetProperty("entries").GetArrayLength());
+    }
+
+    /// <summary>让第一次尝试停在处理器内，确认管理流在任务完成之前就能看到进度。第二次同步返回。</summary>
+    private sealed class RetryProbe : IJobExecutionMiddleware
+    {
+        internal readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>仅阻塞指定任务，其他组的任务用于验证权限隔离。</summary>
+        /// <param name="context">待测尝试。</param><param name="next">真正的处理器。</param>
+        /// <param name="cancellationToken">宿主停止时取消等待。</param><returns>中间件调用。</returns>
+        public async ValueTask InvokeAsync(JobExecutionContext context, JobExecutionDelegate next, CancellationToken cancellationToken)
+        {
+            if (context.JobKey == "invoice" && context.Attempt == 1)
+            {
+                await Release.Task.WaitAsync(cancellationToken);
+                throw new InvalidOperationException("private-exception");
+            }
+            await next(context, cancellationToken);
+        }
+    }
+
+    /// <summary>验证实时尝试不会被列表合并吞掉，且重连基线、分组和耗时与实际执行记录相符。</summary>
+    /// <returns>穿过管理端授权和 SSE 序列化的集成测试。</returns>
+    [Fact]
+    public async Task LiveExecutionLogReportsEachAttemptAndRestoresOnlyVisibleEvents()
+    {
+        var probe = new RetryProbe();
+        await using var app = await Start(true, configure: services => services.AddSingleton<IJobExecutionMiddleware>(probe));
+        var engine = app.Services.GetRequiredService<SchedulerEngine>();
+        var hidden = await engine.RegisterAsync(new("hidden", "noop", Group: "west"));
+        await engine.TriggerNowAsync(hidden.Id);
+        var job = await engine.RegisterAsync(new("invoice", "noop", "开票", "east", "{\"data\":\"secret-input\"}",
+            Retry: new(2, 1, 1, 0)));
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "yes");
+        client.DefaultRequestHeaders.Add("X-Test-Group", "east");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var response = await client.GetAsync(ChangesPath, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var stream = new StreamReader(await response.Content.ReadAsStreamAsync());
+        var initial = JsonSerializer.Deserialize<JsonElement>((await ReadEventAsync(stream, timeout.Token)).Data);
+        Assert.Empty(initial.GetProperty("executionLog").GetProperty("entries").EnumerateArray());
+        var id = await engine.TriggerNowAsync(job.Id);
+        var events = new List<JsonElement>();
+        while (events.Count < 6)
+        {
+            var frame = JsonSerializer.Deserialize<JsonElement>((await ReadEventAsync(stream, timeout.Token)).Data);
+            if (frame.TryGetProperty("executionLog", out var log) && log.ValueKind == JsonValueKind.Object)
+                events.AddRange(log.GetProperty("entries").EnumerateArray());
+            if (!probe.Release.Task.IsCompleted && events.Count >= 2)
+            {
+                Assert.Equal(ExecutionStatus.Running, (await engine.GetExecutionAsync(id))!.Status);
+                probe.Release.SetResult();
+            }
+        }
+        Assert.Equal(["Started", "Running", "Failed", "Started", "Running", "Succeeded"],
+            events.Select(row => row.GetProperty("phase").GetString()));
+        Assert.Equal([1, 1, 1, 2, 2, 2], events.Select(row => row.GetProperty("attempt").GetInt32()));
+        Assert.True(events[2].GetProperty("willRetry").GetBoolean());
+        var attempts = (await engine.GetExecutionAsync(id))!.Attempts;
+        foreach (var attempt in attempts)
+            Assert.Equal((long)(attempt.FinishedAtUtc - attempt.StartedAtUtc).TotalMilliseconds,
+                events[attempt.Number * 3 - 1].GetProperty("durationMs").GetInt64());
+        Assert.All(events, row =>
+        {
+            Assert.Equal("开票", row.GetProperty("jobName").GetString());
+            Assert.Equal(id, row.GetProperty("executionId").GetGuid());
+            Assert.DoesNotContain("secret-input", row.GetRawText());
+            Assert.DoesNotContain("private-exception", row.GetRawText());
+        });
+        using var next = await client.GetAsync(ChangesPath, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var reader = new StreamReader(await next.Content.ReadAsStreamAsync());
+        var ready = JsonSerializer.Deserialize<JsonElement>((await ReadEventAsync(reader, timeout.Token)).Data);
+        Assert.Equal(events.Select(x => x.GetRawText()), ready.GetProperty("executionLog").GetProperty("entries").EnumerateArray().Select(x => x.GetRawText()));
+    }
+
     /// <summary>读取一个完整 SSE 事件，忽略协议级重试提示和空闲心跳。</summary>
     /// <param name="reader">当前连接。</param><param name="ct">测试超时。</param>
     /// <returns>事件名称和 JSON 数据。</returns>

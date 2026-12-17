@@ -7,5 +7,12 @@ internal sealed class HistoryRetentionService(SchedulerEngine engine) : Backgrou
 {
     /// <summary>在调度器初始化后恢复已保存的清理计划。</summary>
     /// <param name="stoppingToken">宿主停止令牌。</param><returns>直到停机才结束的维护任务。</returns>
-    protected override Task ExecuteAsync(CancellationToken stoppingToken) => engine.RunRetentionAsync(stoppingToken);
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try { await engine.RunRetentionAsync(stoppingToken); }
+        catch (Exception) when (engine.Initialization?.Latest.State == "failed")
+        {
+            // 引擎已记录恢复错误。保留管理页面供管理员查看失败阶段。
+        }
+    }
 }

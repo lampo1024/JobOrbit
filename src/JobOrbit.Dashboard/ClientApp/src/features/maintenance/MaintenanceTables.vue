@@ -233,14 +233,14 @@ const tables = computed(() =>
 }
 .management,
 .workflows {
-  color: #7958c7;
-  background: #f1edff;
+  color: var(--violet);
+  background: var(--violet-soft);
 }
 .archive,
 .owner,
 .standby {
-  color: #098966;
-  background: #e4f8f0;
+  color: var(--green);
+  background: var(--success-soft);
 }
 .es-identity strong {
   font-size: 14px;
@@ -265,7 +265,7 @@ const tables = computed(() =>
   display: block;
   height: 4px;
   border-radius: 4px;
-  background: #edf1f8;
+  background: var(--track);
 }
 .bar span {
   background: #7394ff;

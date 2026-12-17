@@ -24,7 +24,7 @@ export interface EventRow {
     muted: boolean
   }
 }
-const { jobs, can } = useDashboard()
+const { jobs, can, confirmAction, connection } = useDashboard()
 const target = ref(''),
   status = ref(''),
   keyword = ref(''),
@@ -47,11 +47,27 @@ function resetFilters() {
   dates.value = null
   search()
 }
-async function load(ack?: string) {
+function acknowledge(id: string, alert: EventRow['alert']) {
+  confirmAction({
+    title: '确认告警',
+    message:
+      '将任务「' +
+      alert.jobKey +
+      '」在 ' +
+      dateTime(alert.atUtc) +
+      ' 的告警标记为已确认。此操作会留下确认记录，不会重新执行任务。',
+    action: '标记为已确认',
+    submit: async () => {
+      await api('alerts/' + id + '/acknowledge', 'POST')
+      // 在线时由增量事件移除或更新对应行，断线时才补读抽屉中的告警列表。
+      if (connection.value !== 'live') await load()
+    },
+  })
+}
+async function load() {
   busy.value = true
   error.value = ''
   try {
-    if (ack) await api('alerts/' + ack + '/acknowledge', 'POST')
     const p = new URLSearchParams()
     if (target.value) p.set('jobId', target.value)
     if (status.value) p.set('acknowledged', status.value)
@@ -134,7 +150,7 @@ onMounted(() => load())
         v-if="can('edit') && !acknowledged"
         variant="text"
         :disabled="busy"
-        @click="load(id)"
+        @click="acknowledge(id, alert)"
       >
         确认告警
       </UiButton>

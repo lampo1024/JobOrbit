@@ -17,6 +17,7 @@ import UiCheck from '../../shared/components/UiCheck.vue'
 import UiTable from '../../shared/components/UiTable.vue'
 import UiTablePanel from '../../shared/components/UiTablePanel.vue'
 import StatusBadge from '../../shared/components/StatusBadge.vue'
+import { defaultGroup, groupLabel, groupOption } from './groupLabels'
 
 type Directory = NonNullable<DashboardChange['groups']>
 type Group = { id: string; members: Job[]; managed: boolean }
@@ -49,6 +50,7 @@ const rows = computed(() =>
     return (
       (!filter.value || (filter.value === 'empty' ? !g.members.length : g.members.length)) &&
       (g.id.toLowerCase().includes(q) ||
+        groupLabel(g.id).toLowerCase().includes(q) ||
         g.members.some(({ definition: d }) =>
           [d.name, d.key, d.owner].some((v) => v?.toLowerCase().includes(q)),
         ))
@@ -71,9 +73,7 @@ const target = ref(''),
   selected = ref<string[]>([]),
   memberQuery = ref('')
 const destinations = computed(() =>
-  groups.value
-    .filter((g) => g.id !== editing.value?.group?.id)
-    .map((g) => ({ label: g.id, value: g.id })),
+  groups.value.filter((g) => g.id !== editing.value?.group?.id).map((g) => groupOption(g.id)),
 )
 const members = computed(
   () =>
@@ -86,7 +86,8 @@ const members = computed(
 function edit(action: 'create' | 'rename' | 'move', group?: Group) {
   // 保留打开时的成员版本，服务端据此检测并发修改。
   editing.value = { action, group, version: directory.value.version }
-  target.value = action === 'rename' ? group!.id : ''
+  // 默认组的中文名只作提示，防止原样提交后意外改成另一个分组。
+  target.value = action === 'rename' && group && group.id !== defaultGroup ? group.id : ''
   selected.value = []
   memberQuery.value = ''
 }
@@ -122,9 +123,9 @@ function move() {
       '确认将 ' +
       members.length +
       ' 个任务从「' +
-      group!.id +
+      groupLabel(group!.id) +
       '」移入「' +
-      destination +
+      groupLabel(destination) +
       '」？新执行将按目标组权限和配额调度。',
     action: '确认移入',
     submit: async () => {
@@ -143,7 +144,7 @@ function remove(group: Group) {
   const version = directory.value.version
   confirmAction({
     title: '移除空分组',
-    message: '确认移除「' + group.id + '」？回收站中的任务和历史记录仍然保留。',
+    message: '确认移除「' + groupLabel(group.id) + '」？回收站中的任务和历史记录仍然保留。',
     action: '移除',
     danger: true,
     submit: () => api('groups', 'POST', { action: 'remove', version, name: group.id }),
@@ -186,7 +187,7 @@ function remove(group: Group) {
         <template #name="{ row }">
           <div class="group">
             <Folder :size="17" />
-            <strong>{{ row.id }}</strong>
+            <strong>{{ groupLabel(row.id) }}</strong>
             <span v-if="row.managed" class="es-tag">宿主配额</span>
           </div>
         </template>
@@ -234,7 +235,7 @@ function remove(group: Group) {
         <UiInput
           v-model="target"
           label="分组名称"
-          placeholder="输入唯一的分组名称"
+          :placeholder="editing.group ? groupLabel(editing.group.id) : '输入唯一的分组名称'"
           :max-length="100"
         />
       </UiField>
@@ -245,7 +246,7 @@ function remove(group: Group) {
     </UiDialog>
     <UiDrawer
       v-if="editing?.action === 'move'"
-      :title="'分组成员 · ' + editing.group!.id"
+      :title="'分组成员 · ' + groupLabel(editing.group!.id)"
       :width="620"
       @close="editing = undefined"
     >

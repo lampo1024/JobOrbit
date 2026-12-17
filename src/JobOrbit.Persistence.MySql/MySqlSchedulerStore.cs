@@ -6,7 +6,7 @@ namespace JobOrbit.Persistence.MySql;
 
 /// <summary>独占连接 + MySQL advisory lock，防止同一数据库被两个正常调度器同时启动。
 /// 写入前验证会话与递增令牌，连接丢失时停止，不在旧进程中重连。仅在启动时根据 SchemaMode 执行迁移。</summary>
-public sealed partial class MySqlSchedulerStore(string connectionString, MySqlSchemaOptions? schemaOptions = null) : ISchedulerStore, IWorkflowStore, ISchedulerOwnership
+public sealed partial class MySqlSchedulerStore(string connectionString, MySqlSchemaOptions? schemaOptions = null) : ISchedulerStore, IWorkflowStore, ISchedulerOwnership, IInitializingStore
 {
     /// <inheritdoc/>
     public async Task<WorkflowRecord?> FindWorkflowAsync(Guid id, CancellationToken ct)
@@ -21,17 +21,29 @@ public sealed partial class MySqlSchedulerStore(string connectionString, MySqlSc
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.General);
     private MySqlConnection Connection => _connection ?? throw new InvalidOperationException("Store not open.");
 
-    public async Task<StoreSnapshot> OpenAsync(CancellationToken ct)
+    /// <inheritdoc/>
+    public Task<StoreSnapshot> OpenAsync(CancellationToken ct) => OpenCoreAsync(null, ct);
+
+    /// <inheritdoc/>
+    Task<StoreSnapshot> IInitializingStore.OpenAsync(SchedulerInitialization progress, CancellationToken ct) =>
+        OpenCoreAsync(progress, ct);
+
+    // 进度通道不参与锁和迁移逻辑，独立 Worker 和带控制台的宿主走相同的事务路径。
+    private async Task<StoreSnapshot> OpenCoreAsync(SchedulerInitialization? progress, CancellationToken ct)
     {
         if (_connection is not null) throw new InvalidOperationException("Store already open.");
         var options = schemaOptions ?? new MySqlSchemaOptions();
         options.Validate();
+        progress?.Report(8, "连接 MySQL 并获取调度独占锁");
         var connection = await MySqlSession.OpenOwnedAsync(connectionString, ct, options.WaitForOwner ? options.NodeName : null);
         _connection = connection;
         try
         {
-            await MySqlSchemaManager.EnsureAsync(connection, options, ct);
+            progress?.Report(15, "已连接 MySQL，检查服务器版本和迁移记录");
+            await MySqlSchemaManager.EnsureAsync(connection, options, ct, progress);
+            progress?.Report(68, "表结构校验通过，获取节点所有权");
             await ClaimAsync(options, ct);
+            progress?.Report(72, "加载已有任务、触发器和执行快照");
             SavedConsole = (await ReadAsync<ConsoleState>("SELECT document FROM es_console WHERE slot=1", null, ct))
                 .SingleOrDefault() ?? ConsoleState.Empty;
             var jobs = await ReadAsync<JobRecord>("SELECT document FROM es_jobs", null, ct);

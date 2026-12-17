@@ -3,11 +3,11 @@ import { HysModal, provideHysConfig } from 'hys-ui'
 import UiButton from './UiButton.vue'
 import { useDashboard } from '../dashboard'
 import { errorMessage } from '../display'
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 provideHysConfig({ motion: 'full' })
-const { busy, save } = useDashboard()
 const props = defineProps<{
   title: string
+  standalone?: boolean
   resetOn?: number
   action?: string
   danger?: boolean
@@ -16,6 +16,10 @@ const props = defineProps<{
   compact?: boolean
   submit: () => Promise<unknown>
 }>()
+// 账号操作和本地草稿独立于调度写权限，也不应触发列表刷新或“保存成功”提示。
+const dashboard = props.standalone ? undefined : useDashboard()
+const submitting = ref(false)
+const busy = computed(() => submitting.value || dashboard?.busy.value === true)
 // 仅对多字段弹窗收紧上下留白，保留表单控件尺寸与固定操作栏。
 const compactStyle = {
   headerStyle: { padding: '12px clamp(14px, 3vw, 22px)' },
@@ -31,14 +35,22 @@ watch(
   () => (validation.value = ''),
 )
 async function confirm() {
-  if (props.confirmDisabled) return
+  if (!visible.value || props.confirmDisabled || busy.value) return
   validation.value = ''
+  submitting.value = true
   try {
-    await save(props.submit, () => (visible.value = false))
+    if (dashboard) await dashboard.save(props.submit, () => (visible.value = false))
+    else {
+      await props.submit()
+      visible.value = false
+    }
   } catch (e) {
     validation.value = errorMessage(e)
+  } finally {
+    submitting.value = false
   }
 }
+defineExpose({ confirm })
 </script>
 <template>
   <HysModal

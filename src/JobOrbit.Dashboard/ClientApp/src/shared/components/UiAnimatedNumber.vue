@@ -6,6 +6,8 @@ const props = withDefaults(
     precision?: number
     suffix?: string
     duration?: number
+    animateOnce?: boolean
+    fixedPrecision?: boolean
   }>(),
   { precision: 0, suffix: '', duration: 480 },
 )
@@ -16,6 +18,13 @@ const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
 let frame = 0
 let accent: Animation | undefined
 
+// 固定精度的读数保留末尾的零，避免整数和小数交替时小数位反复消失。
+function format(value?: number | null) {
+  if (value == null) return '—'
+  const text = value.toFixed(props.precision)
+  return (props.fixedPrecision ? text : Number(text)) + props.suffix
+}
+
 // 缓存页和减少动态效果模式直接呈现最终读数，避免后台保留逐帧回调。
 function finish() {
   cancelAnimationFrame(frame)
@@ -24,10 +33,12 @@ function finish() {
 }
 watch(
   () => props.value,
-  (target) => {
+  (target, previous) => {
     const from = displayed.value ?? 0
     if (
       target == null ||
+      // 高频趋势只在首个有效样本入场时补间，推送时一次提交最终读数。
+      (props.animateOnce && previous != null) ||
       from === target ||
       reduced.matches ||
       document.hidden ||
@@ -65,12 +76,8 @@ onBeforeUnmount(() => {
 })
 </script>
 <template>
-  <span
-    ref="element"
-    class="animated-number"
-    :aria-label="value == null ? '—' : Number(value.toFixed(precision)) + suffix"
-  >
-    {{ displayed == null ? '—' : Number(displayed.toFixed(precision)) + suffix }}
+  <span ref="element" class="animated-number" :aria-label="format(value)">
+    {{ format(displayed) }}
   </span>
 </template>
 <style scoped>

@@ -159,7 +159,7 @@ function cost(jobId: string) {
   white-space: normal;
 }
 .rank-action.es-button:hover {
-  background: #f5f8ff;
+  background: var(--tint);
 }
 .rank-action :deep(.hys-ui-btn-content) {
   width: 100%;
@@ -190,8 +190,8 @@ function cost(jobId: string) {
   color: var(--primary);
 }
 .causes .rank-action:nth-child(-n + 3) .index {
-  background: #fff1ed;
-  color: #d45342;
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 .row-data {
   display: grid;
@@ -220,11 +220,11 @@ function cost(jobId: string) {
   white-space: nowrap;
 }
 .causes .topline b {
-  color: #cc5147;
+  color: var(--danger);
 }
 .track {
   height: 6px;
-  background: #eff3fa;
+  background: var(--track);
   border-radius: 6px;
   overflow: hidden;
 }
@@ -233,7 +233,7 @@ function cost(jobId: string) {
   height: 100%;
   border-radius: inherit;
   transform-origin: left;
-  background: linear-gradient(95deg, #5476fa, #56b8fd);
+  background: linear-gradient(95deg, var(--primary), var(--sky));
 }
 .causes .track i {
   background: linear-gradient(95deg, #fa7167, #ffb579);
@@ -266,8 +266,8 @@ function cost(jobId: string) {
   place-items: center;
   height: 50px;
   width: 50px;
-  background: #e6f9f4;
-  color: #12ad8f;
+  background: var(--success-soft);
+  color: var(--green);
   border-radius: 50%;
   margin-bottom: 8px;
 }

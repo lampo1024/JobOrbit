@@ -133,7 +133,7 @@ const bars = computed(() =>
   border-radius: 7px;
 }
 .switcher .es-button[aria-pressed='true'] {
-  background: white;
+  background: var(--surface);
   color: var(--primary);
   font-weight: 600;
   box-shadow: 0 1px 5px #35496c1c;
@@ -208,12 +208,18 @@ const bars = computed(() =>
   width: 65%;
   max-width: 27px;
   border-radius: 4px 4px 0 0;
-  background: linear-gradient(#439cfb, #b7d9ff);
+  background: linear-gradient(
+    color-mix(in srgb, var(--primary) 76%, var(--sky)),
+    color-mix(in srgb, var(--sky) 27%, var(--surface))
+  );
   transform-origin: bottom;
 }
 .column:last-child i,
 .column:hover i {
-  background: linear-gradient(#315ff4, #7996f9);
+  background: linear-gradient(
+    var(--primary),
+    color-mix(in srgb, var(--primary) 72%, var(--surface))
+  );
 }
 .column:hover {
   background: var(--tint);

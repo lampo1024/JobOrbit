@@ -1,10 +1,12 @@
 /** 路由只包含可收藏的页面，不把表单内容、查询关键词或写入意图写入浏览历史。 */
 export const pages = [
   'overview',
+  'inspection',
   'jobs',
   'groups',
   'triggers',
   'active',
+  'live-log',
   'failures',
   'workflows',
   'history',

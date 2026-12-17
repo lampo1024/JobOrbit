@@ -26,7 +26,9 @@ internal sealed record HttpRequestPolicy(string? Credential, string? AuthType, i
     internal Action Prepare(HttpRequestMessage request, IConfiguration? configuration, string jobKey)
     {
         if (Credential == null) return static () => { };
-        var config = configuration?.GetSection("Scheduler:HttpCredentials:" + Credential);
+        // 只在当前调度配置的专用凭据区解析别名，管理员初始密码等其他区段不能作为凭据来源。
+        var section = configuration?.GetSection("JobOrbit").Exists() == true ? "JobOrbit" : "Scheduler";
+        var config = configuration?.GetSection(section + ":HttpCredentials:" + Credential);
         var uri = request.RequestUri!;
         var secret = config?["Value"];
         if (config == null || string.IsNullOrWhiteSpace(secret) || config["Type"] != AuthType ||

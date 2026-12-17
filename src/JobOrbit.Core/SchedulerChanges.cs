@@ -45,6 +45,7 @@ internal sealed class SchedulerChanges
         internal readonly Dictionary<Guid, WorkflowRecord> Workflows = [];
         internal readonly List<ManagementEntry> Entries = [];
         internal RuntimeSettings? Settings;
+        internal bool ExecutionLogResized;
         internal MaintenanceStatus? Maintenance;
         internal MaintenanceProgress? MaintenanceProgress;
         internal OperationsPolicy? Operations;

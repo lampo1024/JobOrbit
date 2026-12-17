@@ -42,11 +42,12 @@ function submit() {
 <template>
   <UiButton
     variant="primary"
+    :label="label"
     :icon="replay ? RotateCcw : Play"
     :disabled="busy || !items.length"
     @click="submit"
   >
-    {{ label }}
+    <span class="action-text">{{ label }}</span>
   </UiButton>
   <UiDrawer v-if="report.length" :title="label + '结果'" @close="report = []">
     <strong>

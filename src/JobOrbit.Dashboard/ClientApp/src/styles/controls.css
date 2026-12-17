@@ -7,9 +7,9 @@
   gap: 7px;
   font-weight: 500;
   border-radius: 8px;
-  border: 1px solid #dce2ed;
-  color: #36455f;
-  background: #fff;
+  border: 1px solid var(--hys-ui-border);
+  color: var(--secondary);
+  background: var(--surface);
   height: 36px;
   min-width: 0;
   padding: 0 14px;
@@ -18,8 +18,8 @@
 }
 .es-button.hys-ui-btn:not(:disabled):hover {
   color: var(--primary);
-  border-color: #aec4ff;
-  background: #f7faff;
+  border-color: color-mix(in srgb, var(--primary) 40%, var(--surface));
+  background: color-mix(in srgb, var(--primary) 4%, var(--surface));
 }
 .es-button.hys-ui-btn:disabled {
   cursor: not-allowed;
@@ -28,19 +28,19 @@
 .es-button.es-button--primary,
 .es-button.es-button--destructive {
   background: var(--primary);
-  color: white;
+  color: var(--on-primary);
   border-color: transparent;
-  box-shadow: 0 2px 5px #315ff429;
+  box-shadow: 0 2px 5px color-mix(in srgb, var(--primary) 16%, transparent);
 }
 .es-button.es-button--primary:not(:disabled):hover {
-  background: #234fd9;
-  color: white;
+  background: color-mix(in srgb, var(--primary) 86%, black);
+  color: var(--on-primary);
   border-color: transparent;
 }
 .es-button.es-button--destructive,
 .es-button.es-button--destructive:not(:disabled):hover {
   background: var(--danger);
-  color: white;
+  color: var(--on-primary);
 }
 .es-button:is(.es-button--quiet, .es-button--text, .es-button--danger) {
   border-color: transparent;
@@ -62,8 +62,8 @@
   color: var(--danger);
 }
 .es-button.es-button--danger:not(:disabled):hover {
-  color: #bc2635;
-  background: #fff1f2;
+  color: var(--danger);
+  background: var(--danger-soft);
 }
 .es-button.es-icon-only {
   padding: 0;
@@ -81,13 +81,6 @@
 .es-row-actions .es-button {
   padding: 0 4px;
   font-size: 13px;
-}
-.es-filters {
-  padding: 0 var(--pad) 20px;
-  flex-wrap: wrap;
-  gap: 12px;
-  font-size: 13px;
-  color: var(--secondary);
 }
 .es-input,
 .es-select,
@@ -123,7 +116,7 @@
   grid-template-columns: minmax(0, 1fr);
 }
 .es-field > span {
-  color: #3f4d68;
+  color: var(--secondary);
   font-weight: 500;
 }
 .es-field b {
@@ -161,8 +154,8 @@
   box-shadow: none;
   font-size: 13px;
   overflow: hidden;
-  color: #40506a;
-  background: white;
+  color: var(--secondary);
+  background: var(--surface);
 }
 .es-table.hys-ui-table table {
   width: 100%;
@@ -173,21 +166,25 @@
 .es-table.hys-ui-table td {
   padding: 12px;
   border: 0;
-  border-bottom: 1px solid #edf0f6;
+  border-bottom: 1px solid var(--line);
   line-height: 1.5;
   font-weight: 400;
   font-size: 13px;
   text-align: left;
-  color: #46546a;
+  color: var(--secondary);
   white-space: nowrap;
+}
+/* 勾选时复选框会插入对勾图标，居中对齐可避免图标改变行内基线。 */
+.es-table .hys-ui-check-label {
+  vertical-align: middle;
 }
 .es-table .hys-ui-table-cell-text {
   white-space: normal;
   overflow-wrap: anywhere;
 }
 .es-table.hys-ui-table th {
-  background: #f7f9fc;
-  color: #63728a;
+  background: color-mix(in srgb, var(--primary) 3%, var(--surface));
+  color: var(--muted);
   font-size: 12px;
   font-weight: 500;
 }
@@ -201,7 +198,7 @@
   border-bottom: 0;
 }
 .es-table.hys-ui-table tbody tr:hover td {
-  background: #f8faff;
+  background: color-mix(in srgb, var(--primary) 5%, var(--surface));
 }
 .es-table.hys-ui-table .hys-ui-table-row-current td {
   background: var(--tint);
@@ -209,7 +206,7 @@
 .es-table .hys-ui-table-viewport,
 .es-table .hys-ui-table-scroll {
   scrollbar-width: thin;
-  scrollbar-color: #cbd4e5 transparent;
+  scrollbar-color: var(--scroll-thumb) transparent;
 }
 .es-table .hys-ui-table-pagination {
   padding: 16px var(--pad);

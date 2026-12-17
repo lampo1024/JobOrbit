@@ -1,6 +1,7 @@
 import { onBeforeUnmount, ref, shallowRef } from 'vue'
 
 import { setStreamId } from './api'
+import { applyExecutionLog, type ExecutionLogWindow } from '../features/history/executionLog'
 import type { MaintenanceProgress } from '../features/maintenance/maintenance'
 import type { AttemptReport, EnumValue, Execution, Job, Snapshot, Trigger } from './models'
 import type { AnalysisSummary } from '../features/overview/analysis'
@@ -93,11 +94,13 @@ export function compact(row: Execution): Execution {
 export function useLiveUpdates() {
   const connection = ref<'connecting' | 'live' | 'retrying' | 'closed' | 'revoked'>('connecting')
   const serverMinute = ref(0)
+  const executionLog = shallowRef<ExecutionLogWindow>({ capacity: 0, entries: [] })
   // 手动清理的 HTTP 请求持续到整轮结束，独立进度不能被表格的写入等待队列阻塞。
   const maintenanceProgress = shallowRef<MaintenanceProgress>()
   const change = shallowRef<DashboardChange | { sync: true }>()
   let source: EventSource | undefined
   let started = false
+  let rotating = false
 
   function close() {
     setStreamId('')
@@ -105,7 +108,7 @@ export function useLiveUpdates() {
     source = undefined
   }
   function start() {
-    if (source || connection.value === 'revoked') return
+    if (rotating || source || connection.value === 'revoked') return
     if (!window.EventSource) {
       connection.value = 'closed'
       return
@@ -115,7 +118,9 @@ export function useLiveUpdates() {
     const stream = new EventSource(new URL('api/changes', document.baseURI))
     source = stream
     stream.addEventListener('ready', (event) => {
-      setStreamId(JSON.parse(event.data).streamId)
+      const ready = JSON.parse(event.data)
+      setStreamId(ready.streamId)
+      executionLog.value = ready.executionLog ?? { capacity: 0, entries: [] }
       connection.value = 'live'
       // 不依赖服务端长期保留消息，首次连接也能补齐首屏查询和订阅建立之间的变化。
       change.value = { sync: true }
@@ -127,17 +132,25 @@ export function useLiveUpdates() {
       serverMinute.value = Number(event.data)
     })
     stream.addEventListener('change', (event) => {
-      const data = JSON.parse(event.data)
+      // 日志立即作用于独立缓冲，不排入可能正在等待管理操作结束的列表变更队列。
+      const { executionLog: update, ...data } = JSON.parse(event.data)
+      if (update) executionLog.value = applyExecutionLog(executionLog.value, update)
+      else if (data.reset) executionLog.value = { capacity: 0, entries: [] }
       change.value = data.reset ? { sync: true } : data
     })
     stream.addEventListener('revoked', () => {
+      if (source !== stream) return
+      executionLog.value = { capacity: 0, entries: [] }
       maintenanceProgress.value = undefined
       close()
       connection.value = 'revoked'
+      if (document.querySelector('meta[name="joborbit-auth"]')) window.location.reload()
     })
     stream.onerror = () => {
+      if (source !== stream) return
       // 可恢复的网络中断交给 EventSource 自动重连，拒绝连接时保留手动刷新入口。
       if (stream.readyState === EventSource.CLOSED) {
+        executionLog.value = { capacity: 0, entries: [] }
         close()
         connection.value = 'closed'
       } else connection.value = 'retrying'
@@ -159,6 +172,18 @@ export function useLiveUpdates() {
   function resume() {
     if (started) start()
   }
+  /** 改密会撤销旧 Cookie 对应的推送连接，提交前断开，成功或失败都按当前会话重新握手。 */
+  async function withSessionRotation(update: () => Promise<void>) {
+    rotating = true
+    close()
+    connection.value = 'connecting'
+    try {
+      await update()
+    } finally {
+      rotating = false
+      resume()
+    }
+  }
   window.addEventListener('pagehide', close)
   window.addEventListener('pageshow', resume)
   window.addEventListener('online', resume)
@@ -169,5 +194,13 @@ export function useLiveUpdates() {
     window.removeEventListener('pageshow', resume)
     window.removeEventListener('online', resume)
   })
-  return { connection, change, start, serverMinute, maintenanceProgress }
+  return {
+    connection,
+    change,
+    start,
+    withSessionRotation,
+    serverMinute,
+    maintenanceProgress,
+    executionLog,
+  }
 }

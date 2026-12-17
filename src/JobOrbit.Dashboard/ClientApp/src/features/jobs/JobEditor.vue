@@ -17,6 +17,7 @@ import { createHttpDraft, httpPayload } from './httpJob'
 import { createTriggerDraft, triggerPayload } from '../triggers/triggerDraft'
 import JobTriggers from './JobTriggers.vue'
 import GroupSelect from '../groups/GroupSelect.vue'
+import { defaultGroup } from '../groups/groupLabels'
 const TriggerFields = defineAsyncComponent(() => import('../triggers/TriggerFields.vue'))
 const props = defineProps<{ job?: Job; source?: Job }>()
 const ruleMode = ref(props.source ? 'copy' : 'manual')
@@ -70,7 +71,7 @@ const model = reactive({
     ? ((existing?.name || existing?.key) + ' 副本').slice(0, 200)
     : (existing?.name ?? ''),
   handlerKey: existing?.handlerKey ?? handlers.value[0] ?? '',
-  group: existing?.group ?? 'default',
+  group: existing?.group ?? defaultGroup,
   payloadJson:
     origins.length && existing?.handlerKey === 'http' ? '' : (existing?.payloadJson ?? ''),
   concurrency: existing ? enumIndex(existing.concurrency, concurrencyPolicies) : 1,

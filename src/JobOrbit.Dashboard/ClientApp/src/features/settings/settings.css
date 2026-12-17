@@ -111,11 +111,11 @@ footer,
   transition: background-color 0.18s;
 }
 .parameter:hover {
-  background: #fafbfe;
+  background: var(--subtle);
 }
 .parameter.modified {
   box-shadow: inset 3px 0 0 var(--primary);
-  background: #f7faff;
+  background: var(--subtle);
 }
 .label strong {
   font-weight: 600;
@@ -123,8 +123,8 @@ footer,
 .draft {
   margin-left: 8px;
   font-size: 11px;
-  color: #b06006;
-  background: #fff0d5;
+  color: var(--warning);
+  background: var(--warning-soft);
   border-radius: 5px;
   padding: 2px 6px;
   white-space: nowrap;
@@ -161,7 +161,7 @@ footer,
 footer {
   padding: 14px var(--pad);
   border-top: 1px solid var(--line);
-  background: #f9fbff;
+  background: var(--subtle);
   border-radius: 0 0 15px 15px;
   line-height: 1.7;
 }
@@ -169,8 +169,8 @@ footer svg {
   color: var(--primary);
 }
 .banner {
-  background: #fff5df;
-  color: #935407;
+  background: var(--warning-soft);
+  color: var(--warning);
   border-radius: 10px;
   padding: 12px 16px;
   font-size: 13px;

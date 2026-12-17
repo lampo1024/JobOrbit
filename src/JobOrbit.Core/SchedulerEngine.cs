@@ -12,6 +12,9 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
 {
     // 引擎与管理 API 共享通知源，未启用管理端时没有订阅者或后台服务。
     internal SchedulerChanges Changes { get; } = new();
+    // 仅由内置面板在映射路由时设置。Worker 及普通宿主仍同步等待存储就绪。
+    internal SchedulerInitialization? Initialization { get; set; }
+    private JobOrbitWorkLog WorkLog => _registry.WorkLog;
     private readonly SchedulerAlerts _alerts;
     private readonly HttpExecutionPayload? _httpPayload;
     private readonly ISchedulerStore _store;
@@ -101,6 +104,14 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
     private async Task<T> SendAsync<T>(Func<SchedulerEngine, ValueTask<T>> action, CancellationToken ct)
     {
         if (_closing) throw new SchedulerValidationException("调度器正在停机，已停止接单。");
+        // 宿主的其他服务可能在开始监听前调用 IScheduler，此时不能无限等待浏览器发出首装命令。
+        while (!_ready.Task.IsCompleted && Initialization is { } setup)
+        {
+            var (steps, changed) = setup.Read();
+            if (steps[^1].State is "pending" or "retry" or "failed")
+                throw new SchedulerValidationException("调度器尚未就绪，请先在管理面板完成初始化。");
+            await Task.WhenAny(changed, _ready.Task).WaitAsync(ct);
+        }
         await _ready.Task.WaitAsync(ct);
         if (_closing) throw new SchedulerValidationException("调度器正在停机，已停止接单。");
         var command = new Command<T>(action);
@@ -112,9 +123,44 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
     // .NET 10 ExecuteAsync 整体在后台线程运行；显式等待初始化完成，避免 API 提前就绪。
     public override async Task StartAsync(CancellationToken cancellationToken)
     {
+        WorkLog.Connect(_log);
+        WorkLog.Write("启动", $"调度引擎启动，处理器 {_registry.Keys.Count} 个，存储 {_store.GetType().Name}，计时队列 {_heap.GetType().Name}");
         await base.StartAsync(cancellationToken);
+        if (Initialization != null) return;
         try { await _ready.Task.WaitAsync(cancellationToken); }
         catch { await base.StopAsync(cancellationToken); throw; }
+    }
+
+    // 打开存储前没有载入引擎状态，独占连接打开失败可在修复环境后由管理员主动重试。
+    private async Task<StoreSnapshot> OpenStorageAsync(CancellationToken ct)
+    {
+        // Worker 同样需要记录迁移版本，但没有浏览器负责启动和重试，遇到存储错误必须遵循原有的启动失败语义。
+        var progress = Initialization ?? new SchedulerInitialization(true, static () => { });
+        progress.StorageLog = WorkLog;
+        var attempt = 0;
+        while (true)
+        {
+            if (progress.Latest.State == "pending") WorkLog.Checkpoint("pending");
+            await progress.WaitAsync(ct);
+            var started = Stopwatch.GetTimestamp();
+            WorkLog.Write("存储", $"第 {++attempt} 次打开 {_store.GetType().Name}");
+            try
+            {
+                if (_store is not IInitializingStore)
+                    progress.Report(20, _store is MemorySchedulerStore ? "初始化内存存储" : "打开自定义存储");
+                var snapshot = _store is IInitializingStore source
+                    ? await source.OpenAsync(progress, ct) : await _store.OpenAsync(ct);
+                WorkLog.Write("存储", $"存储已打开，任务 {snapshot.Jobs.Count} 个，触发器 {snapshot.Triggers.Count} 个，工作流 {snapshot.Workflows?.Count ?? 0} 个，未完成执行 {snapshot.ActiveExecutions.Count} 条", started);
+                return snapshot;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                WorkLog.Write("存储", $"存储初始化失败（{ex.GetType().Name}），请检查连接、权限、版本和调度锁", started, LogLevel.Error);
+                if (Initialization == null || _store is not IInitializingStore) throw;
+                WorkLog.Checkpoint("retry");
+                progress.Retry();
+            }
+        }
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -125,10 +171,14 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
         try
         {
             using var mask = ExecutionRedaction.Enter(_options.SensitiveFields);
-            var snapshot = await _store.OpenAsync(_stop);
+            var snapshot = await OpenStorageAsync(_stop);
+            var restoreStarted = Stopwatch.GetTimestamp();
+            Initialization?.Report(76, "存储已就绪，恢复调度策略、工作流与任务");
             _console = (_store as IConsoleStore)?.SavedConsole ?? ConsoleState.Empty;
             ApplyLimits();
             ScheduleMaintenance();
+            WorkLog.Write("恢复", $"实时执行日志已启用，当前节点内存保留 {_policy.ExecutionLogCapacity} 条");
+            WorkLog.Write("恢复", $"调度策略已加载，任务派发 {(_policy.DispatchEnabled ? "开启" : "关闭")}，自动清理 {(_nextMaintenance == null ? "关闭" : "开启")}，通知渠道 {_options.Channels.Length} 个");
             foreach (var flow in snapshot.Workflows ?? []) ApplyWorkflow(flow);
             foreach (var j in snapshot.Jobs) ApplyJob(j);
             if (_alerts.HasWatch && _store is IJobStatisticsStore statistics)
@@ -140,13 +190,25 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
                     channel.Suspended = switches.FirstOrDefault()?.Reason == "暂停";
                 }
             foreach (var t in snapshot.Triggers) ApplyTrigger(t);
+            WorkLog.Write("恢复", $"任务与规则已加载，待调度队列使用 {_heap.GetType().Name}", restoreStarted);
+            foreach (var key in _jobs.Values.Where(j => j.Status == JobStatus.Active && !_registry.Contains(j.Definition.HandlerKey))
+                         .Select(j => j.Definition.HandlerKey).Distinct(StringComparer.Ordinal))
+                WorkLog.Write("注册", $"已启用的任务引用了未注册处理器 {key}，请检查程序集或处理器标识", level: LogLevel.Warning);
+            Initialization?.Report(85, "校验处理器并登记初始任务");
+            await InitializeStartupJobsAsync();
+            Initialization?.Report(92, "恢复未完成的执行记录，启动调度引擎");
+            var recoverStarted = Stopwatch.GetTimestamp();
             foreach (var e in snapshot.ActiveExecutions.OrderBy(x => x.CreatedAtUtc).ThenBy(x => x.Id)) ApplyExecution(e);
             // 独占存储所有者已取得，旧 Running 不可能由本进程中的 Worker 继续执行。
             foreach (var e in snapshot.ActiveExecutions.Where(x => x.Status == ExecutionStatus.Running))
                 await RecoverRunningAsync(e);
+            WorkLog.Write("恢复", $"已处理上次中断的运行 {snapshot.ActiveExecutions.Count(x => x.Status == ExecutionStatus.Running)} 条，当前未完成 {_active.Count} 条", recoverStarted);
+            Initialization?.Installed();
             workers = Enumerable.Range(0, _options.MaxWorkers).Select(_ => WorkerAsync(_stop)).ToArray();
+            WorkLog.Write("就绪", $"调度引擎就绪，Worker {workers.Length} 个，任务 {_jobs.Count} 个，触发器 {_triggers.Count} 个，未完成 {_active.Count} 条");
+            WorkLog.Checkpoint("ready");
             _ready.TrySetResult();
-            _log.LogInformation("Scheduler ready: {Jobs} jobs, {Triggers} triggers, {Active} unfinished executions", _jobs.Count, _triggers.Count, _active.Count);
+            Initialization?.Ready();
             var owner = _store as ISchedulerOwnership;
             var interval = TimeSpan.FromSeconds(owner?.HeartbeatSeconds ?? 0);
             var pulse = interval > TimeSpan.Zero ? Now + interval : DateTimeOffset.MaxValue;
@@ -191,7 +253,23 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
                 await WaitAsync(next);
             }
         }
-        catch (OperationCanceledException) when (_stop.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (_stop.IsCancellationRequested)
+        {
+            if (!_ready.Task.IsCompleted)
+            {
+                WorkLog.Write("启动", "宿主已请求停止，本次启动已取消", level: LogLevel.Warning);
+                WorkLog.Checkpoint("cancelled");
+            }
+        }
+        catch (Exception ex) when (!_ready.Task.IsCompleted)
+        {
+            WorkLog.Write("启动", $"启动失败（{ex.GetType().Name}），未开放任务派发", level: LogLevel.Error);
+            WorkLog.Checkpoint("failed");
+            // 内置模式保留登录和进度端点用于排障，Worker 和宿主认证模式向调用方传播原始错误。
+            Initialization?.Failed();
+            _ready.TrySetException(ex);
+            if (Initialization == null) throw;
+        }
         catch (Exception ex)
         {
             _ready.TrySetException(ex);
@@ -336,12 +414,14 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
             _console = saved;
             if (previousState.SettingsVersion != saved.SettingsVersion)
             {
+                var priorCapacity = _policy.ExecutionLogCapacity;
                 ApplyLimits();
                 var view = SettingsView();
                 var operations = OperationsView();
                 Changes.Publish((batch, access) =>
                 {
                     batch.Operations = operations;
+                    batch.ExecutionLogResized |= priorCapacity != _policy.ExecutionLogCapacity;
                     if (access.Global && (access.Allows("admin") || access.Allows("audit"))) batch.Settings = view;
                 });
             }
@@ -384,6 +464,7 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
             ExecutionStatus? before = e.Version == 1 ? null : _active.GetValueOrDefault(e.Id)?.Status ?? e.Status;
             ApplyExecution(e);
             PublishOverview(e, before);
+            LogTransition(e, before);
             Changes.Publish((batch, access) =>
             {
                 if (!access.Contains(e.Snapshot.Group) || !access.Contains(_jobs[e.JobId].Definition.Group)) return;

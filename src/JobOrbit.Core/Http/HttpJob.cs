@@ -9,6 +9,7 @@ public sealed record HttpJobResult(int StatusCode, bool Success, long DurationMs
 /// 内置 HTTP 任务处理器。每次调度尝试只发起一次调用，超时、重试和取消均由工作线程管理。
 /// 单例复用连接池，每个请求独立构造，避免在不同任务间共享认证信息。
 /// </summary>
+[JobOrbitIgnore] // 内置处理器必须由 AddHttpJob 连同来源限制和参数校验器一起注册。
 public sealed class HttpJob(HttpJobOptions options, Microsoft.Extensions.Configuration.IConfiguration? configuration = null) : IScheduledJob, IDisposable
 {
     private readonly HttpClient _client = new(new SocketsHttpHandler

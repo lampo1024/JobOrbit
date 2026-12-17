@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { defineAsyncComponent } from 'vue'
 import { provideDashboard } from './shared/dashboard'
+import { providePalette } from './features/appearance/usePalette'
 import UiTooltipHost from './shared/components/UiTooltipHost.vue'
 import Workspace from './layout/Workspace.vue'
 import UiButton from './shared/components/UiButton.vue'
@@ -15,6 +16,7 @@ import BackfillsPage from './features/backfills/BackfillsPage.vue'
 import SettingsPage from './features/settings/SettingsPage.vue'
 import NodesPage from './features/nodes/NodesPage.vue'
 const pages = {
+  inspection: defineAsyncComponent(() => import('./features/inspection/InspectionPage.vue')),
   nodes: NodesPage,
   settings: SettingsPage,
   maintenance: defineAsyncComponent(() => import('./features/maintenance/MaintenancePage.vue')),
@@ -26,8 +28,10 @@ const pages = {
   triggers: TriggersPage,
   history: HistoryPage,
   active: HistoryPage,
+  'live-log': defineAsyncComponent(() => import('./features/history/ExecutionLogPage.vue')),
   failures: HistoryPage,
 }
+providePalette()
 const { page, prompt, connection } = provideDashboard()
 function reconnect() {
   window.location.reload()
@@ -45,10 +49,17 @@ function reconnect() {
     :title="prompt.title"
     :action="prompt.action"
     :danger="prompt.danger"
+    :standalone="prompt.standalone"
     :submit="prompt.submit"
     :width="430"
     @close="prompt = undefined"
   >
-    {{ prompt.message }}
+    <div class="confirmation">{{ prompt.message }}</div>
   </UiDialog>
 </template>
+<style scoped>
+.confirmation {
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+</style>

@@ -69,24 +69,24 @@ const { snapshot } = useDashboard()
   width: 44px;
   height: 44px;
   border-radius: 13px;
-  background: #e4f8f0;
-  color: #079571;
+  background: var(--success-soft);
+  color: var(--green);
 }
 .es-panel:nth-child(2) .tile {
   background: var(--tint);
   color: var(--primary);
 }
 .es-panel:nth-child(3) .tile {
-  background: #f0edff;
-  color: #7857cf;
+  background: var(--violet-soft);
+  color: var(--violet);
 }
 .es-panel:nth-child(4) .tile {
-  background: #e2f6fb;
-  color: #098da8;
+  background: var(--cyan-soft);
+  color: var(--cyan);
 }
 .metrics .es-panel .off {
-  color: #b06006;
-  background: #fff2db;
+  color: var(--warning);
+  background: var(--warning-soft);
 }
 small {
   color: var(--secondary);

@@ -63,6 +63,7 @@ const review = shallowRef<{
 }>()
 const {
   busy,
+  confirmDiscard,
   can,
   navigate,
   maintenancePolicy: showPolicy,
@@ -99,6 +100,9 @@ function revert() {
   if (!state.value) return
   base.value = state.value
   draft.value = { ...state.value.policy }
+}
+function discardDraft() {
+  confirmDiscard('保留策略', dirty.value, revert)
 }
 function accept(next: MaintenanceStatus, own = false) {
   state.value = next
@@ -206,7 +210,7 @@ function completed(row: MaintenanceRun) {
       </div>
       <div class="note" v-if="conflict" role="alert">
         其他管理员已更新策略，未保存的内容已保留。
-        <UiButton @click="revert">放弃草稿并载入</UiButton>
+        <UiButton @click="discardDraft">放弃草稿并载入</UiButton>
       </div>
       <CleanupProgress v-if="maintenanceProgress" :progress="maintenanceProgress" />
       <MaintenanceTables
@@ -321,7 +325,7 @@ function completed(row: MaintenanceRun) {
               <div class="note" role="alert" v-if="problem">{{ problem }}</div>
               <template v-if="editable">
                 <div class="actions">
-                  <UiButton v-if="dirty" :disabled="busy" @click="revert">撤销</UiButton>
+                  <UiButton v-if="dirty" :disabled="busy" @click="discardDraft">撤销</UiButton>
                   <UiButton
                     v-else
                     :icon="RotateCcw"

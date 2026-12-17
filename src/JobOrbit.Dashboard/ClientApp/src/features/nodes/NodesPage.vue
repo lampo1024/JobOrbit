@@ -1,14 +1,21 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef } from 'vue'
-import { Server, Network, ShieldCheck, Activity } from '@lucide/vue'
+import { computed, defineAsyncComponent, onDeactivated, ref, shallowRef } from 'vue'
+import { Server, Network, ShieldCheck, Activity, ScrollText } from '@lucide/vue'
 import { api } from '../../shared/api'
-import { usePage, useDashboardChange } from '../../shared/dashboard'
+import { usePage, useDashboard, useDashboardChange } from '../../shared/dashboard'
 import { dateTime, contains } from '../../shared/display'
 import PageHeading from '../../shared/components/PageHeading.vue'
 import UiTablePanel from '../../shared/components/UiTablePanel.vue'
 import UiTable from '../../shared/components/UiTable.vue'
 import UiSelect from '../../shared/components/UiSelect.vue'
 import UiInput from '../../shared/components/UiInput.vue'
+import UiButton from '../../shared/components/UiButton.vue'
+
+const WorkLogDrawer = defineAsyncComponent(() => import('./WorkLogDrawer.vue'))
+const { access, allows } = useDashboard()
+const showLog = ref(false)
+const canReadLog = computed(() => access.value?.global && (allows('audit') || allows('admin')))
+onDeactivated(() => (showLog.value = false))
 
 /** 会话 ID 将同名节点分开。所有权与等待状态由后端基于同一数据库时钟判断。 */
 export interface SchedulerNode {
@@ -95,10 +102,12 @@ const columns = [
 <template>
   <div class="es-page">
     <PageHeading title="节点管理">
+      <UiButton v-if="canReadLog" :icon="ScrollText" @click="showLog = true">工作日志</UiButton>
       <template #status>
         <span class="es-tag">{{ local ? '内存模式' : '主备监控' }}</span>
       </template>
     </PageHeading>
+    <WorkLogDrawer v-if="canReadLog && showLog" @close="showLog = false" />
     <div class="tiles">
       <div v-for="tile in tiles" :key="tile.label" class="es-panel tile">
         <component :is="tile.icon" :size="20" />
@@ -193,12 +202,12 @@ p svg {
 }
 .Healthy,
 .Standalone {
-  background: #e7f8f1;
+  background: var(--success-soft);
   color: var(--green);
 }
 .Stale,
 .Offline {
-  background: #fff0f0;
+  background: var(--danger-soft);
   color: var(--danger);
 }
 .NoHeartbeat {

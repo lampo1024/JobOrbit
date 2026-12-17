@@ -31,7 +31,9 @@ public sealed record RuntimeLimits(
 /// </summary>
 public sealed record RuntimePolicy
 {
-    // 所有字段都必须随策略提交，避免不完整请求将开关隐式置为关闭。
+    /// <summary>当前节点保留的实时执行日志条数。旧版本没有该字段，升级时沿用宿主配置。</summary>
+    public int? ExecutionLogCapacity { get; init; }
+    // 原有字段必须随策略提交，避免不完整请求将开关隐式置为关闭。
     public required bool DispatchEnabled { get; init; }
     public required bool ManualRunsEnabled { get; init; }
     public required bool PriorityEnabled { get; init; }

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../JobOrbit.Frameworks.props" />
   <PropertyGroup>
-    <Description>JobOrbit job handler interfaces, scheduling contracts, triggers and execution models for .NET 10.</Description>
+    <Description>JobOrbit job handler interfaces, scheduling contracts, triggers and execution models for .NET 10 and 11.</Description>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="JobOrbit.Core" />

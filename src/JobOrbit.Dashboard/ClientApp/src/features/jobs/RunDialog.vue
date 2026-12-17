@@ -146,7 +146,7 @@ async function submit() {
 <template>
   <UiDialog
     :title="title"
-    :action="record ? '确认重放' : backfill ? '确认补跑' : '执行'"
+    :action="record ? '确认重放' : backfill ? '确认补跑' : '确认执行'"
     :submit="submit"
     compact
     :width="http && override ? 840 : 580"

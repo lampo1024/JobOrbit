@@ -22,6 +22,7 @@ const values = {
   priorityEnabled: true,
   notificationsEnabled: true,
   concurrencyLimit: 8,
+  executionLogCapacity: 300,
   commandBatchSize: 64,
   dueBatchSize: 64,
   alertAfterFailures: 1,
@@ -36,7 +37,7 @@ test('编辑项与完整快照一一对应，提交保留旧版字段分组', ()
   const request = command(5, values)
   assert.equal(request.version, 5)
   assert.equal(Object.keys(request.limits).length, 5)
-  assert.equal(Object.keys(request.policy).length, 12)
+  assert.equal(Object.keys(request.policy).length, 13)
   assert.deepEqual({ ...request.limits, ...request.policy }, values)
   assert.equal(validate(values, host), '')
 })
@@ -60,6 +61,8 @@ test('差异只列出变更项，开关、零值与单位按参数含义展示',
   )
   assert.match(validate({ ...values, dispatchEnabled: 0 }, host), /任务派发/)
   assert.match(validate({ ...values, dueBatchSize: 4097 }, host), /到期事件/)
+  for (const n of [0, 5001, 2.5])
+    assert.match(validate({ ...values, executionLogCapacity: n }, host), /日志保留条数/)
   assert.match(validate({ ...values, alertCooldownMinutes: 43201 }, host), /冷却/)
 })
 test('冲突合并保留本地改动并采用其他管理员的其余参数，供再次复核', () => {

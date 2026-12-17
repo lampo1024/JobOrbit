@@ -34,7 +34,8 @@ public static class MySqlSchemaManager
         await EnsureAsync(connection, options, ct);
     }
 
-    internal static async Task EnsureAsync(MySqlConnection connection, MySqlSchemaOptions options, CancellationToken ct)
+    internal static async Task EnsureAsync(MySqlConnection connection, MySqlSchemaOptions options, CancellationToken ct,
+        SchedulerInitialization? progress = null)
     {
         options.Validate();
         var auto = options.Mode == SchemaMode.Auto;
@@ -78,6 +79,7 @@ public static class MySqlSchemaManager
         if (applied.Count >= 7) await ValidateOwnerAsync(connection, options, ct);
         if (applied.Count >= 6) await ValidateWorkflowAsync(connection, options, ct);
         if (applied.Count >= 8) await ValidateConsoleAsync(connection, options, ct);
+        progress?.ReportSchema(applied.Count, CurrentVersion, $"已校验 {applied.Count} / {CurrentVersion} 个结构版本");
         foreach (var migration in Migrations.Skip(applied.Count))
         {
             switch (migration.Version)
@@ -130,6 +132,14 @@ public static class MySqlSchemaManager
             cmd.Parameters.AddWithValue("@n", migration.Name);
             cmd.Parameters.AddWithValue("@c", migration.Checksum);
             await cmd.ExecuteNonQueryAsync(ct);
+            // 只有 DDL、结果探针和迁移记录都成功后，才能向管理员报告该版本完成。
+            var description = migration.Version switch
+            {
+                1 => "任务、触发器与执行记录", 2 => "执行完整性约束", 3 => "历史去重键",
+                4 => "告警与审计", 5 => "执行归档", 6 => "工作流", 7 => "节点所有权", 8 => "系统配置与备机",
+                _ => migration.Name
+            };
+            progress?.ReportSchema(migration.Version, CurrentVersion, $"结构升级 {migration.Version} / {CurrentVersion} · {description}");
         }
     }
 

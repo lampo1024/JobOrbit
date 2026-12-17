@@ -45,6 +45,8 @@ public static class SchedulerConfigurationExtensions
         if (!Enum.IsDefined(storage.Provider) || storage.Schema is null)
             throw new ArgumentException("Invalid Scheduler:Storage configuration.");
         storage.Schema.Validate();
+        if (sectionName.Equals("JobOrbit", StringComparison.OrdinalIgnoreCase) && section["Storage:ConnectionStringName"] == null)
+            storage.ConnectionStringName = "JobOrbit";
         var connection = string.IsNullOrWhiteSpace(storage.ConnectionString)
             ? configuration.GetConnectionString(storage.ConnectionStringName) : storage.ConnectionString;
         var useMySql = storage.Provider == SchedulerStorageProvider.MySql ||

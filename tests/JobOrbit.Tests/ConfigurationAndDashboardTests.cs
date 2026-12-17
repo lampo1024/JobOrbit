@@ -27,6 +27,7 @@ public sealed partial class ConfigurationAndDashboardTests
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Scheduler:MaxWorkers"] = "3",
+            ["Scheduler:ExecutionLogCapacity"] = "128",
             ["Scheduler:MaxClockWait"] = "00:02:00",
             ["Scheduler:Storage:Provider"] = "Memory"
         }).Build();
@@ -34,6 +35,7 @@ public sealed partial class ConfigurationAndDashboardTests
         services.AddJobOrbit(config, o => o.MaxWorkers = 5);
         await using var provider = services.BuildServiceProvider();
         Assert.Equal(5, provider.GetRequiredService<SchedulerOptions>().MaxWorkers);
+        Assert.Equal(128, provider.GetRequiredService<SchedulerOptions>().ExecutionLogCapacity);
         Assert.Equal(TimeSpan.FromMinutes(2), provider.GetRequiredService<SchedulerOptions>().MaxClockWait);
         Assert.IsType<MemorySchedulerStore>(provider.GetRequiredService<ISchedulerStore>());
     }
@@ -235,6 +237,7 @@ public sealed partial class ConfigurationAndDashboardTests
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "jobs/batch-run", new BatchRun(Guid.NewGuid(), [b.Id]))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.DeleteAsync(root + "jobs/" + a.Id)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "audit")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "work-log")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "nodes")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "maintenance")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "maintenance/tables")).StatusCode);

@@ -10,6 +10,10 @@ public sealed class WorkerGroupOptions
 /// <summary>由宿主配置并在调度器启动前校验的调度、告警和清理选项。</summary>
 public sealed class SchedulerOptions
 {
+    /// <summary>启动工作日志的独立持久目录。内置面板默认复用管理员私有目录，其他宿主可按需配置。</summary>
+    public string? WorkLogDirectory { get; set; }
+    /// <summary>每个调度节点的实时日志容量，按单条事件计数。管理端可以在线修改。</summary>
+    public int ExecutionLogCapacity { get; set; } = 300;
     // 默认延续原有行为。受管宿主也可从启动配置指定默认开关。
     public bool DispatchEnabled { get; set; } = true;
     public bool ManualRunsEnabled { get; set; } = true;
@@ -52,6 +56,10 @@ public sealed class SchedulerOptions
     public string? AlertWebhook { get; set; }
     internal void Validate()
     {
+        if (ExecutionLogCapacity is < 1 or > 5000)
+            throw new ArgumentException("实时执行日志保留条数应为 1 至 5000。");
+        if (WorkLogDirectory != null && !Path.IsPathFullyQualified(WorkLogDirectory))
+            throw new ArgumentException("WorkLogDirectory 必须是当前实例独占的绝对路径。");
         if (DispatchesPerSecond is < 0 or > 100000 || DrainTimeoutSeconds is < 0 or > 3600)
             throw new ArgumentException("每秒派发上限应为 0 至 100000，停机宽限期应为 0 至 3600 秒。");
         // 至少保留一个共享槽位，避免未配置专属额度的任务永久排队。

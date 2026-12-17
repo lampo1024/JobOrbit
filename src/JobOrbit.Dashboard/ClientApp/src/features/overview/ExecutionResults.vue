@@ -46,7 +46,7 @@ const metrics = computed(() => [
               <stop offset="1" stop-color="#06a28e" />
             </linearGradient>
           </defs>
-          <circle cx="60" cy="60" r="51" stroke="#eff2f8" />
+          <circle cx="60" cy="60" r="51" stroke="var(--track)" />
           <g transform="rotate(-90 60 60)">
             <circle
               v-for="part in result.parts"

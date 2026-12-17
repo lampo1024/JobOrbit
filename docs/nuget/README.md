@@ -1,106 +1,123 @@
 # JobOrbit · 任务轨道
 
-JobOrbit is an event-driven job scheduler for .NET 10 with Cron, interval and event triggers, workflows, execution history and an optional ASP.NET Core dashboard.
+JobOrbit is an event-driven job scheduler for .NET 10 and .NET 11 with Cron, interval and event triggers, workflows, execution history and an optional ASP.NET Core dashboard.
 
 JobOrbit 可直接运行在 .NET 宿主中，支持内存和 MySQL 存储。管理面板内嵌前端资源，使用方无需部署 Node.js。
 
 | 包 | 用途 |
 | --- | --- |
+| JobOrbit.AspNetCore | Web 整合包，包含自动发现、配置、存储和控制台 |
 | JobOrbit.Core | 调度引擎、内存存储、重试和 HTTP 处理器 |
 | JobOrbit.Abstractions | 任务接口、调度契约与数据模型 |
 | JobOrbit.Persistence.MySql | MySQL 持久化、配置绑定和数据库迁移 |
 | JobOrbit.AdminApi | ASP.NET Core 管理接口 |
 | JobOrbit.Dashboard | 含管理接口的可嵌入控制台，支持实时更新、版本回滚和运行统计 |
 
+## 1.3.0 更新
+
+六个包均提供 `net10.0` 和 `net11.0`。请将直接引用的 JobOrbit 包更新到同一版本。MySQL 沿用第 8 版表结构。原有 `IServiceCollection` 手工注册方式仍可使用。
+
+### 日志与排障
+
+打开「节点管理 → 工作日志」查看程序集扫描、处理器注册、任务声明、存储初始化和调度恢复。宿主日志的事件 ID 为 1300。内置认证模式默认在账号目录保留最近 10 次启动，也可以配置绝对路径 `JobOrbit:WorkLogDirectory`。
+
+底部状态栏显示最新执行事件，点击「查看全部」进入 `#/live-log`。通过 `JobOrbit:ExecutionLogCapacity` 设置当前节点的内存日志条数，默认 300，范围 1～5000。管理员可在「系统配置 → 引擎参数」在线调整。刷新和断线重连后可恢复，重启清空。处理器的业务日志与结果仍在执行详情中查看。
+
+## Web 项目
+
+安装一个包即可接入。只运行调度器时可以省略 `app.MapJobOrbit()`，此时无需登录服务。
+
+```shell
+dotnet add package JobOrbit.AspNetCore --version 1.3.0
+```
+
+```csharp
+using JobOrbit;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.AddJobOrbit();
+var app = builder.Build();
+app.MapJobOrbit();
+app.Run();
+```
+
+管理入口默认为 `/scheduler/`。内置超级管理员无需注册宿主登录服务。首次运行前在 `appsettings.json` 设置 `JobOrbit:Authentication:Username` 和 `Password`，密码为 8 至 256 位。下面的空密码需要在本机填写，也可以通过 `JobOrbit__Authentication__Password` 环境变量提供。请勿将真实密码提交到仓库。
+
+```json
+{
+  "JobOrbit": {
+    "Authentication": { "Username": "admin", "Password": "", "AutoInitialize": false },
+    "Dashboard": { "SetupTheme": "Dark" }
+  }
+}
+```
+
+登录后选择「开始初始化」，可查看存储检查、MySQL 迁移、任务恢复和调度启动的实时记录。`SetupTheme` 可改为 `Light`。进入控制台后，可从顶部调色板切换五套浅色主题和两套深色主题（夜航蓝、松影青）。
+
+管理员账号与安装标记保存在服务账号的本地应用数据目录。生产环境建议用 `JobOrbit:Authentication:DataDirectory` 指定独立、持久、可写且不对外提供静态访问的绝对路径。只保存密码哈希，首次创建后可移除初始密码，改密请点击控制台右上角头像，在「修改密码」弹窗中完成。成功初始化的实例重启后自动恢复。无人值守的首次部署可设置 `AutoInitialize=true`。兼容原宿主策略的项目可显式选择 `JobOrbit:Authentication:Mode=Host`。
+
+## Worker 项目
+
+已有 Generic Host 的项目安装 `JobOrbit.Persistence.MySql` 1.3.0 即可。新建控制台项目还需安装与目标框架对应的 `Microsoft.Extensions.Hosting`。默认使用内存，启动时无需 MySQL。
+
+```csharp
+using JobOrbit;
+using Microsoft.Extensions.Hosting;
+
+var builder = Host.CreateApplicationBuilder(args);
+builder.AddJobOrbit();
+await builder.Build().RunAsync();
+```
+
+## 自动发现与执行计划
+
+将下面的处理器放在宿主项目中。Web 与 Worker 使用同一套发现规则。
+
+```csharp
+using JobOrbit;
+
+/// <summary>由调度器自动发现，在执行历史中保存返回值。</summary>
+[JobHandler("report")]
+public sealed class ReportJob : IScheduledJob<string>
+{
+    /// <inheritdoc/>
+    public ValueTask<string> ExecuteWithResultAsync(JobExecutionContext context, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult($"已完成报表 {context.ExecutionId}");
+    }
+}
+```
+
+将以下内容合并到 `appsettings.json` 的同名配置节，初始化完成后每分钟执行一次。也可以省略 `Jobs` 数组，直接在类上使用 `[JobHandler("report", IntervalSeconds = 60)]`。同一任务标识只声明一次。
+
+```json
+{
+  "JobOrbit": {
+    "MaxWorkers": 4,
+    "Jobs": [
+      { "Key": "minute-report", "HandlerKey": "report", "IntervalSeconds": 60 }
+    ]
+  }
+}
+```
+
+- 默认发现应用程序集中的 `IScheduledJob`、`IScheduledJob<T>`、`IJobExecutionMiddleware` 和 `ICustomTriggerRule`。无特性时处理器标识为类名，只有声明了计划或配置了任务才创建任务记录。可在面板中单独创建任务。
+- 其他业务类库可用 `JobOrbit:Scan:Assemblies` 指定已引用的程序集简单名称数组。`[JobOrbitIgnore]` 可排除指定类，`JobOrbit:Scan:Enabled=false` 可关闭发现。处理器所依赖的业务服务仍由宿主提供。
+- `Jobs` 中的 `HandlerKey` 默认与 `Key` 相同。计划可以使用 `Cron` 和 `TimeZoneId`、`IntervalSeconds` 或完整的 `Trigger`。三者都省略时仅供手工执行。
+- 启动时加载配置。持久化存储中已有同名任务时保留原配置、暂停及删除状态。修改已存在的任务请使用面板或 API。
+- 新项目使用 `JobOrbit` 配置节。兼容旧的 `Scheduler`，二者不能混用。设置 `JobOrbit__Storage__Provider=MySql` 并通过环境变量 `ConnectionStrings__JobOrbit` 指定已创建的专用数据库，首次初始化时自动建表。生产环境请持久化 Data Protection 密钥环并保持应用标识一致。
+- 配置 `JobOrbit:Http:AllowedOrigins` 源地址数组后启用内置 HTTP 处理器。请勿在任务参数中保存明文密钥。
+
 ## 1.2.1 更新
 
 修复弹窗中靠近边缘的输入框和日期选择器聚焦时光圈被截断的问题。保留原有表单尺寸、滚动区域和固定操作栏。
-
-升级时请将直接引用的 JobOrbit 包一并更新到 1.2.1。MySQL 沿用第 8 版表结构。
 
 ## 1.2.0 更新
 
 - 管理员可以在线调整调度参数、查看历史版本并恢复配置。
 - 数据维护页展示表行数，支持按分类预览、手动清理和自动保留策略。已确认的清理会在刷新后继续执行，进度通过 SSE 推送。
 - 管理面板支持页面链接及浏览器前进、后退。可直接访问 `/scheduler/#/settings` 和 `/scheduler/#/maintenance`。
-
-## 快速开始
-
-在 .NET 10 控制台项目中安装以下两个包。
-
-```shell
-dotnet add package JobOrbit.Core --version 1.2.1
-dotnet add package Microsoft.Extensions.Hosting --version 10.0.16
-```
-
-将以下代码保存为 `Program.cs`，运行 `dotnet run`。示例使用内存存储，启动后手动触发一次，之后每分钟执行一次。按 Ctrl+C 退出。
-
-```csharp
-using JobOrbit;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Hosting;
-
-var builder = Host.CreateApplicationBuilder(args);
-builder.Services.AddJobOrbit().AddJob<ReportJob>("report");
-
-using var host = builder.Build();
-await host.StartAsync();
-var scheduler = host.Services.GetRequiredService<IScheduler>();
-var job = await scheduler.RegisterAsync(new("minute-report", "report"), TriggerDefinition.Rate(60));
-await scheduler.TriggerNowAsync(job.Id);
-await host.WaitForShutdownAsync();
-
-/// <summary>由 JobOrbit 调用，演示如何向执行日志写入本次任务的结果。</summary>
-public sealed class ReportJob : IScheduledJob
-{
-    /// <summary>记录本次报表任务的执行编号。</summary>
-    /// <param name="context">当前任务和执行信息。</param>
-    /// <param name="cancellationToken">调度器发出的取消信号。</param>
-    /// <returns>报表处理完成时结束的异步操作。</returns>
-    public ValueTask ExecuteAsync(JobExecutionContext context, CancellationToken cancellationToken)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        var message = $"Report {context.ExecutionId} completed";
-        context.Journal.SetResult(message);
-        Console.WriteLine(message);
-        return ValueTask.CompletedTask;
-    }
-}
-```
-
-## MySQL 与管理面板
-
-在已有身份认证的 ASP.NET Core 项目中安装以下两个包。它们会引入所需的 JobOrbit 依赖。
-
-```shell
-dotnet add package JobOrbit.Persistence.MySql --version 1.2.1
-dotnet add package JobOrbit.Dashboard --version 1.2.1
-```
-
-使用上面的 `ReportJob` 类型。在宿主中注册调度器和管理面板，并将授权策略对接到自己的角色系统。
-
-```csharp
-using JobOrbit;
-using JobOrbit.Dashboard;
-using JobOrbit.Persistence.MySql;
-
-var builder = WebApplication.CreateBuilder(args);
-// 在这里注册宿主已有的浏览器登录方案。
-builder.Services.AddAuthorization(options =>
-    options.AddPolicy("SchedulerAdmin", policy => policy.RequireRole("SchedulerAdmin")));
-builder.Services.AddJobOrbit(builder.Configuration).AddJob<ReportJob>("report");
-builder.Services.AddJobOrbitDashboard(builder.Configuration);
-
-var app = builder.Build();
-app.UseAuthentication();
-app.UseAuthorization();
-app.MapJobOrbitDashboard();
-app.Run();
-```
-
-- 将 `Scheduler__Storage__Provider` 设为 `MySql`，通过环境变量 `ConnectionStrings__Scheduler` 指向已创建的专用数据库。组件会在启动时迁移表结构。同一数据库同时只运行一个调度所有者。
-- 使用具有 `SchedulerAdmin` 角色的账号访问 `/scheduler/`。在任务管理中创建任务并选择 `report` 处理器，再为任务添加触发器。
-- 为保证历史配置和 HTTP 执行快照可解密，请持久化 ASP.NET Core Data Protection 密钥环，并在重新部署时保持应用标识一致。
 
 ## License
 

@@ -20,12 +20,18 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "JobOrbit.Dashboard", "src\J
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "JobOrbit.Sample.NuGet", "samples\JobOrbit.Sample.NuGet\JobOrbit.Sample.NuGet.csproj", "{D2112961-0D5E-4F65-A6FF-8D4AE8F330ED}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "JobOrbit.AspNetCore", "src\JobOrbit.AspNetCore\JobOrbit.AspNetCore.csproj", "{65B0D3D7-20B0-4E16-BD21-5D8DD73873EE}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
 		Release|Any CPU = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{65B0D3D7-20B0-4E16-BD21-5D8DD73873EE}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{65B0D3D7-20B0-4E16-BD21-5D8DD73873EE}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{65B0D3D7-20B0-4E16-BD21-5D8DD73873EE}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{65B0D3D7-20B0-4E16-BD21-5D8DD73873EE}.Release|Any CPU.Build.0 = Release|Any CPU
 		{D2112961-0D5E-4F65-A6FF-8D4AE8F330ED}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{D2112961-0D5E-4F65-A6FF-8D4AE8F330ED}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{D2112961-0D5E-4F65-A6FF-8D4AE8F330ED}.Release|Any CPU.ActiveCfg = Release|Any CPU

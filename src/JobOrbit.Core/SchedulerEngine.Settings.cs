@@ -39,6 +39,7 @@ public sealed partial class SchedulerEngine
         PriorityEnabled = options.PriorityEnabled,
         NotificationsEnabled = options.NotificationsEnabled,
         ConcurrencyLimit = options.MaxWorkers,
+        ExecutionLogCapacity = options.ExecutionLogCapacity,
         CommandBatchSize = options.CommandBatchSize,
         DueBatchSize = options.DueBatchSize,
         AlertAfterFailures = options.AlertAfterFailures,
@@ -55,7 +56,8 @@ public sealed partial class SchedulerEngine
         Policy = _policy,
         PolicyDefaults = _policyDefaults,
         InMemory = _store is MemorySchedulerStore,
-        Revisions = _console.Revisions
+        Revisions = _console.Revisions.Select(r => r.Policy.ExecutionLogCapacity.HasValue ? r :
+            r with { Policy = r.Policy with { ExecutionLogCapacity = _policyDefaults.ExecutionLogCapacity } }).ToArray()
     };
 
     private static void CheckSettings(bool write)
@@ -67,6 +69,8 @@ public sealed partial class SchedulerEngine
     // 存储恢复与在线保存共用边界。非法设置不能进入持久化事务。
     private static void ValidateSettings(RuntimeLimits limits, RuntimePolicy policy)
     {
+        if (policy.ExecutionLogCapacity is < 1 or > 5000)
+            throw new SchedulerValidationException("实时执行日志保留条数应为 1 至 5000。");
         if (limits.PendingLimit < 0 || limits.PauseAfterFailures < 0 ||
             limits.DispatchesPerSecond is < 0 or > 100000 || limits.DrainTimeoutSeconds is < 0 or > 3600)
             throw new SchedulerValidationException("队列和失败次数不能为负数，每秒派发上限为 100000，停机宽限期最多 3600 秒。");
@@ -84,7 +88,14 @@ public sealed partial class SchedulerEngine
         var policy = _console.Policy ?? _policyDefaults;
         ValidateSettings(next, policy);
         // 切换宿主时硬件容量可能不同。必须给无预留的分组留下至少一个共享槽位。
-        _policy = policy with { ConcurrencyLimit = Math.Clamp(policy.ConcurrencyLimit, ReservedWorkers + 1, _options.MaxWorkers) };
+        var capacity = policy.ExecutionLogCapacity ?? _options.ExecutionLogCapacity;
+        _policy = policy with
+        {
+            ConcurrencyLimit = Math.Clamp(policy.ConcurrencyLimit, ReservedWorkers + 1, _options.MaxWorkers),
+            ExecutionLogCapacity = capacity
+        };
+        // 先提交配置才能裁剪内存，存储失败时不能误删用户正在查看的记录。
+        ResizeExecutionLog(capacity);
         _alerts.ApplyPolicy(_policy);
         if (next.PauseAfterFailures == 0 || _limits.PauseAfterFailures == 0) _failureStreaks.Clear();
         if (next.DispatchesPerSecond == 0) _dispatchTimes.Clear();
@@ -124,6 +135,7 @@ public sealed partial class SchedulerEngine
 
             var limits = command.Limits ?? s._defaults;
             var policy = command.Reset ? s._policyDefaults : command.Policy ?? s._policy;
+            if (!policy.ExecutionLogCapacity.HasValue) policy = policy with { ExecutionLogCapacity = s._policy.ExecutionLogCapacity };
             ValidateSettings(limits, policy);
             if (policy.ConcurrencyLimit <= s.ReservedWorkers || policy.ConcurrencyLimit > s._options.MaxWorkers)
                 throw new SchedulerValidationException($"并发上限应为 {s.ReservedWorkers + 1} 至 {s._options.MaxWorkers}，需保留共享槽位。");
@@ -136,7 +148,7 @@ public sealed partial class SchedulerEngine
             {
                 SettingsVersion = revision.Version,
                 Limits = command.Limits,
-                Policy = command.Reset ? null : command.Policy ?? s._console.Policy,
+                Policy = command.Reset ? null : command.Policy == null ? s._console.Policy : policy,
                 Revisions = revisions.Count > 10 ? revisions.RemoveAt(10) : revisions
             };
             await s.CommitAsync(new StoreChange { Console = state });

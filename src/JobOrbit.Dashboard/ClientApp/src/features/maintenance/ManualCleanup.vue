@@ -213,7 +213,7 @@ async function clean() {
 .choices .es-button.selected {
   color: var(--primary);
   font-weight: 600;
-  background: white;
+  background: var(--surface);
   border-color: var(--line);
   box-shadow: 0 1px 4px #1b3a6510;
 }
@@ -263,8 +263,8 @@ async function clean() {
   margin-top: 4px;
 }
 .warning {
-  background: #fff5df;
-  color: #935407;
+  background: var(--warning-soft);
+  color: var(--warning);
 }
 .warning svg {
   flex: none;

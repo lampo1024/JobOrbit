@@ -151,7 +151,7 @@ function inspect(jobId: string) {
   align-items: center;
   justify-content: center;
   gap: 8px;
-  background: #f7fafc;
+  background: var(--subtle);
   color: var(--secondary);
   font-size: 13px;
   min-height: 58px;
@@ -171,7 +171,7 @@ function inspect(jobId: string) {
 }
 .table-head {
   padding: 9px var(--pad);
-  background: #f7f9fe;
+  background: var(--subtle);
   color: var(--muted);
   font-size: 12px;
 }
@@ -207,8 +207,8 @@ function inspect(jobId: string) {
   justify-self: start;
 }
 .confirmed .status {
-  background: #fff4e5;
-  color: #b85e0e;
+  background: var(--warning-soft);
+  color: var(--warning);
 }
 .ratio {
   display: flex;

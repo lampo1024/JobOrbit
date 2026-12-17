@@ -17,9 +17,17 @@ public sealed class DashboardOptions
     public string AuthorizationPolicy { get; set; } = "SchedulerAdmin";
     public bool ReadOnly { get; set; }
     public string Title { get; set; } = "JobOrbit";
+    /// <summary>内置登录和初始化界面的外观。仅接受固定值，避免把原始配置写入 HTML。</summary>
+    public string SetupTheme { get; set; } = "Dark";
 
     internal void Validate()
     {
+        SetupTheme = SetupTheme?.Trim().ToLowerInvariant() switch
+        {
+            "dark" => "Dark",
+            "light" => "Light",
+            _ => throw new ArgumentException("JobOrbit:Dashboard:SetupTheme 仅支持 Dark 或 Light。")
+        };
         // 不允许根路径、路由模板、查询字符串或路径穿越。
         if (string.IsNullOrWhiteSpace(Path) || !Path.StartsWith('/') || Path.EndsWith('/') ||
             Path.Split('/').Skip(1).Any(x => x.Length == 0 || x is "." or ".." || x.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.'))))
@@ -50,6 +58,22 @@ public static class DashboardExtensions
     /// <summary>使用宿主现有认证和授权。静态文件、会话、API 均在同一授权组内。</summary>
     public static IEndpointRouteBuilder MapJobOrbitDashboard(this IEndpointRouteBuilder endpoints,
         string? path = null)
+        => MapDashboard(endpoints, path, null);
+
+    /// <summary>在调度器启动前挂接首装协调器，避免等待建表完成后才开始监听登录页面。</summary>
+    /// <param name="app">Web 宿主。</param><param name="config">独立管理员的引导配置。</param>
+    internal static void MapBuiltInDashboard(WebApplication app, IConfiguration config)
+    {
+        var identity = new DashboardIdentity(config, app.Environment, app.Services.GetRequiredService<DashboardOptions>().Path);
+        app.Services.GetRequiredService<SchedulerEngine>().Initialization = identity.Setup;
+        var workLog = app.Services.GetRequiredService<JobOrbitWorkLog>();
+        workLog.DirectoryPath ??= identity.PrivateDirectory;
+        workLog.Write("面板", identity.Setup.Latest.State == "pending" ? "内置认证已就绪，等待管理员首次确认" : "内置认证已就绪，自动恢复调度");
+        MapDashboard(app, null, identity);
+    }
+
+    // 内置模式只匿名提供无业务数据的登录外壳。会话和全部管理路由共用下层认证过滤器。
+    private static IEndpointRouteBuilder MapDashboard(IEndpointRouteBuilder endpoints, string? path, DashboardIdentity? identity)
     {
         var configured = endpoints.ServiceProvider.GetRequiredService<DashboardOptions>();
         if (!configured.Enabled) return endpoints;
@@ -59,20 +83,37 @@ public static class DashboardExtensions
             Path = path ?? configured.Path,
             AuthorizationPolicy = configured.AuthorizationPolicy,
             ReadOnly = configured.ReadOnly,
+            SetupTheme = configured.SetupTheme,
             Title = configured.Title
         };
         options.Validate();
         // 若资源未随包构建，启动即报错，不返回一个空白 Dashboard。
         using (var index = typeof(DashboardExtensions).Assembly.GetManifestResourceStream(ResourcePrefix + "index.html"))
             if (index is null) throw new InvalidOperationException("Embedded dashboard assets are missing.");
-        var group = endpoints.MapGroup(options.Path).RequireAuthorization(options.AuthorizationPolicy);
-        group.AddEndpointFilter(async (context, next) =>
+        var shell = endpoints.MapGroup(options.Path);
+        if (identity == null) shell.RequireAuthorization(options.AuthorizationPolicy);
+        else shell.AllowAnonymous();
+        endpoints.ServiceProvider.GetService<JobOrbitWorkLog>()?.Write("面板",
+            $"管理面板已启用，认证方式 {(identity == null ? "宿主" : "内置")}，访问模式 {(options.ReadOnly ? "只读" : "读写")}");
+        shell.AddEndpointFilter(async (context, next) =>
         {
             var http = context.HttpContext;
             http.Response.Headers.CacheControl = "no-store";
             http.Response.Headers["X-Content-Type-Options"] = "nosniff";
             http.Response.Headers["X-Frame-Options"] = "DENY";
             http.Response.Headers["Referrer-Policy"] = "no-referrer";
+            return await next(context);
+        });
+        var group = shell.MapGroup("");
+        group.AddEndpointFilter(async (context, next) =>
+        {
+            var http = context.HttpContext;
+            if (identity != null)
+            {
+                if (identity.Identify(http) == null) return Results.Unauthorized();
+                if (identity.Setup.Latest.State != "ready")
+                    return Results.Json(new { error = "调度器尚未就绪。" }, statusCode: 503);
+            }
             if (!HttpMethods.IsGet(http.Request.Method) && !HttpMethods.IsHead(http.Request.Method))
             {
                 if (options.ReadOnly) return Results.StatusCode(StatusCodes.Status403Forbidden);
@@ -81,14 +122,17 @@ public static class DashboardExtensions
             }
             return await next(context);
         });
-        group.MapGet("/", (HttpContext http) =>
+        shell.MapGet("/", (HttpContext http) =>
         {
             // 相对资源/API URL 需要尾部斜杠，且必须支持宿主 PathBase。
             if (!(http.Request.Path.Value ?? "").EndsWith('/'))
                 return Results.LocalRedirect((http.Request.PathBase + new PathString(options.Path + "/")).Value!);
-            return Asset("index.html");
+            if (identity == null) return Asset("index.html");
+            using var reader = new StreamReader(typeof(DashboardExtensions).Assembly.GetManifestResourceStream(ResourcePrefix + "index.html")!);
+            var marker = $"<head><meta name=\"joborbit-auth\" content=\"internal\"><meta name=\"joborbit-setup-theme\" content=\"{options.SetupTheme}\">";
+            return Results.Content(reader.ReadToEnd().Replace("<head>", marker), "text/html; charset=utf-8");
         });
-        group.MapGet("/assets/{file}", (string file) =>
+        shell.MapGet("/assets/{file}", (string file) =>
             file == "index.html" || file.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.'))
                 ? Results.NotFound() : Asset(file));
         group.MapGet("/session", (HttpContext http, IAntiforgery antiforgery) =>
@@ -103,7 +147,8 @@ public static class DashboardExtensions
                 title = options.Title
             });
         });
-        group.MapJobOrbitAdmin("/api", options.AuthorizationPolicy, options.ReadOnly);
+        if (identity != null) shell.MapIdentity(identity);
+        AdminEndpoints.MapProtectedApi(group.MapGroup("/api"), options.ReadOnly);
         return endpoints;
     }
 

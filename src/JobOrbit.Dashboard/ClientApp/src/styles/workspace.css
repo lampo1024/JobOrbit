@@ -14,7 +14,7 @@
   flex: 1;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: #cbd4e5 transparent;
+  scrollbar-color: var(--scroll-thumb) transparent;
 }
 .es-content {
   max-width: 1660px;
@@ -23,7 +23,7 @@
   padding: 26px 30px 36px;
 }
 /* 历史页由表格内部滚动，页头、筛选和分页共享视口内的剩余高度。 */
-.es-content:has(> .es-history) {
+.es-content:has(> .es-history, > .es-execution-log) {
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -32,7 +32,7 @@
 .es-top,
 .es-brand {
   height: 68px;
-  background: white;
+  background: var(--surface);
   flex: none;
   display: flex;
   align-items: center;
@@ -43,15 +43,25 @@
   justify-content: space-between;
   gap: 12px;
 }
-.es-update,
 .es-crumb {
   color: var(--muted);
   font-size: 13px;
 }
-.es-update {
-  font-size: 12px;
-  gap: 6px;
-  margin-right: 6px;
+.es-top .es-toolbar-icon.es-button {
+  width: 34px;
+  height: 34px;
+  min-height: 34px;
+  border-radius: 10px;
+  color: var(--secondary);
+  background: var(--canvas);
+}
+.es-top .es-toolbar-icon svg {
+  width: 17px;
+  height: 17px;
+}
+.es-top .es-toolbar-icon.es-button:is([aria-expanded='true'], :hover:not(:disabled)) {
+  color: var(--primary);
+  background: var(--tint);
 }
 .es-crumb strong {
   font-weight: 500;
@@ -69,89 +79,154 @@
   display: none;
 }
 .es-side {
+  --rail-inset: 14px;
+  --nav-selected: color-mix(in srgb, var(--primary) 10%, var(--rail, var(--surface)));
+  --nav-ink: var(--primary);
   display: flex;
   flex-direction: column;
-  width: 232px;
+  width: 224px;
   flex: none;
-  background: white;
+  background: var(--surface);
   border-right: 1px solid var(--line);
-  padding: 0 15px;
+  padding-inline: var(--rail-inset);
   transition: width 0.2s;
-  overflow-y: auto;
+  overflow: hidden;
 }
 .es-brand {
   gap: 10px;
-  padding: 0 5px;
+  padding-inline: calc(var(--rail-inset) + 9px);
+  margin-inline: calc(-1 * var(--rail-inset));
+  border-bottom: 1px solid var(--line);
 }
 .es-brand img {
   flex: none;
+  width: 30px;
+  height: auto;
 }
 .es-brand strong {
-  font-weight: 700;
+  font-weight: 650;
   font-size: 19px;
-  letter-spacing: -0.65px;
+  letter-spacing: -0.5px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .es-side nav {
-  display: flex;
-  flex-direction: column;
-  gap: clamp(3px, 0.6vh, 7px);
-  margin-top: clamp(12px, 2vh, 25px);
+  flex: 1;
+  min-height: 0;
+  /* 只有菜单滚动，品牌和版本区保持可见。预留焦点轮廓，避免被滚动容器裁切。 */
+  margin-inline: -4px;
+  padding: clamp(10px, 1.8dvh, 18px) 4px 14px;
+  scroll-padding-block: 7px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+}
+.es-side nav::-webkit-scrollbar {
+  display: none;
+}
+.es-nav-section {
+  display: grid;
+  gap: 2px;
+}
+.es-nav-section + .es-nav-section {
+  margin-top: clamp(12px, 2.5dvh, 28px);
 }
 .es-nav-label {
-  color: #8d99ac;
+  color: var(--muted);
   font-size: 12px;
-  padding: 0 14px 8px;
+  line-height: 18px;
+  font-weight: 500;
+  letter-spacing: 0.07em;
+  padding: 0 12px 5px;
 }
 .es-side nav .es-button {
-  position: relative;
   justify-content: flex-start;
   width: 100%;
-  height: clamp(37px, 5.5vh, 46px);
-  padding: 0 15px;
-  gap: 13px;
+  /* 覆盖组件的默认最小高度，常见笔记本屏幕可一次看到全部菜单。 */
+  min-height: 33px;
+  height: clamp(33px, 4.6dvh, 43px);
+  padding-inline: 12px;
+  gap: 12px;
   color: var(--secondary);
-  border-radius: 9px;
-  font-weight: 500;
+  border: none;
+  border-radius: 8px;
+  box-shadow: none;
+  font-weight: 400;
   font-size: 14px;
+  white-space: nowrap;
 }
-.es-side nav .es-button svg:not(.es-nav-arrow) {
-  width: 19px;
-  height: 19px;
+.es-side nav .es-button svg {
+  width: 18px;
+  height: 18px;
+  color: color-mix(in srgb, currentColor 80%, var(--muted));
+  stroke-width: 1.75;
 }
-.es-side nav .es-button[aria-current='page'] {
-  background: var(--tint);
-  color: var(--primary);
+.es-side nav .es-button.es-button--quiet:not([aria-current]):hover {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text);
+}
+.es-side nav .es-button.es-button--quiet[aria-current='page'] {
+  background: var(--nav-selected);
+  color: var(--nav-ink);
   font-weight: 600;
 }
-.es-side nav .es-button:disabled {
-  opacity: 1;
+.es-side nav .es-button[aria-current='page'] svg {
+  color: var(--nav-symbol, var(--nav-ink));
+  stroke-width: 2;
 }
-.es-nav-arrow {
-  position: absolute;
-  right: 13px;
-  top: calc(50% - 8px);
+.es-nav-count {
+  margin-left: auto;
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-height: 830px) {
+  .es-nav-section + .es-nav-section {
+    margin-top: clamp(12px, 10dvh - 62px, 20px);
+  }
+  .es-nav-label {
+    padding-bottom: 1px;
+  }
 }
 .es-side-foot {
-  margin-top: auto;
+  flex: none;
+  height: var(--status-bar-height);
+  margin-inline: calc(-1 * var(--rail-inset));
+  padding-inline: calc(var(--rail-inset) + 12px);
+  gap: 8px;
   border-top: 1px solid var(--line);
-  padding: 21px 10px;
   font-size: 12px;
-  font-weight: 500;
-  color: var(--muted);
+  font-weight: 600;
+  color: var(--secondary);
+  white-space: nowrap;
+  outline-offset: -3px;
+}
+.es-side-foot svg {
+  color: var(--primary);
 }
 .es-side-foot small {
+  font-family: Consolas, monospace;
   font-size: 11px;
-  background: var(--canvas);
-  padding: 2px 6px;
-  border-radius: 5px;
+  font-weight: 500;
+  background: var(--tint);
+  color: var(--primary);
+  padding: 1px 7px;
+  border-radius: 6px;
   margin-left: auto;
 }
 @media (min-width: 801px) {
   .es-side.es-compact {
     width: 76px;
+  }
+  .es-compact .es-nav-section + .es-nav-section::before {
+    content: '';
+    width: 22px;
+    height: 1px;
+    margin: 0 auto clamp(8px, 1.6dvh, 16px);
+    background: var(--line);
   }
   .es-compact .es-brand strong,
   .es-compact .es-nav-label,
@@ -169,7 +244,7 @@
 @media (min-width: 801px) and (max-width: 1150px) {
   .es-side {
     width: 206px;
-    padding-inline: 10px;
+    --rail-inset: 10px;
   }
   .es-brand strong {
     font-size: 17px;
@@ -182,6 +257,9 @@
   }
 }
 @media (max-width: 800px) {
+  .es-side nav .es-button {
+    min-height: 44px;
+  }
   .es-side {
     position: fixed;
     inset: 0 auto 0 0;
@@ -231,12 +309,20 @@
   .es-crumb .es-collapse.es-button,
   .es-crumb > span:not(.es-brand-mobile),
   .es-crumb > svg,
-  .es-crumb > strong,
-  .es-top .es-update {
+  .es-crumb > strong {
     display: none;
   }
   .es-crumb {
     gap: 3px;
+    min-width: 0;
+  }
+  .es-brand-mobile {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .es-brand-mobile img {
+    flex: none;
   }
 }
 .es-view-enter-active {

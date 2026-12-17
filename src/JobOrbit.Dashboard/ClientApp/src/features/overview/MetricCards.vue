@@ -56,10 +56,10 @@ const metrics = [
   gap: var(--gap);
 }
 .blue {
-  --tone: #326bfa;
+  --tone: var(--primary);
 }
 .purple {
-  --tone: #8255eb;
+  --tone: var(--accent);
 }
 .orange {
   --tone: #ec921f;
@@ -83,7 +83,7 @@ const metrics = [
   width: 48px;
   height: 48px;
   color: var(--tone);
-  background: color-mix(in srgb, var(--tone) 10%, white);
+  background: color-mix(in srgb, var(--tone) 10%, var(--surface));
 }
 .metric .metric-label {
   display: flex;

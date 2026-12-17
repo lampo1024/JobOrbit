@@ -12,8 +12,17 @@ public static class AdminEndpoints
     public static RouteGroupBuilder MapJobOrbitAdmin(this IEndpointRouteBuilder endpoints,
         string prefix = "/api/scheduler", string policy = "SchedulerAdmin", bool readOnly = false)
     {
-        var api = endpoints.MapGroup(prefix).RequireAuthorization(policy);
+        return MapProtectedApi(endpoints.MapGroup(prefix).RequireAuthorization(policy), readOnly);
+    }
+
+    /// <summary>在已经由宿主策略或内置会话保护的路由组下挂载接口，复用全部业务授权与审计。</summary>
+    /// <param name="api">外层已完成认证的管理路由。</param><param name="readOnly">是否只开放只读请求。</param>
+    /// <returns>已配置的路由组。</returns>
+    internal static RouteGroupBuilder MapProtectedApi(RouteGroupBuilder api, bool readOnly)
+    {
         api.AddEndpointFilter((ctx, next) => AdminSecurity.InvokeAsync(ctx, next, readOnly));
+        api.MapGet("/work-log", (JobOrbitWorkLog log) => log.Recent());
+        api.MapGet("/inspection", (SchedulerEngine engine, CancellationToken ct) => engine.InspectScheduleAsync(ct));
         api.MapGet("/backfills", (string? before, SchedulerEngine engine, CancellationToken ct) => engine.BackfillsAsync(before, ct));
         api.MapGet("/nodes", async (HttpContext http, SchedulerEngine engine, ISchedulerStore store, CancellationToken ct) =>
         {

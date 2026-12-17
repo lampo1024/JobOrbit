@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, onDeactivated, watch } from 'vue'
-import { Plus, Play, Eye, Upload, Download, Trash2 } from '@lucide/vue'
+import { Plus, Play, Eye, Upload, Download, Trash2, Pause, CirclePlay } from '@lucide/vue'
 import JobImport from './JobImport.vue'
 import { downloadJson } from '../../shared/download'
 import { usePage } from '../../shared/dashboard'
@@ -37,6 +37,7 @@ import JobEditor from './JobEditor.vue'
 import EventPublisher from './EventPublisher.vue'
 import { concurrencyLabels } from './policies'
 import { useJobFilters } from './jobFilters'
+import { groupLabel } from '../groups/groupLabels'
 const selected = ref('')
 const running = shallowRef<Job>(),
   source = shallowRef<Job>()
@@ -75,6 +76,7 @@ const {
 } = usePage(async (target) => {
   await load()
   if (target?.create && can('edit')) editing.value = null
+  if (target?.jobId) details.value = target.jobId
 })
 const {
   query,
@@ -191,7 +193,7 @@ function copy(job: Job) {
 </script>
 <template>
   <div class="es-page">
-    <PageHeading title="任务管理">
+    <PageHeading title="任务管理" :selected="checked.length" :limit="100" @clear="checked = []">
       <UiButton :variant="state === 'Deleted' ? 'text' : 'default'" :icon="Trash2" @click="recycle">
         {{ state === 'Deleted' ? '退出回收站' : '回收站' }}
       </UiButton>
@@ -207,6 +209,50 @@ function copy(job: Job) {
       >
         新建任务
       </UiButton>
+      <template v-if="!readOnly" #selection>
+        <UiButton
+          v-if="can('edit')"
+          variant="quiet"
+          :icon="Download"
+          label="导出 JSON"
+          :loading="exporting"
+          :disabled="busy"
+          @click="exportJobs"
+        >
+          <span class="action-text">导出 JSON</span>
+        </UiButton>
+        <UiButton
+          v-if="can('edit')"
+          variant="quiet"
+          :icon="Pause"
+          label="批量暂停"
+          :disabled="busy"
+          @click="batch(1)"
+        >
+          <span class="action-text">批量暂停</span>
+        </UiButton>
+        <UiButton
+          v-if="can('edit')"
+          variant="quiet"
+          :icon="CirclePlay"
+          label="批量恢复"
+          :disabled="busy"
+          @click="batch(0)"
+        >
+          <span class="action-text">批量恢复</span>
+        </UiButton>
+        <UiButton
+          v-if="can('delete')"
+          variant="danger"
+          :icon="Trash2"
+          label="批量删除"
+          :disabled="busy"
+          @click="batch(2)"
+        >
+          <span class="action-text">批量删除</span>
+        </UiButton>
+        <BatchRunButton v-if="canRunNow" :items="batchItems" @done="checked = []" />
+      </template>
     </PageHeading>
     <JobImport v-if="importing" @close="importing = false" />
     <UiTablePanel
@@ -250,30 +296,6 @@ function copy(job: Job) {
           @update:model-value="refreshTable()"
         />
       </template>
-      <div v-if="checked.length" class="es-filters">
-        <BatchRunButton v-if="canRunNow" :items="batchItems" @done="checked = []" />
-        <strong>已选 {{ checked.length }} / 100</strong>
-        <UiButton
-          v-if="can('edit')"
-          variant="text"
-          :icon="Download"
-          :loading="exporting"
-          :disabled="busy"
-          @click="exportJobs"
-        >
-          导出 JSON
-        </UiButton>
-        <UiButton v-if="can('edit')" variant="text" :disabled="busy" @click="batch(1)">
-          批量暂停
-        </UiButton>
-        <UiButton v-if="can('edit')" variant="text" :disabled="busy" @click="batch(0)">
-          批量恢复
-        </UiButton>
-        <UiButton v-if="can('delete')" variant="danger" :disabled="busy" @click="batch(2)">
-          批量删除
-        </UiButton>
-        <UiButton variant="text" @click="checked = []">取消选择</UiButton>
-      </div>
       <UiTable
         v-model:filters="filters"
         :rows="searched"
@@ -311,7 +333,7 @@ function copy(job: Job) {
             </UiButton>
           </div>
         </template>
-        <template #group="{ row }">{{ row.definition.group }}</template>
+        <template #group="{ row }">{{ groupLabel(row.definition.group) }}</template>
         <template #handler="{ row }">{{ row.definition.handlerKey }}</template>
         <template #status="{ row }"><StatusBadge :state="jobState(row.status)" /></template>
         <template #policy="{ row }">

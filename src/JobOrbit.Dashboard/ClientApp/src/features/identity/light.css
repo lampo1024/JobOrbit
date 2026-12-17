@@ -1,0 +1,112 @@
+/* 浅色星图使用独立的前景、半透明玻璃与状态色，避免反转品牌标志和告警语义。 */
+.orbit-shell.light {
+  --light: #2653bb;
+  --sub: #516487;
+  background: #edf4ff;
+  color: #112751;
+}
+.light::before {
+  background-image:
+    linear-gradient(90deg, #667dbd12 1px, transparent 1px),
+    linear-gradient(#667dbd12 1px, transparent 1px);
+}
+.light .glass {
+  background:
+    linear-gradient(145deg, #ffffffeb, #f7faffc9) padding-box,
+    linear-gradient(135deg, #fff, #9baded77, #fff) border-box;
+  box-shadow:
+    0 26px 92px #345baa28,
+    0 4px 16px #3664b00e,
+    inset 0 1px white;
+}
+.light .glass::before {
+  background: linear-gradient(90deg, transparent, #699bff, transparent);
+}
+.light .orbit-title h1,
+.light .glass h2 {
+  color: #122958;
+  text-shadow: 0 2px 25px #ffffffca;
+}
+.light .orbit-title p,
+.light .orbit-footer,
+.light .orbit-meta,
+.light .product,
+.light .trust {
+  color: #37537e;
+}
+.light .footer-lines {
+  background: #45619133;
+}
+.light .credentials label,
+.light .stage,
+.light .es-button--quiet {
+  color: #354d74;
+}
+.light .es-button--quiet:hover {
+  background: #dceaff;
+  color: #244fbc;
+}
+.light .trust svg,
+.light .live-caption span,
+.light .stage-label small {
+  color: #2458b3;
+}
+.light .auth-field :deep(.hys-ui-input-shell) {
+  background: #fff !important;
+  border-color: #cbd9f2 !important;
+  box-shadow: 0 2px 5px #1a4b9e05;
+}
+.light .auth-field :deep(.hys-ui-input-shell:focus-within) {
+  border-color: #497aff !important;
+  box-shadow: 0 0 0 3px #3267f71f !important;
+}
+.light .auth-field :deep(input) {
+  color: #142858 !important;
+  caret-color: #295bc1;
+}
+.light .auth-field :deep(input::placeholder),
+.light .auth-field :deep(svg) {
+  color: #657ba0;
+}
+.light .auth-field :deep(input:-webkit-autofill) {
+  -webkit-text-fill-color: #142858;
+  -webkit-box-shadow: 0 0 0 100px #fff inset;
+}
+.light .track,
+.light .stage:after {
+  background: #d8e4f7;
+}
+.light .track i {
+  background: linear-gradient(100deg, #4f5af8, #0da7d8);
+}
+.light .step-mark,
+.light .journal time {
+  color: #556d90;
+}
+.light .stage-icon,
+.light .journal {
+  background: #eef4ff;
+  border-color: #dce6fa;
+  color: #48638d;
+}
+.light .current .stage-icon {
+  background: #e5eeff;
+  border-color: #85b4ff;
+}
+.light .current .stage-icon,
+.light .current .step-mark {
+  color: #2055c3;
+}
+.light .done .stage-icon {
+  background: #dcf8ef;
+  border-color: #a3e8d1;
+}
+.light .done .stage-icon,
+.light .done .step-mark {
+  color: #027454;
+}
+.light .problem .stage-icon,
+.light .problem .step-mark,
+.light .form-error {
+  color: #b4322a;
+}

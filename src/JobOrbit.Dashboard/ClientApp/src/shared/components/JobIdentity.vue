@@ -25,6 +25,6 @@ defineProps<{ job: JobDefinition; running?: number }>()
 <style scoped>
 .job-running {
   font-size: 16px;
-  box-shadow: inset 0 0 0 1px #315ff41a;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 10%, transparent);
 }
 </style>
