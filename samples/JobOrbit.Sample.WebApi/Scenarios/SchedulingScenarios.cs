@@ -3,21 +3,34 @@ namespace JobOrbit.Sample.Scenarios;
 /// <summary>为源代码 Web 示例和独立命令行演示提供相同的入口。所有按钮都复用 JobOrbit 原有的权限与执行历史。</summary>
 public static class SampleScenarios
 {
-    /// <summary>声明只有人工点击才运行的演示入口，避免首次启动便创建测试订单或周期性工作。</summary>
-    /// <param name="builder">已完成处理器扫描的调度构建器。</param><returns>配置后的调度构建器。</returns>
-    public static SchedulerBuilder AddSampleScenarios(this SchedulerBuilder builder)
+    /// <summary>Web 首装由管理员选择入口，独立命令行演示才自动准备全部任务。</summary>
+    /// <param name="builder">已完成处理器扫描的调度构建器。</param>
+    /// <param name="commandLine">独立的 --demo 宿主没有首装界面。</param>
+    /// <returns>已注册示例服务的调度构建器。</returns>
+    public static SchedulerBuilder AddSampleScenarios(this SchedulerBuilder builder, bool commandLine = false)
     {
         builder.Services.AddSingleton<OrderService>();
-        return builder
-            .AddStartupJob(new("demo.orders.create", "demo.orders.actions", "下单 · 超时未支付自动取消",
-                "订单演示", """{"timeoutSeconds":30}"""))
-            .AddStartupJob(new("demo.orders.pay", "demo.orders.actions", "付款 · 撤销超时检查", "订单演示"))
-            .AddStartupJob(new("demo.orders.list", "demo.orders.actions", "查询最近订单", "订单演示"))
-            .AddStartupJob(new("demo.orders.expire", "demo.orders.expire", "订单到期检查", "订单演示",
-                Concurrency: ConcurrencyPolicy.AllowConcurrent))
-            .AddStartupJob(new("demo.scenarios.start", "demo.scenarios.start", "创建定时任务与事件示例", "调度演示"))
-            .AddStartupJob(new("demo.reminder", "demo.reminder", "延迟提醒", "调度演示",
-                Concurrency: ConcurrencyPolicy.AllowConcurrent));
+        InitializationSample[] options =
+        [
+            new(new("demo.orders.create", "demo.orders.actions", "下单 · 超时未支付自动取消",
+                "订单演示", """{"timeoutSeconds":30}"""), "手动下单，自动预约 30 秒后的到期检查"),
+            new(new("demo.orders.pay", "demo.orders.actions", "付款 · 撤销超时检查", "订单演示"),
+                "模拟付款，撤销该订单的超时预约"),
+            new(new("demo.orders.list", "demo.orders.actions", "查询最近订单", "订单演示"),
+                "手动查询本进程中最近 20 笔模拟订单"),
+            new(new("demo.orders.expire", "demo.orders.expire", "订单到期检查", "订单演示",
+                Concurrency: ConcurrencyPolicy.AllowConcurrent), "供下单时预约，未预建时首次预约会自动创建"),
+            new(new("demo.scenarios.start", "demo.scenarios.start", "创建定时任务与事件示例", "调度演示"),
+                "手动执行后创建 7 种计划，并模拟付款事件"),
+            new(new("demo.reminder", "demo.reminder", "自定义消息提醒", "调度演示",
+                Concurrency: ConcurrencyPolicy.AllowConcurrent), "在延迟计划中指定消息内容和等待时间")
+        ];
+        foreach (var option in options)
+        {
+            if (commandLine) builder.AddStartupJob(option.Definition, option.Trigger);
+            else builder.Services.AddSingleton(option);
+        }
+        return builder;
     }
 }
 

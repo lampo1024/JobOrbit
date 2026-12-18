@@ -7,10 +7,24 @@ public sealed partial class SchedulerEngine
     private async Task InitializeStartupJobsAsync()
     {
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        // 只读取本次首装已确认的示例。宿主声明和回收站记录均优先，示例不得覆盖业务任务。
         var pending = _registry.StartupJobs.Keys.Where(key => !_jobKeys.ContainsKey(key)).ToHashSet(StringComparer.Ordinal);
         foreach (var key in _registry.StartupJobs.Keys.Where(_jobKeys.ContainsKey))
             WorkLog.Write("计划", $"保留已有任务 {key}，状态 {_jobs[_jobKeys[key]].Status}，不覆盖配置");
         WorkLog.Write("计划", $"启动声明 {_registry.StartupJobs.Count} 条，保留已有 {_registry.StartupJobs.Count - pending.Count} 条，待创建 {pending.Count} 条");
+        Dictionary<string, InitializationSample>? additions = null;
+        if (Initialization?.Samples is { Count: > 0 } samples)
+        {
+            additions = new(StringComparer.Ordinal);
+            foreach (var sample in samples)
+            {
+                var key = sample.Definition.Key;
+                if (!_jobKeys.ContainsKey(key) && pending.Add(key)) additions.Add(key, sample);
+            }
+            var message = $"示例任务已选 {samples.Count} 个，待创建 {additions.Count} 个，保留已有 {samples.Count - additions.Count} 个";
+            WorkLog.Write("计划", message);
+            Initialization.Report(88, message);
+        }
         if (pending.Count == 0) return;
         var graph = DependencyGraph();
         var now = Now;
@@ -19,7 +33,8 @@ public sealed partial class SchedulerEngine
         foreach (var key in pending)
         {
             // _jobKeys 包含回收站记录。已有任务不重建、不改名，也不补回被管理员删除的规则。
-            var (definition, trigger) = _registry.StartupJobs[key];
+            var (definition, trigger) = additions != null && additions.TryGetValue(key, out var example)
+                ? (example.Definition, example.Trigger) : _registry.StartupJobs[key];
             try
             {
                 ValidateJob(definition);
@@ -38,6 +53,7 @@ public sealed partial class SchedulerEngine
             }
         }
         await CommitAsync(new(Jobs: jobs, Triggers: rules));
+        if (additions is { Count: > 0 }) Initialization?.Report(90, $"已创建 {additions.Count} 个示例任务");
         WorkLog.Write("计划", $"已提交 {jobs.Count} 个新任务、{rules.Count} 个触发器", started);
     }
 }

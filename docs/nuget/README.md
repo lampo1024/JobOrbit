@@ -57,18 +57,20 @@ app.MapJobOrbit();
 app.Run();
 ```
 
-管理入口默认为 `/scheduler/`。内置超级管理员无需注册宿主登录服务。首次运行前在 `appsettings.json` 设置 `JobOrbit:Authentication:Username` 和 `Password`，密码为 8 至 256 位。下面的空密码需要在本机填写，也可以通过 `JobOrbit__Authentication__Password` 环境变量提供。请勿将真实密码提交到仓库。
+管理入口默认为 `/job-orbit/`。内置超级管理员无需注册宿主登录服务。首次运行前在 `appsettings.json` 设置 `JobOrbit:Authentication:Username` 和 `Password`，密码为 8 至 256 位。下面的空密码需要在本机填写，也可以通过 `JobOrbit__Authentication__Password` 环境变量提供。请勿将真实密码提交到仓库。
 
 ```json
 {
   "JobOrbit": {
     "Authentication": { "Username": "admin", "Password": "", "AutoInitialize": false },
-    "Dashboard": { "SetupTheme": "Dark" }
+    "Dashboard": { "Path": "/job-orbit", "SetupTheme": "Dark" }
   }
 }
 ```
 
-登录后选择「开始初始化」，可查看存储检查、MySQL 迁移、任务恢复和调度启动的实时记录。`SetupTheme` 可改为 `Light`。进入控制台后，可从顶部调色板切换五套浅色主题和两套深色主题（夜航蓝、松影青）。
+把 `JobOrbit:Dashboard:Path` 改为 `/ops/jobs` 并重启宿主，可使用 `/ops/jobs/` 访问面板。管理 API、登录与实时推送自动使用相同前缀。
+
+登录后可按需勾选示例任务，默认不创建。选择「开始初始化」，可查看存储检查、MySQL 迁移、任务恢复和调度启动的实时记录。`SetupTheme` 可改为 `Light`。进入控制台后，可从顶部调色板切换五套浅色主题和两套深色主题（夜航蓝、松影青）。
 
 管理员账号与安装标记保存在服务账号的本地应用数据目录。生产环境建议用 `JobOrbit:Authentication:DataDirectory` 指定独立、持久、可写且不对外提供静态访问的绝对路径。只保存密码哈希，首次创建后可移除初始密码，改密请点击控制台右上角头像，在「修改密码」弹窗中完成。成功初始化的实例重启后自动恢复。无人值守的首次部署可设置 `AutoInitialize=true`。兼容原宿主策略的项目可显式选择 `JobOrbit:Authentication:Mode=Host`。
 
@@ -133,7 +135,7 @@ public sealed class ReportJob : IScheduledJob<string>
 
 - 管理员可以在线调整调度参数、查看历史版本并恢复配置。
 - 数据维护页展示表行数，支持按分类预览、手动清理和自动保留策略。已确认的清理会在刷新后继续执行，进度通过 SSE 推送。
-- 管理面板支持页面链接及浏览器前进、后退。可直接访问 `/scheduler/#/settings` 和 `/scheduler/#/maintenance`。
+- 管理面板支持页面链接及浏览器前进、后退。可直接访问 `/job-orbit/#/settings` 和 `/job-orbit/#/maintenance`。
 
 ## License
 

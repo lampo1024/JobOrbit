@@ -30,6 +30,7 @@ import { authRequest, identityKey, type IdentityState, type Step } from './ident
 import { createPlayback } from './playback'
 import OrbitDisplay from './OrbitDisplay.vue'
 import SpaceBackdrop from './SpaceBackdrop.vue'
+import SetupSamples from './SetupSamples.vue'
 
 const view = ref<'loading' | 'login' | 'setup' | 'dashboard'>('loading')
 const username = ref(''),
@@ -63,6 +64,9 @@ const percent = computed(() => latest.value?.percent ?? 0)
 const failed = computed(() => phase.value === 'failed' || phase.value === 'retry')
 const complete = computed(() => phase.value === 'ready')
 const setup = computed(() => view.value === 'setup')
+const includeSamples = ref(false)
+const sampleKeys = ref<string[]>([])
+const choosingSamples = computed(() => phase.value === 'pending' && includeSamples.value)
 const stages = [
   { icon: ShieldCheck, label: '管理员身份验证', to: 0 },
   { icon: Database, label: '存储连接与结构检查', to: 76 },
@@ -172,7 +176,12 @@ function begin() {
     return
   }
   void run(async () => {
-    await authRequest('initialize', state.value)
+    // 重试不提交新选择，由服务端沿用首次确认的清单。
+    await authRequest(
+      'initialize',
+      state.value,
+      phase.value === 'pending' ? { sampleKeys: includeSamples.value ? sampleKeys.value : [] } : {},
+    )
   })
 }
 provide(identityKey, {
@@ -199,7 +208,11 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <App v-if="view === 'dashboard'" />
-  <div v-else class="orbit-shell" :class="{ install: setup, light }">
+  <div
+    v-else
+    class="orbit-shell"
+    :class="{ install: setup, preparing: setup && phase === 'pending', light }"
+  >
     <SpaceBackdrop :key="String(light)" :light="light" />
     <header class="orbit-nav">
       <div class="orbit-logo">
@@ -287,7 +300,14 @@ onBeforeUnmount(() => {
               </HysInput>
             </label>
           </div>
-          <div v-else class="setup-steps">
+          <SetupSamples
+            v-if="setup && phase === 'pending' && state?.samples?.length"
+            v-model="sampleKeys"
+            v-model:enabled="includeSamples"
+            :options="state.samples"
+            :busy="busy"
+          />
+          <div v-if="setup && !choosingSamples" class="setup-steps">
             <div
               class="track"
               role="progressbar"
@@ -370,7 +390,9 @@ onBeforeUnmount(() => {
             class="launch"
             variant="primary"
             :loading="busy || phase === 'running'"
-            :disabled="!online || busy || phase === 'running'"
+            :disabled="
+              !online || busy || phase === 'running' || (choosingSamples && !sampleKeys.length)
+            "
             :icon="complete ? ArrowRight : failed ? RotateCw : Rocket"
             @click="begin"
           >
@@ -381,7 +403,9 @@ onBeforeUnmount(() => {
                   ? '重试初始化'
                   : phase === 'running'
                     ? '正在初始化'
-                    : '开始初始化'
+                    : choosingSamples && sampleKeys.length
+                      ? `开始初始化 · 含 ${sampleKeys.length} 个示例`
+                      : '开始初始化'
             }}
           </UiButton>
           <div class="trust">

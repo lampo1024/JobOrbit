@@ -31,10 +31,10 @@ using JobOrbit.Dashboard;
 builder.Services.AddJobOrbitDashboard(builder.Configuration);
 // app.UseAuthentication(); app.UseAuthorization();
 app.MapJobOrbitDashboard();
-// 也可显式覆盖：app.MapJobOrbitDashboard("/ops/scheduler");
+// 也可显式覆盖：app.MapJobOrbitDashboard("/ops/job-orbit");
 ```
 
-不调用 Map 则无 HTTP 端点；`Enabled=false` 时 Map 不注册任何路由。Dashboard 配置位于 `Scheduler:Dashboard`，也支持 `AddJobOrbitDashboard(config, o => ...)`。Path 不允许根路径、模板、路径穿越；支持多级路径和 PathBase，要求反向代理正确设置 PathBase。访问无尾斜杠路径时重定向到带斜杠路径。
+未调用 Map 或设置 `Enabled=false` 时不注册面板路由。默认入口为 `/job-orbit/`。在 `appsettings.json` 配置 `JobOrbit:Dashboard:Path` 可改变挂载路径。手工注册也兼容旧版 `Scheduler:Dashboard`，可通过 `AddJobOrbitDashboard(config, o => ...)` 覆盖。Path 支持多级路径和 PathBase，不能使用根路径、路由模板或路径穿越。反向代理需正确设置 PathBase。访问无尾斜杠路径时重定向到带斜杠路径。
 
 ## 页面与操作
 
@@ -59,7 +59,7 @@ app.MapJobOrbitDashboard();
 
 ## 前端开发与预览
 
-启动 WebApi 示例后，在 `src/JobOrbit.Dashboard/ClientApp` 下执行 `npm ci` 和 `npm run dev`，访问 `http://127.0.0.1:5174/`。Vite 仅监听本机，将登录、初始化进度、会话和管理请求转发到 `http://127.0.0.1:5080/scheduler/`，使用示例的内置登录和防伪保护。预览操作会读写示例使用的数据库。前端固定使用 `5174`，支持热更新，端口被占用时停止启动。若示例端口有变，在同目录的 `.env.development.local` 设置 `JOBORBIT_API_PORT` 为实际后端端口，前端地址保持不变。若挂载路径有变，请同步调整 `vite.config.ts` 中的代理路径和 Cookie 路径。
+启动 WebApi 示例后，在 `src/JobOrbit.Dashboard/ClientApp` 下执行 `npm ci` 和 `npm run dev`，访问 `http://127.0.0.1:5174/`。Vite 仅监听本机，将登录、初始化进度、会话和管理请求转发到 `http://127.0.0.1:5080/job-orbit/`，使用示例的内置登录和防伪保护。预览操作会读写示例使用的数据库。Vite 启动时读取 WebApi 示例 `appsettings.json` 中的 `JobOrbit:Dashboard:Path`，管理路径和 Cookie 路径同步调整。若后端使用其他端口或路径，可在 `.env.development.local` 设置 `JOBORBIT_API_PORT` 和 `JOBORBIT_API_PATH` 后重启 Vite，前端端口仍为 `5174`。
 
 - `src/features` 按 overview、jobs、triggers、history 聚合页面、编辑器和领域规则。
 - `src/shared/components` 集中封装 HYS-UI 控件和跨页面组件。页面通过这些组件使用表格、选择器、输入框、日期时间和对话框。

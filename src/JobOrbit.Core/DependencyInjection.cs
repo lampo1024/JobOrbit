@@ -9,7 +9,7 @@ public sealed class JobRegistry
 {
     internal JobOrbitWorkLog WorkLog { get; } = new();
     internal Dictionary<string, (JobDefinition Definition, TriggerDefinition? Trigger)> StartupJobs { get; } = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (Type Handler, Action<string?>? Validate)> _handlers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (Type Handler, Action<string?>? Validate, bool Selectable)> _handlers = new(StringComparer.Ordinal);
     // 类型调用不能任意选取同一实现绑定的多个处理器标识，避免投递给错误的业务配置。
     private readonly Dictionary<Type, string?> _keysByType = new();
 
@@ -17,14 +17,17 @@ public sealed class JobRegistry
     /// <param name="key">任务定义引用的唯一处理器标识。</param>
     /// <param name="handler">由工作线程从依赖注入容器解析的处理器类型。</param>
     /// <param name="validate">保存前的同步参数校验，不能发送网络请求。</param>
-    internal void Add(string key, Type handler, Action<string?>? validate = null)
+    /// <param name="selectable">仅服务固定任务的内部处理器不能成为用户新建任务时的默认选项。</param>
+    internal void Add(string key, Type handler, Action<string?>? validate = null, bool selectable = true)
     {
         TriggerCalculator.ValidateKey(key, "HandlerKey");
-        if (!_handlers.TryAdd(key, (handler, validate))) throw new InvalidOperationException($"Handler '{key}' already registered.");
+        if (!_handlers.TryAdd(key, (handler, validate, selectable))) throw new InvalidOperationException($"Handler '{key}' already registered.");
         if (!_keysByType.TryAdd(handler, key)) _keysByType[handler] = null;
         WorkLog.Write("注册", $"任务处理器 {key} → {handler.FullName}");
     }
     public IReadOnlyList<string> Keys => _handlers.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray();
+    /// <summary>仅向管理面板提供可绑定到任意新任务的处理器。</summary>
+    internal string[] SelectableKeys => _handlers.Where(x => x.Value.Selectable).Select(x => x.Key).Order(StringComparer.Ordinal).ToArray();
     public bool Contains(string key) => _handlers.ContainsKey(key);
     /// <summary>解析代码中引用的处理器，只允许已通过扫描或显式注册的类型。</summary>
     /// <param name="type">业务方指定的任务类型。</param><returns>注册表中与该类型唯一对应的标识。</returns>

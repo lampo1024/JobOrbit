@@ -1,5 +1,5 @@
 ### 使用 WebApi 示例的内置管理员会话。按顺序执行握手、登录、检查和初始化请求，客户端须保留 Cookie。
-@root = http://127.0.0.1:5080/scheduler
+@root = http://127.0.0.1:5080/job-orbit
 @base = {{root}}/api
 
 ### 获取匿名防伪令牌

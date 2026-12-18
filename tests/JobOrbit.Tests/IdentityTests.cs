@@ -15,13 +15,14 @@ public sealed class IdentityTests
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "joborbit-tests-" + Guid.NewGuid().ToString("N"));
     private readonly string _password = Guid.NewGuid().ToString("N");
 
-    private async Task<WebApplication> Start(string? mysql = null, bool restart = false)
+    private async Task<WebApplication> Start(string? mysql = null, bool restart = false, bool auto = false, string? path = "/ops")
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Configuration["JobOrbit:Scan:Enabled"] = "false";
         builder.Configuration["JobOrbit:Authentication:DataDirectory"] = _directory;
-        builder.Configuration["JobOrbit:Dashboard:Path"] = "/ops";
+        if (path != null) builder.Configuration["JobOrbit:Dashboard:Path"] = path;
+        if (auto) builder.Configuration["JobOrbit:Authentication:AutoInitialize"] = "true";
         if (restart) builder.Configuration["JobOrbit:Dashboard:SetupTheme"] = "light";
         if (!restart)
         {
@@ -37,10 +38,12 @@ public sealed class IdentityTests
     }
 
     /// <summary>TestServer 默认没有 Cookie 容器，用独立浏览器状态模拟登录前后令牌轮换。</summary>
-    private sealed class Browser(HttpClient client)
+    private sealed class Browser(HttpClient client, string path = "/ops")
     {
         private readonly Dictionary<string, string> _cookies = [];
         internal readonly HttpClient Client = client;
+        internal string[] Options { get; private set; } = [];
+        internal string? CookieScope { get; private set; }
 
         /// <summary>收集服务器的 Cookie 替换和清除指令。</summary>
         /// <param name="response">当前请求响应。</param>
@@ -49,6 +52,8 @@ public sealed class IdentityTests
             if (!response.Headers.TryGetValues("Set-Cookie", out var cookies)) return;
             foreach (var value in cookies)
             {
+                if (value.StartsWith("JobOrbit.", StringComparison.Ordinal))
+                    CookieScope = value.Split(';').Select(x => x.Trim()).First(x => x.StartsWith("path=", StringComparison.OrdinalIgnoreCase))[5..];
                 var pair = value.Split(';')[0].Split('=', 2);
                 _cookies[pair[0]] = pair[1];
             }
@@ -60,9 +65,11 @@ public sealed class IdentityTests
         /// <returns>当前账号对应的登录或初始化阶段。</returns>
         internal async Task<string> State()
         {
-            using var response = await Client.GetAsync("/ops/auth/state");
+            using var response = await Client.GetAsync(path + "/auth/state");
             Accept(response);
             var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Options = body.GetProperty("samples") is { ValueKind: JsonValueKind.Array } samples
+                ? samples.EnumerateArray().Select(x => x.GetProperty("key").GetString()!).ToArray() : [];
             var header = body.GetProperty("headerName").GetString()!;
             Client.DefaultRequestHeaders.Remove(header);
             Client.DefaultRequestHeaders.Add(header, body.GetProperty("token").GetString()!);
@@ -74,10 +81,48 @@ public sealed class IdentityTests
         /// <param name="next">改密时使用的新密码。</param><returns>响应状态码。</returns>
         internal async Task<HttpStatusCode> Post(string action, string password = "", string? next = null)
         {
-            using var response = await Client.PostAsJsonAsync("/ops/auth/" + action, new { username = "operator", password, newPassword = next });
+            using var response = await Client.PostAsJsonAsync(path + "/auth/" + action, new { username = "operator", password, newPassword = next });
             Accept(response);
             return response.StatusCode;
         }
+
+        /// <summary>模拟首装勾选，保留登录后的防伪头。</summary>
+        /// <param name="sampleKeys">浏览器提交的任务标识。</param><returns>初始化请求的响应状态。</returns>
+        internal async Task<HttpStatusCode> Initialize(params string[] sampleKeys)
+        {
+            using var response = await Client.PostAsJsonAsync(path + "/auth/initialize", new { sampleKeys });
+            return response.StatusCode;
+        }
+    }
+
+    /// <summary>验证默认路径和多级自定义路径上的登录、尾斜杠、Cookie 及管理接口一致。</summary>
+    /// <param name="path">配置中的路径，空引用表示使用组件默认值。</param>
+    /// <param name="mount">预期的路由前缀。</param>
+    /// <returns>从浏览器访问到初始化完成的检查结果。</returns>
+    [Theory]
+    [InlineData(null, "/job-orbit")]
+    [InlineData("/company/ops.jobs/", "/company/ops.jobs")]
+    public async Task DashboardUsesConfiguredMount(string? path, string mount)
+    {
+        try
+        {
+            await using var app = await Start(path: path);
+            var client = app.GetTestClient();
+            var user = new Browser(client, mount);
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/scheduler/")).StatusCode);
+            Assert.Equal(mount + "/", (await client.GetAsync(mount)).Headers.Location?.OriginalString);
+            Assert.Contains("joborbit-auth", await client.GetStringAsync(mount + "/"));
+            Assert.Equal("login", await user.State());
+            Assert.Equal(HttpStatusCode.NoContent, await user.Post("login", _password));
+            Assert.Equal(mount, user.CookieScope);
+            Assert.Equal("pending", await user.State());
+            Assert.Equal(HttpStatusCode.NoContent, await user.Initialize());
+            await app.Services.GetRequiredService<IScheduler>().GetSnapshotAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(mount + "/session")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(mount + "/api/jobs")).StatusCode);
+            await app.StopAsync();
+        }
+        finally { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
     }
 
     /// <summary>请求头已收到后才触发初始化，验证同一连接最终收到真实的 ready 状态。</summary>
@@ -118,6 +163,8 @@ public sealed class IdentityTests
                 Assert.Contains("ready", tail);
                 Assert.Contains("100", tail);
                 Assert.Equal("ready", await browser.State());
+                Assert.Empty(await scheduler.ListJobsAsync());
+                Assert.DoesNotContain("joborbit.example", (await browser.Client.GetFromJsonAsync<string[]>("/ops/api/handlers"))!);
                 Assert.Equal(HttpStatusCode.OK, (await browser.Client.GetAsync("/ops/api/jobs")).StatusCode);
                 var log = Assert.Single((await browser.Client.GetFromJsonAsync<StartupLogRun[]>("/ops/api/work-log"))!);
                 Assert.Equal("ready", log.State);
@@ -153,6 +200,108 @@ public sealed class IdentityTests
         finally { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
     }
 
+    /// <summary>首装请求不能注入任意任务，选中的任务能实际执行，重启内存节点只还原管理员选项。</summary>
+    /// <returns>验证目录可见性、重复提交、倒计时和恢复。</returns>
+    [Fact]
+    public async Task OnlySelectedExamplesRunAndRestore()
+    {
+        const string sales = "joborbit.example.sales", reminder = "joborbit.example.reminder", stock = "joborbit.example.inventory";
+        string[] keys = [sales, reminder, stock];
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var ct = timeout.Token;
+        try
+        {
+            await using (var app = await Start())
+            {
+                var user = new Browser(app.GetTestClient());
+                Assert.Equal("login", await user.State());
+                Assert.Empty(user.Options);
+                Assert.Equal(HttpStatusCode.Unauthorized, await user.Initialize(sales));
+                Assert.Equal(HttpStatusCode.NoContent, await user.Post("login", _password));
+                Assert.Equal("pending", await user.State());
+                Assert.All(keys, k => Assert.Contains(k, user.Options));
+                Assert.Equal(HttpStatusCode.BadRequest, await user.Initialize(sales, "arbitrary.job"));
+                Assert.Equal(HttpStatusCode.BadRequest, await user.Initialize(sales, sales));
+                Assert.Equal("pending", await user.State());
+                Assert.Equal(HttpStatusCode.NoContent, await user.Initialize(keys));
+                Assert.Equal(HttpStatusCode.NoContent, await user.Initialize(stock, sales, reminder));
+                Assert.Equal(HttpStatusCode.Conflict, await user.Initialize(stock));
+                var scheduler = app.Services.GetRequiredService<IScheduler>();
+                var jobs = await scheduler.ListJobsAsync(ct);
+                Assert.Equal(keys.Order(), jobs.Select(j => j.Definition.Key).Order());
+                var rule = Assert.Single(await scheduler.ListTriggersAsync(jobs.Single(j => j.Definition.Key == stock).Id, ct));
+                Assert.Equal(3, rule.Definition.MaxFires);
+                Assert.Equal("ready", await user.State());
+                Assert.Empty(user.Options);
+                foreach (var key in new[] { sales, reminder })
+                {
+                    var id = await scheduler.TriggerNowAsync(jobs.Single(j => j.Definition.Key == key).Id, ct: ct);
+                    ExecutionRecord? execution;
+                    while ((execution = await scheduler.GetExecutionAsync(id, ct)) is not { IsTerminal: true })
+                        await Task.Delay(20, ct);
+                    Assert.Equal(ExecutionStatus.Succeeded, execution.Status);
+                    Assert.Contains(key == sales ? "504.2" : "倒计时", execution.Attempts.Last().Report!.Result);
+                }
+                Assert.Equal(1, (await scheduler.GetSnapshotAsync(ct)).Delayed);
+                await app.StopAsync(ct);
+            }
+            await using var next = await Start(restart: true);
+            var restored = await next.Services.GetRequiredService<IScheduler>().ListJobsAsync(ct);
+            Assert.Equal(keys.Order(), restored.Select(j => j.Definition.Key).Order());
+            await next.StopAsync(ct);
+        }
+        finally { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
+    }
+
+    /// <summary>无人值守安装没有显式勾选，不得写入任何示例或定时规则。</summary>
+    /// <returns>自动安装后调度器中的任务和规则计数检查。</returns>
+    [Fact]
+    public async Task AutomaticInstallationDoesNotSeedSamples()
+    {
+        try
+        {
+            await using var app = await Start(auto: true);
+            var snapshot = await app.Services.GetRequiredService<IScheduler>().GetSnapshotAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(0, snapshot.Jobs);
+            Assert.Equal(0, snapshot.Triggers);
+            await app.StopAsync();
+        }
+        finally { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
+    }
+
+    /// <summary>持久化实例的示例只在首装时创建。重启必须保留原任务和管理员的暂停操作。</summary>
+    /// <returns>验证重启前后的任务标识、版本和状态。</returns>
+    [Fact, Trait("Category", "MySql")]
+    public async Task PersistentSampleIsNotRecreatedOnRestart()
+    {
+        const string key = "joborbit.example.sales";
+        var connection = Environment.GetEnvironmentVariable("ES_TEST_MYSQL") ?? throw new InvalidOperationException("Set ES_TEST_MYSQL.");
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var ct = limit.Token;
+        try
+        {
+            JobRecord paused;
+            await using (var app = await Start(connection))
+            {
+                var user = new Browser(app.GetTestClient());
+                await user.State();
+                Assert.Equal(HttpStatusCode.NoContent, await user.Post("login", _password));
+                await user.State();
+                Assert.Equal(HttpStatusCode.NoContent, await user.Initialize(key));
+                var scheduler = app.Services.GetRequiredService<IScheduler>();
+                var job = Assert.Single(await scheduler.ListJobsAsync(ct), j => j.Definition.Key == key);
+                paused = await scheduler.SetJobStatusAsync(job.Id, JobStatus.Paused, ct);
+                await app.StopAsync(ct);
+            }
+            await using var restored = await Start(connection, restart: true);
+            var jobs = await restored.Services.GetRequiredService<IScheduler>().ListJobsAsync(ct);
+            var sample = Assert.Single(jobs, j => j.Definition.Key == key);
+            Assert.Equal((paused.Id, paused.Version, JobStatus.Paused), (sample.Id, sample.Version, sample.Status));
+            await restored.StopAsync(ct);
+        }
+        finally { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
+    }
+
     /// <summary>连接失败时宿主仍能提供状态页，不向浏览器回传连接字符串或异常详情。</summary>
     /// <returns>验证重试入口、错误隔离及停机取消。</returns>
     [Fact]
@@ -167,7 +316,14 @@ public sealed class IdentityTests
             await user.State();
             for (var i = 0; i < 2; i++)
             {
-                Assert.Equal(HttpStatusCode.NoContent, await user.Post("initialize"));
+                if (i == 0)
+                    Assert.Equal(HttpStatusCode.NoContent, await user.Initialize("joborbit.example.sales"));
+                else
+                {
+                    // 连接失败后的重试仍按首次选择执行，其他页面不能把它换成另一批任务。
+                    Assert.Equal(HttpStatusCode.Conflict, await user.Initialize("joborbit.example.monitor"));
+                    Assert.Equal(HttpStatusCode.NoContent, await user.Post("initialize"));
+                }
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
                 using var response = await user.Client.GetAsync("/ops/auth/progress", HttpCompletionOption.ResponseHeadersRead, timeout.Token);
                 using var reader = new StreamReader(await response.Content.ReadAsStreamAsync());

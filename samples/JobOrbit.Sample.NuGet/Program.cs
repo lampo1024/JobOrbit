@@ -17,10 +17,16 @@ builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
 // 两个 NuGet 包会引入调度引擎、契约和管理 API。HTTP 示例只允许回调本进程。
-builder.Services.AddJobOrbit(builder.Configuration)
+builder.Services.AddJobOrbit(builder.Configuration, sectionName: "JobOrbit")
     .AddJob<SalesSummaryJob>(SalesSummaryJob.HandlerKey)
     .AddHttpJob(origin);
-builder.Services.AddJobOrbitDashboard(builder.Configuration);
+// 已发布的 1.4.0 手工接入默认读取旧配置节，显式绑定以便与整合包示例共用相同配置。
+builder.Services.AddJobOrbitDashboard(configure: options =>
+{
+    options.Path = "/job-orbit";
+    builder.Configuration.GetSection("JobOrbit:Dashboard").Bind(options);
+    if (options.Path.EndsWith('/')) options.Path = options.Path[..^1];
+});
 builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
     {
@@ -35,7 +41,7 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 // 仅在本机演示时签发临时身份，生产项目应删除此入口并使用宿主已有的登录流程。
-app.MapGet("/", async (HttpContext http) =>
+app.MapGet("/", async (HttpContext http, DashboardOptions dashboard) =>
 {
     if (http.Connection.RemoteIpAddress is not { } ip || !IPAddress.IsLoopback(ip))
         return Results.NotFound();
@@ -44,7 +50,7 @@ app.MapGet("/", async (HttpContext http) =>
         [new Claim(ClaimTypes.Name, "本地演示"), new Claim(ClaimTypes.Role, "SchedulerAdmin")],
         CookieAuthenticationDefaults.AuthenticationScheme);
     await http.SignInAsync(new ClaimsPrincipal(identity));
-    return Results.Redirect("/scheduler/");
+    return Results.LocalRedirect($"{http.Request.PathBase}{dashboard.Path}/");
 });
 app.MapGet("/demo/health", () => Results.Ok(new { status = "ok", timeUtc = DateTimeOffset.UtcNow }));
 app.MapJobOrbitDashboard();

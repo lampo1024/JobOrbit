@@ -24,6 +24,15 @@ export interface IdentityState {
   token: string
   headerName: string
   state: Phase | 'login'
+  samples?: SetupSample[] | null
+}
+
+/** 仅在登录后的首装阶段由宿主提供，客户端不持有实际执行参数。 */
+export interface SetupSample {
+  key: string
+  name: string | null
+  group: string
+  description: string
 }
 
 /** 防伪令牌随登录身份更换。密码仅经同源 JSON 请求体提交，不进入地址、日志或浏览器存储。 */

@@ -13,8 +13,8 @@ namespace JobOrbit.Dashboard;
 /// <summary>独立管理员身份与有期限的内存会话。独立于宿主认证，并可在调度库尚未建表时登录。</summary>
 internal sealed class DashboardIdentity : ISchedulerAccessProvider
 {
-    /// <summary>本地账号文件只保存哈希和安装标志，避免在重启时重新接受初始口令。</summary>
-    private sealed record Account(string Username, string Hash, bool Installed);
+    /// <summary>账号文件保存密码哈希和安装结果。内存模式仅记住选中的标识，不保存业务参数。</summary>
+    private sealed record Account(string Username, string Hash, bool Installed, string[]? MemorySamples = null);
     private readonly PasswordHasher<string> _hasher = new();
     private readonly object _gate = new();
     private readonly Dictionary<string, DateTimeOffset> _sessions = new(StringComparer.Ordinal);
@@ -28,15 +28,24 @@ internal sealed class DashboardIdentity : ISchedulerAccessProvider
     private DateTimeOffset _window;
 
     internal SchedulerInitialization Setup { get; }
+    internal InitializationSample[] Samples { get; }
+    private readonly bool _memory;
     internal string PrivateDirectory => Path.GetDirectoryName(_file)!;
 
     /// <summary>读取已保存账号，首次使用只从配置加载初始凭据。文件异常时拒绝回退到旧密码。</summary>
     /// <param name="config">宿主 JobOrbit:Authentication 节。</param><param name="env">用于区分宿主的应用标识。</param>
     /// <param name="path">面板的 Cookie 范围。</param>
-    internal DashboardIdentity(IConfiguration config, IHostEnvironment env, string path)
+    /// <param name="samples">本次部署可用的示例任务目录。</param>
+    /// <param name="memory">内存存储重启后没有任务记录，需按安装选择重建示例。</param>
+    internal DashboardIdentity(IConfiguration config, IHostEnvironment env, string path,
+        InitializationSample[] samples, bool memory)
     {
+        Samples = samples;
+        _memory = memory;
         _path = path;
-        var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(env.ApplicationName + "|" + env.EnvironmentName + "|" + path)))[..16];
+        string InstanceKey(string mount) => Convert.ToHexString(SHA256.HashData(
+            Encoding.UTF8.GetBytes(env.ApplicationName + "|" + env.EnvironmentName + "|" + mount)))[..16];
+        var key = InstanceKey(path);
         _cookie = "JobOrbit." + key;
         var minutes = config.GetValue("SessionMinutes", 480);
         if (minutes is < 1 or > 10080) throw new InvalidOperationException("JobOrbit 会话有效期应为 1 至 10080 分钟。");
@@ -48,6 +57,12 @@ internal sealed class DashboardIdentity : ISchedulerAccessProvider
             var home = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             if (string.IsNullOrEmpty(home)) throw new InvalidOperationException("请配置 JobOrbit:Authentication:DataDirectory。");
             directory = Path.Combine(home, "JobOrbit", key);
+            // 默认路由更名后仍使用原管理员、首装标记和工作日志。自定义路径和显式账号目录保持隔离。
+            if (path == DashboardOptions.DefaultPath && !File.Exists(Path.Combine(directory, "administrator.json")))
+            {
+                var previous = Path.Combine(home, "JobOrbit", InstanceKey("/scheduler"));
+                if (File.Exists(Path.Combine(previous, "administrator.json"))) directory = previous;
+            }
         }
         if (!Path.IsPathFullyQualified(directory))
             throw new InvalidOperationException("JobOrbit 账号目录需要使用绝对路径。");
@@ -71,7 +86,13 @@ internal sealed class DashboardIdentity : ISchedulerAccessProvider
             else Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             Save(_account, false);
         }
-        Setup = new(_account.Installed || config.GetValue("AutoInitialize", false), MarkInstalled);
+        Setup = new(false, MarkInstalled);
+        if (_account.Installed || config.GetValue("AutoInitialize", false))
+        {
+            // 持久化库只恢复原记录。升级、自动首装或更换存储时均不能默认导入新的示例。
+            var keys = _account.Installed && memory ? _account.MemorySamples : null;
+            Setup.Start(keys == null ? [] : samples.Where(x => keys.Contains(x.Definition.Key)).ToArray());
+        }
     }
 
     // 同目录原子替换，进程异常退出也不能将半个账号记录或初始口令写入正式文件。
@@ -96,7 +117,34 @@ internal sealed class DashboardIdentity : ISchedulerAccessProvider
     private void MarkInstalled()
     {
         lock (_gate)
-            if (!_account.Installed) Save(_account with { Installed = true }, true);
+            if (!_account.Installed) Save(_account with
+            {
+                Installed = true,
+                MemorySamples = _memory && Setup.Samples.Count > 0 ? Setup.Samples.Select(x => x.Definition.Key).ToArray() : null
+            }, true);
+    }
+
+    /// <summary>仅接受目录中的标识，提交前在会话锁内复核身份，避免登出或改密后的旧页面启动安装。</summary>
+    /// <param name="http">已通过防伪校验的管理员请求。</param>
+    /// <param name="keys">显式勾选的任务标识，旧版空请求不创建示例。</param>
+    /// <returns>受理结果，或无效选择、并发冲突、会话过期的提示。</returns>
+    internal IResult Initialize(HttpContext http, string[]? keys)
+    {
+        InitializationSample[]? selected = null;
+        if (keys != null)
+        {
+            if (keys.Length > Samples.Length) return Results.BadRequest(new { error = "示例任务数量超出可选范围。" });
+            var requested = keys.ToHashSet(StringComparer.Ordinal);
+            selected = Samples.Where(x => requested.Contains(x.Definition.Key)).ToArray();
+            if (selected.Length != keys.Length)
+                return Results.BadRequest(new { error = "示例任务不存在或重复，请刷新后重新选择。" });
+        }
+        lock (_gate)
+        {
+            if (Current(http) == null) return Results.Unauthorized();
+            return Setup.Start(selected) ? Results.NoContent()
+                : Results.Conflict(new { error = "其他窗口已开始初始化，请刷新查看实际进度。" });
+        }
     }
 
     private CookieOptions Cookie(HttpContext http) => new()

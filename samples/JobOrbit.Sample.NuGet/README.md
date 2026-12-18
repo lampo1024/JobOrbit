@@ -1,6 +1,6 @@
 # JobOrbit NuGet 接入示例
 
-这是一个可单独复制运行的 .NET 10 Web 项目。项目只引用 NuGet.org 上的 [JobOrbit.Dashboard](https://www.nuget.org/packages/JobOrbit.Dashboard/1.2.1) 和 [JobOrbit.Persistence.MySql](https://www.nuget.org/packages/JobOrbit.Persistence.MySql/1.2.1) 1.2.1。NuGet 会自动还原其余三个模块。面板资源已内嵌，无需安装 Node.js 或构建仓库中的源码项目。
+这是一个可单独复制运行的 .NET 10 Web 项目。项目直接引用 NuGet.org 上的 [JobOrbit.Dashboard 1.4.0](https://www.nuget.org/packages/JobOrbit.Dashboard/1.4.0) 和 [JobOrbit.Persistence.MySql 1.4.0](https://www.nuget.org/packages/JobOrbit.Persistence.MySql/1.4.0)。NuGet 会自动还原其余三个模块。面板资源已内嵌，无需安装 Node.js 或构建仓库中的源码项目。
 
 ## 本地运行
 
@@ -11,6 +11,8 @@ dotnet run
 ```
 
 打开 [http://127.0.0.1:5081/](http://127.0.0.1:5081/)。根路径为本机浏览器签发演示身份并跳转到管理面板。按 Ctrl+C 停止。默认使用内存存储，进程退出后数据清空。
+
+本示例在 [appsettings.json](appsettings.json) 中将 `JobOrbit:Dashboard:Path` 设为 `/job-orbit`。如改为 `/ops/tasks`，重启后根路径会自动跳转到 `/ops/tasks/`。无需修改登录代码或前端资源。
 
 **仅限本地演示。** 本机用户无需密码即可进入管理面板。请勿通过反向代理暴露此服务。接入业务系统时请移除根路径的演示登录，使用宿主自己的认证，并将 `SchedulerAdmin` 策略绑定到实际管理员角色。
 
@@ -27,6 +29,25 @@ dotnet run
 
 - [Program.cs](Program.cs) 注册处理器、挂载面板并创建任务和触发器。内置 HTTP 处理器只允许请求当前示例的本地地址。
 - [SalesSummaryJob.cs](SalesSummaryJob.cs) 演示如何实现 `IScheduledJob<SalesSummary>`，上报进度、响应取消并返回结构化结果。
+
+## 通过 C# 创建任务
+
+想复用本项目的 `SalesSummaryJob`，可在 `Program.cs` 的 `await app.WaitForShutdownAsync();` 前试运行下面两段代码。第一段创建每天 21:00 的对账计划。第二段模拟收到一笔批次消息，30 秒后汇总这笔订单金额。请在测试环境中使用这些模拟数据。
+
+```csharp
+var closing = await scheduler.ScheduleAsync<SalesSummaryJob>(
+    "sample-closing", TriggerDefinition.Daily("0 0 21 * * *", "Asia/Shanghai"),
+    new decimal[] { 120.50m, 30m }, name: "晚间对账", group: "demo");
+
+// 同一批次重投时复用业务系统保存的批次 ID。
+var batchId = Guid.NewGuid();
+var executionId = await scheduler.ScheduleAfterAsync<SalesSummaryJob>(
+    TimeSpan.FromSeconds(30), new decimal[] { 18.80m, 21.20m },
+    requestId: batchId, jobKey: "sample-batch");
+Console.WriteLine($"对账任务 {closing.Id}，延迟汇总执行 {executionId}");
+```
+
+在「延迟计划」查看倒计时，到期后从「执行历史」查看汇总结果，应为 40 元。这里每次启动都会模拟一个新批次。真实项目应在接收业务消息时调用第二段。更多示例见[代码调度入门](../../README.md#代码调度入门)、[工作日与周期任务](../../README.md#定时任务示例)和[订单超时与支付撤销](../../README.md#订单超时与支付撤销)。
 
 ## 使用独立 MySQL 库
 

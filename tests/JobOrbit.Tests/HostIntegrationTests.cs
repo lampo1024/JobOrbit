@@ -292,7 +292,7 @@ public sealed class HostIntegrationTests
         await app.StartAsync();
         using var client = app.GetTestClient();
         Assert.Equal("""{"day":1}""", await client.GetStringAsync("/host"));
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/scheduler/")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/job-orbit/")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.GetAsync("/ops/api/jobs")).StatusCode);
         client.DefaultRequestHeaders.Add("X-Test-Admin", "yes");
         if (customPolicy)
@@ -328,7 +328,7 @@ public sealed class HostIntegrationTests
         else app.MapJobOrbit();
         await app.StartAsync();
         using var client = app.GetTestClient();
-        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/scheduler/")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("/job-orbit/")).StatusCode);
     }
 
     /// <summary>通过特性声明计划，验证程序集被多次指定时只创建一个任务。</summary>

@@ -20,6 +20,9 @@ internal static class IdentityEndpoints
         public string? NewPassword { get; init; }
     }
 
+    /// <summary>首装只提交勾选项的标识，实际任务和规则由 DashboardIdentity 从本地目录解析。</summary>
+    private sealed record SetupRequest(string[]? SampleKeys);
+
     /// <summary>为内置面板注册独立会话与安装入口，首装期间管理 API 仍处于关闭状态。</summary>
     /// <param name="shell">已设置响应安全头的面板路由组。</param><param name="identity">当前应用内部的账号与启动状态。</param>
     internal static void MapIdentity(this RouteGroupBuilder shell, DashboardIdentity identity)
@@ -40,8 +43,13 @@ internal static class IdentityEndpoints
         {
             var tokens = antiforgery.GetAndStoreTokens(http);
             var name = http.User.Identity?.Name;
+            var state = name == null ? "login" : identity.Setup.Latest.State;
             return Results.Json(new { username = name, token = tokens.RequestToken, headerName = tokens.HeaderName,
-                setupTheme = options.SetupTheme, state = name == null ? "login" : identity.Setup.Latest.State });
+                setupTheme = options.SetupTheme, state,
+                samples = state == "pending" ? identity.Samples.Select(x => new
+                {
+                    x.Definition.Key, x.Definition.Name, x.Definition.Group, x.Description
+                }) : null });
         });
         auth.MapPost("/login", (HttpContext http, Credentials data) =>
             identity.Authenticate(http, data.Username, data.Password));
@@ -51,11 +59,8 @@ internal static class IdentityEndpoints
         secured.MapPost("/logout", (HttpContext http) => identity.SignOut(http));
         secured.MapPost("/password", (HttpContext http, Credentials data) =>
             identity.Authenticate(http, http.User.Identity!.Name, data.Password, data.NewPassword ?? ""));
-        secured.MapPost("/initialize", () =>
-        {
-            identity.Setup.Start();
-            return Results.NoContent();
-        });
+        secured.MapPost("/initialize", (HttpContext http, SetupRequest? request) =>
+            identity.Initialize(http, request?.SampleKeys));
         secured.MapGet("/progress", () => new ProgressStream(identity));
     }
 

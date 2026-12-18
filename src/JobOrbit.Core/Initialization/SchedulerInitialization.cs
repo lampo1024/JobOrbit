@@ -1,5 +1,13 @@
 namespace JobOrbit;
 
+/// <summary>
+/// 宿主通过依赖注入提供给内置首装页的可选任务。只有管理员选中后，调度引擎才会将它与启动任务一起校验、提交。
+/// </summary>
+/// <param name="Definition">使用已注册处理器的任务定义，Key 同时作为选项标识。</param>
+/// <param name="Description">供管理员判断是否启用的执行方式与影响说明。</param>
+/// <param name="Trigger">首条触发规则，留空时仅供手动执行。</param>
+public sealed record InitializationSample(JobDefinition Definition, string Description, TriggerDefinition? Trigger = null);
+
 /// <summary>初始化事件只包含固定阶段说明，供内置管理入口实时推送并在断线后重放。</summary>
 internal sealed record InitializationStep(int Id, string State, int Percent, string Message, DateTimeOffset AtUtc,
     int? SchemaVersion, int? TargetVersion);
@@ -29,15 +37,23 @@ internal sealed class SchedulerInitialization
     /// <summary>读取最近状态，供路由在加载调度数据前判断是否就绪。</summary>
     internal InitializationStep Latest { get { lock (_gate) return _steps[^1]; } }
 
-    /// <summary>合并多个浏览器的启动请求，只有一个引擎能够获得启动信号。</summary>
-    internal void Start()
+    /// <summary>首次接受的选择在启动信号发出前冻结，存储重试沿用原选择。</summary>
+    internal IReadOnlyList<InitializationSample> Samples { get; private set; } = [];
+
+    /// <summary>多个窗口同时提交时，只有第一份选择生效。相同请求可以安全重发。</summary>
+    /// <param name="samples">来自服务端目录的示例。省略表示首次不创建，重试沿用首次选择。</param>
+    /// <returns>已经接受请求或同一请求已启动，选择冲突则返回 false。</returns>
+    internal bool Start(InitializationSample[]? samples = null)
     {
         lock (_gate)
         {
-            if (Latest.State is not ("pending" or "retry")) return;
+            if (Latest.State == "pending") Samples = samples ?? [];
+            else if (samples != null && !Samples.SequenceEqual(samples)) return false;
+            if (Latest.State is not ("pending" or "retry")) return true;
             if (Latest.State == "retry") _steps.Clear();
             Add("running", 3, "开始检查调度存储");
             _start.TrySetResult();
+            return true;
         }
     }
 

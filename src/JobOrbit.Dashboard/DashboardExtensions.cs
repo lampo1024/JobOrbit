@@ -13,7 +13,9 @@ namespace JobOrbit.Dashboard;
 public sealed class DashboardOptions
 {
     public bool Enabled { get; set; } = true;
-    public string Path { get; set; } = "/scheduler";
+    internal const string DefaultPath = "/job-orbit";
+    /// <summary>管理面板的挂载前缀。配置可带末尾斜杠，路由组和会话 Cookie 使用相同的规范路径。</summary>
+    public string Path { get; set; } = DefaultPath;
     public string AuthorizationPolicy { get; set; } = "SchedulerAdmin";
     public bool ReadOnly { get; set; }
     public string Title { get; set; } = "JobOrbit";
@@ -28,10 +30,11 @@ public sealed class DashboardOptions
             "light" => "Light",
             _ => throw new ArgumentException("JobOrbit:Dashboard:SetupTheme 仅支持 Dark 或 Light。")
         };
-        // 不允许根路径、路由模板、查询字符串或路径穿越。
+        // 只移除访问地址末尾的一个斜杠，保留对空路径段、根路径和路径穿越的校验。
+        if (Path?.EndsWith('/') == true) Path = Path[..^1];
         if (string.IsNullOrWhiteSpace(Path) || !Path.StartsWith('/') || Path.EndsWith('/') ||
             Path.Split('/').Skip(1).Any(x => x.Length == 0 || x is "." or ".." || x.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '_' or '.'))))
-            throw new ArgumentException("Dashboard Path must be a non-root literal path such as /scheduler.");
+            throw new ArgumentException("JobOrbit:Dashboard:Path 必须是以 / 开头的非根路径，例如 /job-orbit 或 /ops/jobs。");
         if (string.IsNullOrWhiteSpace(AuthorizationPolicy) || string.IsNullOrWhiteSpace(Title))
             throw new ArgumentException("Dashboard authorization policy and title are required.");
     }
@@ -47,9 +50,11 @@ public static class DashboardExtensions
     {
         var options = new DashboardOptions();
         configuration?.GetSection("Scheduler:Dashboard").Bind(options);
+        configuration?.GetSection("JobOrbit:Dashboard").Bind(options);
         configure?.Invoke(options);
         options.Validate();
         services.TryAddSingleton(options);
+        services.TryAddScoped<SetupExamples>();
         services.AddAuthorization();
         services.AddAntiforgery(); // 复用宿主的防伪配置，不覆盖认证、Cookie 或 Header 设置。
         return services;
@@ -64,7 +69,8 @@ public static class DashboardExtensions
     /// <param name="app">Web 宿主。</param><param name="config">独立管理员的引导配置。</param>
     internal static void MapBuiltInDashboard(WebApplication app, IConfiguration config)
     {
-        var identity = new DashboardIdentity(config, app.Environment, app.Services.GetRequiredService<DashboardOptions>().Path);
+        var identity = new DashboardIdentity(config, app.Environment, app.Services.GetRequiredService<DashboardOptions>().Path,
+            SetupExamples.Catalog(app.Services), app.Services.GetRequiredService<ISchedulerStore>() is MemorySchedulerStore);
         app.Services.GetRequiredService<SchedulerEngine>().Initialization = identity.Setup;
         var workLog = app.Services.GetRequiredService<JobOrbitWorkLog>();
         workLog.DirectoryPath ??= identity.PrivateDirectory;

@@ -547,7 +547,19 @@
     letter-spacing: 0.1em;
   }
 }
-@media (max-height: 750px) and (min-width: 851px) {
+@media (max-width: 850px) {
+  .preparing .orbit-stage :deep(.orbital) {
+    width: min(46vw, 17dvh, 180px);
+  }
+  .preparing .is-setup .sub {
+    min-height: 0;
+  }
+  .preparing .gate {
+    gap: 8px;
+    padding-block: 6px 12px;
+  }
+}
+@media (max-height: 820px) and (min-width: 851px) {
   .orbit-shell {
     padding-block: 15px;
   }

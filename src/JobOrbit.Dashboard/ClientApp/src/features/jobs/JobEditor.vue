@@ -55,12 +55,18 @@ const httpDraft = ref(
     origins.length && existing?.handlerKey === 'http' ? existing.payloadJson : null,
   ),
 )
-const handlerOptions = computed(() =>
-  handlers.value.map((value) => ({
+// 内部示例处理器只适用于原任务。编辑时保留当前值，复制时需要重新选择可用处理器。
+const currentHandler = props.job?.definition.handlerKey
+const handlerOptions = computed(() => {
+  const values =
+    currentHandler && !handlers.value.includes(currentHandler)
+      ? [currentHandler, ...handlers.value]
+      : handlers.value
+  return values.map((value) => ({
     label: origins.length && value === 'http' ? 'HTTP 请求 · http' : value,
     value,
-  })),
-)
+  }))
+})
 // 重试策略也需要独立副本，取消编辑时不能改变缓存列表的快照。
 const tags = ref(existing?.tags?.join('，') ?? '')
 const model = reactive({
@@ -70,7 +76,10 @@ const model = reactive({
   name: props.source
     ? ((existing?.name || existing?.key) + ' 副本').slice(0, 200)
     : (existing?.name ?? ''),
-  handlerKey: existing?.handlerKey ?? handlers.value[0] ?? '',
+  handlerKey:
+    props.source && !handlers.value.includes(props.source.definition.handlerKey)
+      ? ''
+      : (existing?.handlerKey ?? handlers.value[0] ?? ''),
   group: existing?.group ?? defaultGroup,
   payloadJson:
     origins.length && existing?.handlerKey === 'http' ? '' : (existing?.payloadJson ?? ''),

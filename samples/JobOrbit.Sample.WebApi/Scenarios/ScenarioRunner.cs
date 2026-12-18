@@ -8,7 +8,7 @@ internal static class ScenarioRunner
     internal static async Task RunAsync()
     {
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { DisableDefaults = true });
-        builder.Services.AddJobOrbit().AddJobsFromAssemblies(typeof(ScenarioRunner).Assembly).AddSampleScenarios();
+        builder.Services.AddJobOrbit().AddJobsFromAssemblies(typeof(ScenarioRunner).Assembly).AddSampleScenarios(commandLine: true);
         using var host = builder.Build();
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var ct = limit.Token;

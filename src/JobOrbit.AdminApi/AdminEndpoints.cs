@@ -221,7 +221,7 @@ public static class AdminEndpoints
                 ?? throw new SchedulerValidationException("宿主未启用 HTTP 处理器。");
             return handler.TestAsync(request.PayloadJson, request.Key, ct);
         });
-        api.MapGet("/handlers", (JobRegistry registry) => registry.Keys);
+        api.MapGet("/handlers", (JobRegistry registry) => registry.SelectableKeys);
         api.MapGet("/jobs", async (IScheduler s, CancellationToken ct) =>
             (await s.ListJobsAsync(ct)).Select(j => j with
             {
