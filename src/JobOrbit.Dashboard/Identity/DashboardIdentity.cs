@@ -124,6 +124,21 @@ internal sealed class DashboardIdentity : ISchedulerAccessProvider
             }, true);
     }
 
+    /// <summary>内存模式只追加真正新建的示例键，保留首装选择及并发改密后的账号。</summary>
+    /// <param name="added">调度命令成功提交的任务标识。</param>
+    /// <returns>是否无需额外保存或已记录。落盘失败不重试已提交的调度事务。</returns>
+    internal bool RememberSamples(string[] added)
+    {
+        if (!_memory || added.Length == 0) return true;
+        lock (_gate)
+        {
+            var keys = (_account.MemorySamples ?? []).Union(added, StringComparer.Ordinal).ToArray();
+            try { Save(_account with { MemorySamples = keys }, true); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+            return true;
+        }
+    }
+
     /// <summary>仅接受目录中的标识，提交前在会话锁内复核身份，避免登出或改密后的旧页面启动安装。</summary>
     /// <param name="http">已通过防伪校验的管理员请求。</param>
     /// <param name="keys">显式勾选的任务标识，旧版空请求不创建示例。</param>

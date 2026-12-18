@@ -253,6 +253,67 @@ public sealed class IdentityTests
         finally { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
     }
 
+    /// <summary>同一目录在安装后仍可补选，并发提交、暂停或回收都不能产生第二份配置。</summary>
+    /// <returns>校验鉴权、批次原子性、触发器和内存模式重启选择。</returns>
+    [Fact]
+    public async Task AddSamplesAfterSetupSkipsOccupiedKeysAndRestoresSelections()
+    {
+        const string path = "/ops/api/jobs/samples";
+        const string sales = "joborbit.example.sales", stock = "joborbit.example.inventory", reminder = "joborbit.example.reminder";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var ct = timeout.Token;
+        try
+        {
+            await using (var app = await Start())
+            {
+                var user = new Browser(app.GetTestClient());
+                Assert.Equal(HttpStatusCode.Unauthorized, (await user.Client.GetAsync(path, ct)).StatusCode);
+                await user.State();
+                Assert.Equal(HttpStatusCode.NoContent, await user.Post("login", _password));
+                await user.State();
+                Assert.Equal(HttpStatusCode.ServiceUnavailable, (await user.Client.GetAsync(path, ct)).StatusCode);
+                Assert.Equal(HttpStatusCode.NoContent, await user.Initialize(sales));
+                var scheduler = app.Services.GetRequiredService<IScheduler>();
+                var original = Assert.Single(await scheduler.ListJobsAsync(ct));
+                var paused = await scheduler.SetJobStatusAsync(original.Id, JobStatus.Paused, ct);
+                var catalog = await user.Client.GetFromJsonAsync<JsonElement[]>(path, ct);
+                Assert.Equal("Paused", Assert.Single(catalog!, x => x.GetProperty("key").GetString() == sales).GetProperty("status").GetString());
+                Assert.All(catalog!, x => Assert.False(x.TryGetProperty("payloadJson", out _)));
+                using var invalid = await user.Client.PostAsJsonAsync(path, new { sampleKeys = new[] { stock, "unregistered" } }, ct);
+                Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+                Assert.Single(await scheduler.ListJobsAsync(ct));
+                var batch = new { sampleKeys = new[] { sales, stock, stock } };
+                var results = await Task.WhenAll(Enumerable.Range(0, 2).Select(async _ =>
+                {
+                    using var response = await user.Client.PostAsJsonAsync(path, batch, ct);
+                    response.EnsureSuccessStatusCode();
+                    return await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+                }));
+                Assert.Equal(1, results.Sum(x => x.GetProperty("added").GetInt32()));
+                Assert.Equal(3, results.Sum(x => x.GetProperty("skipped").GetInt32()));
+                var jobs = await scheduler.ListJobsAsync(ct);
+                Assert.Equal(2, jobs.Count);
+                Assert.Equal(paused, jobs.Single(j => j.Id == original.Id));
+                var inventory = jobs.Single(j => j.Definition.Key == stock);
+                Assert.Single(await scheduler.ListTriggersAsync(inventory.Id, ct));
+                var deleted = await scheduler.SetJobStatusAsync(inventory.Id, JobStatus.Deleted, ct);
+                using var supplement = await user.Client.PostAsJsonAsync(path, new { sampleKeys = new[] { stock, reminder } }, ct);
+                supplement.EnsureSuccessStatusCode();
+                var result = await supplement.Content.ReadFromJsonAsync<JsonElement>(ct);
+                Assert.Equal(1, result.GetProperty("added").GetInt32());
+                Assert.Equal(1, result.GetProperty("skipped").GetInt32());
+                Assert.Equal(deleted, (await scheduler.ListJobsAsync(ct)).Single(j => j.Id == inventory.Id));
+                Assert.Single(await scheduler.ListTriggersAsync(inventory.Id, ct));
+                await app.StopAsync(ct);
+            }
+            await using var restarted = await Start(restart: true);
+            var restored = await restarted.Services.GetRequiredService<IScheduler>().ListJobsAsync(ct);
+            Assert.Equal(new[] { stock, reminder, sales }.Order(), restored.Select(j => j.Definition.Key).Order());
+            await restarted.StopAsync(ct);
+        }
+        finally { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
+    }
+
     /// <summary>无人值守安装没有显式勾选，不得写入任何示例或定时规则。</summary>
     /// <returns>自动安装后调度器中的任务和规则计数检查。</returns>
     [Fact]

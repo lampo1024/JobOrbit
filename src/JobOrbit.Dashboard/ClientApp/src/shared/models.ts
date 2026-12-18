@@ -207,6 +207,9 @@ export interface Session {
   // 仅宿主启用了内置 HTTP 处理器时提供，兼容使用同名自定义处理器的旧宿主。
   httpJobOrigins?: string[] | null
   supportsHttpReservations?: boolean
+  supportsJobSamples?: boolean
+  serverUtc?: string
+  clockOffsetMs?: number
   token: string
   headerName: string
   readOnly: boolean

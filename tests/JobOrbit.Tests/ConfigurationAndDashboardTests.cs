@@ -4,11 +4,13 @@ using System.Security.Claims;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using JobOrbit;
+using JobOrbit.AdminApi;
 using JobOrbit.Dashboard;
 using JobOrbit.Persistence.MySql;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -202,6 +204,9 @@ public sealed partial class ConfigurationAndDashboardTests
         await using var app = await Start(true);
         using var client = app.GetTestClient(); client.DefaultRequestHeaders.Add("X-Test-Admin", "yes");
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/ops/scheduler/api/snapshot")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/ops/scheduler/api/jobs/samples")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/ops/scheduler/api/jobs/samples",
+            new { sampleKeys = new[] { "joborbit.example.sales" } })).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/ops/scheduler/api/settings")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/ops/scheduler/api/maintenance")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/ops/scheduler/api/maintenance/tables")).StatusCode);
@@ -297,6 +302,46 @@ public sealed partial class ConfigurationAndDashboardTests
         Assert.Equal(2, summaries!.Length);
         Assert.All(summaries, item => Assert.Equal(a.Id, item.JobId));
         Assert.Equal("Delayed", Assert.Single(summaries, item => item.ExecutionId == executionId).Status);
+    }
+
+    /// <summary>使用宿主认证时目录与补选都必须服从分组权限和防伪校验。</summary>
+    /// <returns>检查越权批次不会写入部分任务，且原目录中的地址和参数不下发。</returns>
+    [Fact]
+    public async Task SampleCatalogHonorsHostPermissions()
+    {
+        await using var app = await Start(false, configure: services =>
+        {
+            services.AddSingleton<ISchedulerAccessProvider, SampleEditor>();
+            services.AddSingleton(new InitializationSample(new("east.example", "noop", "示例", "east", """{"value":"private"}"""), "东区演示"));
+        });
+        const string path = "/ops/scheduler/api/jobs/samples";
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "yes");
+        var catalog = await client.GetFromJsonAsync<JsonElement[]>(path);
+        var item = Assert.Single(catalog!);
+        Assert.Equal("east.example", item.GetProperty("key").GetString());
+        Assert.DoesNotContain("private", item.GetRawText());
+        var batch = new { sampleKeys = new[] { "east.example" } };
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(path, batch)).StatusCode);
+        using var session = await client.GetAsync("/ops/scheduler/session");
+        var csrf = await session.Content.ReadFromJsonAsync<JsonElement>();
+        client.DefaultRequestHeaders.Add(csrf.GetProperty("headerName").GetString()!, csrf.GetProperty("token").GetString()!);
+        client.DefaultRequestHeaders.Add("Cookie", session.Headers.GetValues("Set-Cookie").First().Split(';')[0]);
+        using var crossGroup = await client.PostAsJsonAsync(path, new { sampleKeys = new[] { "east.example", "joborbit.example.sales" } });
+        Assert.Equal(HttpStatusCode.Forbidden, crossGroup.StatusCode);
+        var scheduler = app.Services.GetRequiredService<IScheduler>();
+        Assert.Empty(await scheduler.ListJobsAsync());
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync(path, batch)).StatusCode);
+        Assert.Equal("east.example", Assert.Single(await scheduler.ListJobsAsync()).Definition.Key);
+    }
+
+    /// <summary>由管理 API 权限过滤器读取，模拟只能编辑东区任务的宿主账号。</summary>
+    private sealed class SampleEditor : ISchedulerAccessProvider
+    {
+        /// <summary>将测试请求限定在指定分组。</summary>
+        /// <param name="context">宿主已认证的请求。</param><returns>仅含查看和编辑权限的账号。</returns>
+        public ValueTask<SchedulerAccess?> GetAsync(HttpContext context) =>
+            ValueTask.FromResult<SchedulerAccess?>(new("editor", ["east"], ["view", "edit"]));
     }
 
     [Fact]

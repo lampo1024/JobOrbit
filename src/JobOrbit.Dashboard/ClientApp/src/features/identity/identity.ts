@@ -27,7 +27,7 @@ export interface IdentityState {
   samples?: SetupSample[] | null
 }
 
-/** 仅在登录后的首装阶段由宿主提供，客户端不持有实际执行参数。 */
+/** 首装及后续补选共用的示例目录元数据，客户端不持有实际执行参数。 */
 export interface SetupSample {
   key: string
   name: string | null

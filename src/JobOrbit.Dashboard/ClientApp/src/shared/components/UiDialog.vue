@@ -12,6 +12,8 @@ const props = defineProps<{
   action?: string
   danger?: boolean
   confirmDisabled?: boolean
+  dismissOnly?: boolean
+  successMessage?: () => string
   width?: number
   compact?: boolean
   submit: () => Promise<unknown>
@@ -35,11 +37,12 @@ watch(
   () => (validation.value = ''),
 )
 async function confirm() {
-  if (!visible.value || props.confirmDisabled || busy.value) return
+  if (!visible.value || props.dismissOnly || props.confirmDisabled || busy.value) return
   validation.value = ''
   submitting.value = true
   try {
-    if (dashboard) await dashboard.save(props.submit, () => (visible.value = false))
+    if (dashboard)
+      await dashboard.save(props.submit, () => (visible.value = false), props.successMessage)
     else {
       await props.submit()
       visible.value = false
@@ -76,8 +79,11 @@ defineExpose({ confirm })
     <template #footer>
       <div class="es-dialog-footer">
         <span role="alert" class="es-validation">{{ validation }}</span>
-        <UiButton :disabled="busy" @click="visible = false">取消</UiButton>
+        <UiButton :disabled="busy" @click="visible = false">
+          {{ dismissOnly ? '关闭' : '取消' }}
+        </UiButton>
         <UiButton
+          v-if="!dismissOnly"
           :variant="danger ? 'destructive' : 'primary'"
           :disabled="confirmDisabled"
           :loading="busy"

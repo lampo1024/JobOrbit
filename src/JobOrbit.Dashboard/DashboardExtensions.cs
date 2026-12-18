@@ -93,6 +93,7 @@ public static class DashboardExtensions
             Title = configured.Title
         };
         options.Validate();
+        var samples = identity?.Samples ?? SetupExamples.Catalog(endpoints.ServiceProvider);
         // 若资源未随包构建，启动即报错，不返回一个空白 Dashboard。
         using (var index = typeof(DashboardExtensions).Assembly.GetManifestResourceStream(ResourcePrefix + "index.html"))
             if (index is null) throw new InvalidOperationException("Embedded dashboard assets are missing.");
@@ -151,12 +152,15 @@ public static class DashboardExtensions
                 httpJobOrigins = http.RequestServices.GetService<HttpJobOptions>()?.AllowedOrigins,
                 // 前端开发服务可独立升级，旧后端仅支持 HTTP 任务模板，不能提交独立预约。
                 supportsHttpReservations = true,
+                supportsJobSamples = samples.Length > 0,
+                serverUtc = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(),
                 readOnly = options.ReadOnly,
                 title = options.Title
             });
         });
         if (identity != null) shell.MapIdentity(identity);
-        AdminEndpoints.MapProtectedApi(group.MapGroup("/api"), options.ReadOnly);
+        var api = AdminEndpoints.MapProtectedApi(group.MapGroup("/api"), options.ReadOnly);
+        SetupExamples.MapSamples(api, samples, identity);
         return endpoints;
     }
 

@@ -73,6 +73,8 @@ internal static class AdminSecurity
         }
         if (path.EndsWith("/executions/export")) return ("export", "导出执行记录", false);
         if (path.EndsWith("/jobs/export")) return ("edit", "导出任务", false);
+        if (path.EndsWith("/jobs/samples"))
+            return ("edit", http.Request.Method == "GET" ? "查看示例任务" : "添加示例任务", false);
         if (path.EndsWith("/jobs/import-preview")) return ("edit", "预览导入", false);
         if (path.EndsWith("/jobs/import")) return ("edit", "导入任务", false);
         if (path.EndsWith("/recover")) return ("edit", "从回收站恢复", false);

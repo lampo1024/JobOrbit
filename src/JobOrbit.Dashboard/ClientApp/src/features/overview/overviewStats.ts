@@ -1,6 +1,22 @@
 import type { Execution } from '../../shared/models'
 
 /**
+ * 从唤醒时刻重新计算剩余时间，避免后台标签页休眠后累积漂移。
+ * @param target 调度器推送的绝对时间戳，单位为毫秒。
+ * @param now 经过会话校时的当前时间戳。
+ * @returns 表盘文字和秒数。尚不足一秒时仍显示一秒，到点后停在零等待下一帧。
+ */
+export function wakeCountdown(target: number, now: number) {
+  if (!Number.isFinite(target) || !Number.isFinite(now)) return null
+  const seconds = Math.max(0, Math.ceil((target - now) / 1000))
+  const days = Math.floor(seconds / 86400)
+  const two = (n: number) => String(n).padStart(2, '0')
+  const hours = seconds >= 3600 ? two(Math.floor(seconds / 3600) % 24) + ':' : ''
+  const time = hours + two(Math.floor(seconds / 60) % 60) + ':' + two(seconds % 60)
+  return { seconds, days, time }
+}
+
+/**
  * 调度器每次重试都会重写开始时间。摘要没有首次尝试的明细，故排除多次尝试和未派发的记录。
  * @param row 收到的执行摘要。
  * @returns 从计划时间到首次派发的毫秒数，无法确认首次时间时返回空值。

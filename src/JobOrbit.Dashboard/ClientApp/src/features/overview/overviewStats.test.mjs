@@ -1,7 +1,21 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { applyVolume } from './executionVolume.ts'
-import { delayMs, measure, resultBreakdown } from './overviewStats.ts'
+import { delayMs, measure, resultBreakdown, wakeCountdown } from './overviewStats.ts'
+
+test('唤醒倒计时对齐绝对时刻，覆盖跨日、最后一秒、推送延迟和无计划', () => {
+  const target = Date.parse('2026-12-18T00:00:00+08:00')
+  assert.equal(wakeCountdown(NaN, target), null)
+  assert.deepEqual(wakeCountdown(target, target - 90061000), {
+    seconds: 90061,
+    days: 1,
+    time: '01:01:01',
+  })
+  assert.equal(wakeCountdown(target, target - 3599999).time, '01:00:00')
+  assert.equal(wakeCountdown(target, target - 59999).time, '01:00')
+  assert.equal(wakeCountdown(target, target - 1).time, '00:01')
+  assert.equal(wakeCountdown(target, target + 60000).time, '00:00')
+})
 
 test('调度延迟排除未派发和重试记录，提前启动按零处理', () => {
   const row = {

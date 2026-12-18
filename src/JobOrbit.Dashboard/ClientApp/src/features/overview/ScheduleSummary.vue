@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Layers, RotateCw, Cpu } from '@lucide/vue'
+import { CalendarDays, Layers, RotateCw, Cpu } from '@lucide/vue'
 import UiAnimatedNumber from '../../shared/components/UiAnimatedNumber.vue'
 import { useDashboard } from '../../shared/dashboard'
 import { dateTime } from '../../shared/display'
-import { usePalette } from '../appearance/usePalette'
-import { isDarkPalette } from '../appearance/palettes'
 import NextWakeDial from './NextWakeDial.vue'
-const { snapshot, access } = useDashboard()
-const { selected } = usePalette()
-const dark = computed(() => isDarkPalette(selected.value))
-const next = computed(() => dateTime(snapshot.value?.nextWakeAtUtc).split(' '))
+const { snapshot, access, session } = useDashboard()
+const target = computed(() => (access.value?.global ? snapshot.value?.nextWakeAtUtc : null))
+const next = computed(() =>
+  target.value && Number.isFinite(Date.parse(target.value))
+    ? dateTime(target.value).split(' ')
+    : [],
+)
 // 分组账号只能看到授权范围内的运行数，不能据此推断全局剩余容量。
 const occupancy = computed(() => {
   const data = snapshot.value
@@ -19,84 +20,22 @@ const occupancy = computed(() => {
 </script>
 <template>
   <section class="es-panel summary">
-    <div class="next" :class="{ dark, scheduled: !!next[1] }">
-      <span class="caption">下次调度唤醒</span>
-      <strong v-if="dark && next[1]" class="clock-time">
-        <time :datetime="next[1]">{{ next[1].slice(0, 5) }}</time>
-        <span>{{ next[1].slice(5) }}</span>
-      </strong>
-      <strong v-else>{{ next[1] ?? (access?.global ? '暂无计划' : '仅全局可见') }}</strong>
-      <small>{{ next[1] ? next[0] : ' ' }}</small>
-      <NextWakeDial v-if="dark" :time="next[1]" />
-      <svg v-else viewBox="0 0 190 128" fill="none" aria-hidden="true">
-        <defs>
-          <linearGradient id="case" x2="0.7" y2="1">
-            <stop stop-color="color-mix(in srgb, var(--primary) 21%, var(--surface))" />
-            <stop
-              offset=".47"
-              stop-color="color-mix(in srgb, var(--primary) 55%, var(--surface))"
-            />
-            <stop offset="1" stop-color="var(--primary)" />
-          </linearGradient>
-          <linearGradient id="face" x2=".7" y2="1">
-            <stop stop-color="#fff" />
-            <stop offset="1" stop-color="color-mix(in srgb, var(--primary) 23%, var(--surface))" />
-          </linearGradient>
-        </defs>
-        <ellipse
-          cx="103"
-          cy="70"
-          rx="100"
-          ry="31"
-          transform="rotate(-24 103 70)"
-          stroke="color-mix(in srgb, var(--primary) 38%, var(--surface))"
-          stroke-dasharray="4 4"
-        />
-        <ellipse cx="109" cy="116" rx="50" ry="5" fill="var(--primary)" opacity=".09" />
-        <g transform="rotate(19 109 64)">
-          <ellipse cx="116" cy="61" rx="46" ry="52" fill="url(#case)" />
-          <ellipse
-            cx="107"
-            cy="63"
-            rx="46"
-            ry="52"
-            fill="url(#face)"
-            stroke="white"
-            stroke-width="2"
-          />
-          <ellipse
-            cx="107"
-            cy="63"
-            rx="39"
-            ry="44"
-            fill="url(#face)"
-            stroke="color-mix(in srgb, var(--primary) 46%, var(--surface))"
-            stroke-width="2"
-          />
-          <path
-            d="M107 26v5m0 64v5M74 63h4m58 0h4"
-            stroke="color-mix(in srgb, var(--primary) 74%, var(--surface))"
-            stroke-width="3"
-            stroke-linecap="round"
-          />
-          <path
-            d="m90 51 17 12 12-23"
-            stroke="var(--primary)"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            stroke-width="5"
-          />
-          <circle cx="107" cy="63" r="4" fill="var(--primary)" />
-        </g>
-        <path d="M13 105c12 34 174-26 181-85" stroke="white" stroke-width="2" />
-        <circle cx="48" cy="113" r="4" fill="var(--primary)" />
-        <circle
-          cx="50"
-          cy="33"
-          r="5"
-          fill="color-mix(in srgb, var(--primary) 30%, var(--surface))"
-        />
-      </svg>
+    <div class="next">
+      <div class="moment">
+        <span class="caption">下次调度唤醒</span>
+        <template v-if="next[1]">
+          <time :datetime="target ?? undefined">
+            {{ next[1].slice(0, 5) }}
+            <span>{{ next[1].slice(5) }}</span>
+          </time>
+          <small>
+            <CalendarDays :size="13" aria-hidden="true" />
+            {{ next[0] }}
+          </small>
+        </template>
+        <strong v-else>{{ access?.global ? '暂无计划' : '仅全局可见' }}</strong>
+      </div>
+      <NextWakeDial :target="next[1] ? target : null" :offset="session?.clockOffsetMs ?? 0" />
     </div>
     <div class="summary-list">
       <div>
@@ -137,81 +76,61 @@ const occupancy = computed(() => {
   flex-direction: column;
 }
 .next {
-  position: relative;
-  isolation: isolate;
-  background: linear-gradient(
-    112deg,
-    color-mix(in srgb, var(--primary) 5%, var(--surface)),
-    color-mix(in srgb, var(--primary) 16%, var(--surface))
-  );
-  padding: 20px 24px;
-  color: var(--secondary);
-  font-size: 13px;
-}
-.next svg {
-  position: absolute;
-  z-index: -1;
-  right: 0;
-  height: 100%;
-  width: 55%;
-  top: 0;
-}
-.next strong {
-  display: block;
-  font-size: 29px;
-  color: color-mix(in srgb, var(--primary) 38%, var(--text));
-  line-height: 1.25;
-  letter-spacing: 0.3px;
-  margin: 6px 0 2px;
-}
-.next small {
-  font-size: 12px;
-}
-.next.dark {
-  background:
-    radial-gradient(
-      ellipse 44% 105% at 76% 47%,
-      color-mix(in srgb, var(--primary) 12%, transparent),
-      transparent
-    ),
-    linear-gradient(108deg, var(--surface), color-mix(in srgb, var(--canvas) 70%, var(--surface)));
-  box-shadow: inset 0 -1px var(--line);
-}
-.dark .caption {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-weight: 500;
-}
-.dark.scheduled .caption::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--primary);
-  box-shadow: 0 0 0 3px var(--tint);
-}
-.dark .clock-time {
-  display: flex;
-  color: var(--text);
-  font-size: 31px;
-  font-weight: 650;
+  justify-content: space-between;
+  container: wake / inline-size;
+  position: relative;
+  min-height: 126px;
+  overflow: hidden;
+  background:
+    radial-gradient(
+      ellipse 55% 150% at 81% 56%,
+      color-mix(in srgb, var(--primary) 15%, transparent),
+      transparent
+    ),
+    linear-gradient(
+      115deg,
+      color-mix(in srgb, var(--primary) 3%, var(--surface)),
+      color-mix(in srgb, var(--primary) 8%, var(--surface))
+    );
+  box-shadow: inset 0 -1px color-mix(in srgb, var(--primary) 9%, transparent);
+  color: var(--secondary);
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
-  line-height: 1.17;
-  letter-spacing: 0.5px;
 }
-.clock-time span {
+.moment {
+  position: relative;
+  z-index: 1;
+  padding-left: clamp(14px, 5.6cqi, 26px);
+  white-space: nowrap;
+}
+.caption {
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+.moment time,
+.moment strong {
+  display: flex;
+  color: color-mix(in srgb, var(--primary) 16%, var(--text));
+  line-height: 1.25;
+  font-weight: 680;
+  font-size: clamp(26px, 8.4cqi, 34px);
+  letter-spacing: -0.025em;
+  margin: 5px 0 4px;
+}
+.moment time span {
   color: var(--primary);
 }
-.dark small {
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.45px;
+.moment strong {
+  font-size: 22px;
 }
-.dark svg {
-  width: min(52%, calc(100% - 157px));
-  max-width: 255px;
-  right: 1%;
+.moment small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  letter-spacing: 0.025em;
 }
 .summary-list {
   display: grid;
@@ -260,7 +179,7 @@ const occupancy = computed(() => {
 }
 @media (min-width: 900px) and (max-height: 930px) {
   .next {
-    padding-block: 14px;
+    min-height: 114px;
   }
   .summary-list div {
     min-height: 42px;

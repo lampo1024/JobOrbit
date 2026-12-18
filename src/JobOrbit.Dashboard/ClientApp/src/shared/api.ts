@@ -7,7 +7,11 @@ export function setStreamId(id: string) {
 }
 /** 只在内存保存宿主签发的会话信息，避免把防伪令牌写入本地存储。 */
 export async function connect(): Promise<Session> {
+  const start = Date.now()
   session = await request<Session>('session')
+  // 借用现有会话握手的往返中点校时，旧版宿主没有时间戳时沿用浏览器时钟。
+  const server = Date.parse(session.serverUtc ?? '')
+  session.clockOffsetMs = Number.isFinite(server) ? server - (start + Date.now()) / 2 : 0
   return session
 }
 /** 相对路径兼容宿主 PathBase 和独立预览，写入时携带同源会话及防伪令牌。 */

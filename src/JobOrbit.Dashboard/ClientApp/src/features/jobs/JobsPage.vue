@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, onDeactivated, watch } from 'vue'
-import { Plus, Play, Eye, Upload, Download, Trash2, Pause, CirclePlay } from '@lucide/vue'
+import { Boxes, Plus, Play, Eye, Upload, Download, Trash2, Pause, CirclePlay } from '@lucide/vue'
 import JobImport from './JobImport.vue'
+import JobSamplesDialog from './JobSamplesDialog.vue'
 import { downloadJson } from '../../shared/download'
 import { usePage } from '../../shared/dashboard'
 import { api } from '../../shared/api'
@@ -64,6 +65,7 @@ async function openLast(id: string) {
 }
 const {
   jobs,
+  session,
   snapshot,
   busy,
   readOnly,
@@ -98,6 +100,7 @@ const current = computed(() => jobs.value.find((j) => j.id === details.value))
 const versionId = ref('')
 const versionJob = computed(() => jobs.value.find((j) => j.id === versionId.value))
 const importing = ref(false),
+  choosingSamples = ref(false),
   exporting = ref(false)
 async function exportJobs() {
   if (exporting.value) return
@@ -120,6 +123,7 @@ let editTicket = 0
 onDeactivated(() => {
   ++editTicket
   importing.value = false
+  choosingSamples.value = false
   versionId.value = ''
   last.value = undefined
   details.value = ''
@@ -202,6 +206,14 @@ function copy(job: Job) {
         导入
       </UiButton>
       <UiButton
+        v-if="can('edit') && session?.supportsJobSamples"
+        :icon="Boxes"
+        :disabled="busy"
+        @click="choosingSamples = true"
+      >
+        添加示例任务
+      </UiButton>
+      <UiButton
         v-if="can('edit')"
         variant="primary"
         :icon="Plus"
@@ -256,6 +268,7 @@ function copy(job: Job) {
       </template>
     </PageHeading>
     <JobImport v-if="importing" @close="importing = false" />
+    <JobSamplesDialog v-if="choosingSamples" @close="choosingSamples = false" />
     <UiTablePanel
       :title="state === 'Deleted' ? '回收站' : '任务列表'"
       :count="filtered.length"

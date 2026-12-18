@@ -237,7 +237,11 @@ function createDashboard() {
     void refresh()
   }
   /** 写请求成功后先关闭编辑器，再刷新列表，避免刷新失败导致重复提交。 */
-  async function save(submit: () => Promise<unknown>, done: () => void) {
+  async function save(
+    submit: () => Promise<unknown>,
+    done: () => void,
+    successMessage?: () => string,
+  ) {
     if (busy.value || readOnly.value) return
     busy.value = true
     try {
@@ -247,7 +251,7 @@ function createDashboard() {
       finishLoading()
     }
     done()
-    showNotice('操作成功')
+    showNotice(successMessage?.() ?? '操作成功')
     // 自己提交的更新与其他会话的变更来自同一条事件流，断线时才主动补读。
     if (connection.value !== 'live') await refresh()
   }
