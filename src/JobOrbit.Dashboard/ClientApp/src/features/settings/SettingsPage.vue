@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiEmpty from '../../shared/components/UiEmpty.vue'
 import { computed, ref } from 'vue'
 import {
   BellRing,
@@ -220,11 +221,9 @@ function loadVersion(values: Values) {
               本组恢复默认
             </UiButton>
           </header>
-          <div v-if="!visible.length" class="es-empty">
-            <SearchX :size="32" />
-            未找到匹配的参数
+          <UiEmpty v-if="!visible.length" :icon="SearchX" message="未找到匹配的参数">
             <UiButton variant="text" @click="search = ''">清空搜索</UiButton>
-          </div>
+          </UiEmpty>
           <div
             v-for="f in visible"
             :key="f.key"

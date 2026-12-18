@@ -7,10 +7,6 @@
   --muted: color-mix(in srgb, var(--primary) 9%, #687486);
   --hys-ui-border: color-mix(in srgb, var(--primary) 6%, #e0e4e9);
 }
-:root[data-palette] .es-side,
-:root[data-palette] .es-brand {
-  background: var(--rail);
-}
 :root[data-palette] .es-brand img,
 :root[data-palette] .es-brand-mobile img {
   filter: var(--brand-tone, none);
@@ -84,35 +80,19 @@
 :root[data-palette-mode='dark'] .es-panel {
   box-shadow: 0 4px 14px #00000012;
 }
-:root[data-palette-mode='dark'] .es-side {
-  --nav-ink: var(--text);
-  --nav-symbol: var(--primary);
-  --nav-selected: color-mix(in srgb, var(--primary) 12%, var(--rail));
-}
-:root:is([data-palette='lagoon'], [data-palette='amber']) .es-side {
-  --text: white;
-  --nav-ink: var(--text);
-  --nav-selected: #ffffff1c;
-  --muted: #ffffffa6;
-  --secondary: #ffffffcf;
-  --tint: #ffffff14;
-  --line: #ffffff20;
-  color: white;
-  border-right: none;
-}
 
-:root:is([data-palette='lagoon'], [data-palette='amber']) .es-side-foot :is(svg, small) {
-  color: var(--secondary);
+/* 七套配色都为左侧导航保留独立的深色底，菜单对比度不依赖正文模式。 */
+:root[data-palette] .es-side {
+  --text: #f5f8ff;
+  --secondary: #c3cde3;
+  --muted: #95a5c5;
+  --line: #ffffff15;
+  --nav-selected: color-mix(in srgb, var(--primary) 78%, #22397b);
+  --nav-ink: white;
+  --nav-symbol: white;
+  color: var(--text);
 }
-@media (prefers-reduced-motion: no-preference) {
-  :root[data-palette] .es-side,
-  :root[data-palette] .es-brand,
-  :root[data-palette] .es-viewport,
-  :root[data-palette] .es-side nav .es-button {
-    transition:
-      background-color 0.23s,
-      color 0.18s,
-      width 0.2s,
-      transform 0.18s;
-  }
+:root[data-palette-mode='dark'] .es-side {
+  --nav-selected: color-mix(in srgb, var(--primary) 19%, var(--rail));
+  --nav-symbol: var(--primary);
 }

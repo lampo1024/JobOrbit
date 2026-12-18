@@ -18,12 +18,13 @@ import { usePage, useDashboardChange } from '../../shared/dashboard'
 import { api } from '../../shared/api'
 import { dateTime, clock, jobState } from '../../shared/display'
 import { downloadJson } from '../../shared/download'
-import UiAnimatedNumber from '../../shared/components/UiAnimatedNumber.vue'
+import UiMetricGrid from '../../shared/components/UiMetricGrid.vue'
+import UiMetricCard from '../../shared/components/UiMetricCard.vue'
 import UiButton from '../../shared/components/UiButton.vue'
 import PageHeading from '../../shared/components/PageHeading.vue'
-import UiInput from '../../shared/components/UiInput.vue'
 import UiSelect from '../../shared/components/UiSelect.vue'
 import UiTable from '../../shared/components/UiTable.vue'
+import UiListFilters from '../../shared/components/UiListFilters.vue'
 import UiTablePanel from '../../shared/components/UiTablePanel.vue'
 import ForecastPanel from './ForecastPanel.vue'
 import { groupLabel, groupOption } from '../groups/groupLabels'
@@ -89,40 +90,43 @@ const sections = computed(() => jobs.value.map((job) => ({ ...job, level: levelO
 const risk = computed(() =>
   sections.value.filter((j) => j.level === 'error' || j.level === 'warning'),
 )
-const cards = computed(() => [
-  {
-    title: '已巡检任务',
-    icon: ShieldCheck,
-    value: jobs.value.length,
-    hint: '仅统计已启用任务',
-    tone: 'blue',
-  },
-  {
-    title: '需关注任务',
-    icon: CircleAlert,
-    value: risk.value.length,
-    hint:
-      risk.value.filter((j) => j.level === 'error').length +
-      ' 个阻断 · ' +
-      risk.value.filter((j) => j.level === 'warning').length +
-      ' 个风险',
-    tone: risk.value.length ? 'amber' : 'green',
-  },
-  {
-    title: '计划触发次数',
-    icon: AlarmClock,
-    value: summary.value.total,
-    hint: jobs.value.filter((j) => j.seconds.length > 0).length + ' 个任务有时间计划',
-    tone: 'violet',
-  },
-  {
-    title: '同秒峰值',
-    icon: Layers,
-    value: summary.value.peak,
-    hint: '同秒触发覆盖 ' + summary.value.minutes.filter((m) => m.peak > 1).length + ' 分钟',
-    tone: 'green',
-  },
-])
+const cards = computed(
+  () =>
+    [
+      {
+        title: '已巡检任务',
+        icon: ShieldCheck,
+        value: jobs.value.length,
+        hint: '仅统计已启用任务',
+        tone: 'blue',
+      },
+      {
+        title: '需关注任务',
+        icon: CircleAlert,
+        value: risk.value.length,
+        hint:
+          risk.value.filter((j) => j.level === 'error').length +
+          ' 个阻断 · ' +
+          risk.value.filter((j) => j.level === 'warning').length +
+          ' 个风险',
+        tone: risk.value.length ? 'amber' : 'green',
+      },
+      {
+        title: '计划触发次数',
+        icon: AlarmClock,
+        value: summary.value.total,
+        hint: jobs.value.filter((j) => j.seconds.length > 0).length + ' 个任务有时间计划',
+        tone: 'violet',
+      },
+      {
+        title: '同秒峰值',
+        icon: Layers,
+        value: summary.value.peak,
+        hint: '同秒触发覆盖 ' + summary.value.minutes.filter((m) => m.peak > 1).length + ' 分钟',
+        tone: 'green',
+      },
+    ] as const,
+)
 const groups = computed(() => [
   { label: '全部分组', value: '' },
   ...[...new Set(jobs.value.map((j) => j.group))].sort().map(groupOption),
@@ -224,35 +228,39 @@ function exportReport() {
           <p v-if="report.truncated">本次已达到 10 万步推演上限，图表与冲突检查仅包含部分计划。</p>
         </div>
       </div>
-      <div class="metrics">
-        <section
+      <UiMetricGrid aria-label="巡检汇总">
+        <UiMetricCard
           v-for="(card, i) in cards"
           :key="card.title"
-          class="es-panel stat"
-          :class="card.tone"
+          :label="card.title"
+          :icon="card.icon"
+          :tone="card.tone"
+          :value="card.value"
+          :hint="card.hint"
           :style="{ '--entry-order': i }"
-        >
-          <span class="icon"><component :is="card.icon" :size="21" /></span>
-          <div>
-            <span>{{ card.title }}</span>
-            <strong><UiAnimatedNumber :value="card.value" /></strong>
-            <small>{{ card.hint }}</small>
-          </div>
-        </section>
-      </div>
+        />
+      </UiMetricGrid>
       <div ref="planning" class="planning" style="--entry-order: 4">
         <ForecastPanel :report="report" v-model:minute="minute" v-model:target="target" />
       </div>
       <UiTablePanel
+        layout="facets"
         :title="minute === -1 ? '巡检明细' : timeAt(minute) + ' 计划任务'"
         :count="rows.length"
         @reset="reset"
         style="--entry-order: 5"
       >
         <template #filters>
-          <UiInput v-model="query" label="搜索任务或结论" placeholder="搜索任务或巡检结论" search />
-          <UiSelect v-model="level" label="巡检等级" :options="statuses" />
-          <UiSelect v-model="group" label="任务分组" :options="groups" searchable />
+          <UiListFilters
+            v-model:query="query"
+            v-model:filter="level"
+            search-label="搜索任务或结论"
+            placeholder="搜索任务或巡检结论"
+            filter-label="巡检等级"
+            :options="statuses"
+          >
+            <UiSelect v-model="group" label="任务分组" :options="groups" searchable />
+          </UiListFilters>
         </template>
         <UiTable
           :columns="columns"
@@ -328,64 +336,24 @@ function exportReport() {
   --gap: 16px;
 }
 .stamp,
-.stat small,
 .identity small,
 .finding small,
 .clear {
   color: var(--muted);
   font-size: 12px;
 }
-.metrics {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--gap);
-}
-.stat {
-  display: flex;
-  gap: 14px;
-  padding: 18px var(--pad);
-  align-items: flex-start;
-  color: var(--secondary);
-  font-size: 13px;
-}
-.icon {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 39px;
-  height: 39px;
-  border-radius: 12px;
-}
-.stat strong,
-.stat small,
 .identity small,
 .finding small {
   display: block;
 }
-.stat strong {
-  color: var(--text);
-  font-size: 26px;
-  line-height: 1.35;
-  margin: 2px 0;
-}
-.blue .icon {
-  background: var(--tint);
-  color: var(--primary);
-}
-.green .icon,
 .ok {
   background: var(--success-soft);
   color: var(--green);
 }
-.amber .icon,
 .notice,
 .warning {
   color: var(--warning);
   background: var(--warning-soft);
-}
-.violet .icon {
-  color: var(--violet);
-  background: var(--violet-soft);
 }
 .notice,
 .clear {
@@ -426,57 +394,9 @@ function exportReport() {
 .planning {
   scroll-margin-top: 16px;
 }
-.inspection :deep(.panel-filters) {
-  grid-template-columns: minmax(150px, 1fr) 124px 160px;
-}
-@container inspection (max-width:1050px) {
-  .stat {
-    padding: 15px;
-    gap: 9px;
-  }
-  .icon {
-    width: 32px;
-    height: 32px;
-  }
-}
-@container inspection (max-width:840px) {
-  .metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
 @container inspection (max-width:630px) {
   .stamp {
     display: none;
-  }
-  .inspection :deep(.panel-filters) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .inspection :deep(.panel-filters .es-input) {
-    grid-column: 1 / -1;
-  }
-  .metrics {
-    gap: 10px;
-  }
-  .stat {
-    position: relative;
-    padding: 12px;
-  }
-  .icon {
-    position: absolute;
-    top: 10px;
-    right: 10px;
-    width: 26px;
-    height: 26px;
-    border-radius: 8px;
-  }
-  .icon svg {
-    width: 16px;
-  }
-  .stat strong {
-    font-size: 22px;
-  }
-  .stat small {
-    font-size: 11px;
   }
   .inspection :deep(.es-page-head) {
     flex-wrap: wrap;

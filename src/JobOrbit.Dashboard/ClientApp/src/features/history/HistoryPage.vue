@@ -17,12 +17,12 @@ import {
 } from '../../shared/models'
 import { statusOptions } from '../../shared/display'
 import PageHeading from '../../shared/components/PageHeading.vue'
+import UiListFilters from '../../shared/components/UiListFilters.vue'
+import UiMeter from '../../shared/components/UiMeter.vue'
 import UiTablePanel from '../../shared/components/UiTablePanel.vue'
 import UiSelect from '../../shared/components/UiSelect.vue'
 import UiInput from '../../shared/components/UiInput.vue'
 import UiButton from '../../shared/components/UiButton.vue'
-import UiDateRange from '../../shared/components/UiDateRange.vue'
-import UiPager from '../../shared/components/UiPager.vue'
 import ExecutionsTable from './ExecutionsTable.vue'
 import OperationsDrawer from './OperationsDrawer.vue'
 
@@ -152,6 +152,7 @@ const {
   else if (target) {
     clear()
     jobId.value = target.jobId ?? ''
+    if (live && target.status) state.value = target.status
     analysis.value = target.analysis
     if (target.analysis?.slowMs) min.value = String(target.analysis.slowMs)
     filtersOpen.value = !!target.jobId && !target.analysis
@@ -255,7 +256,7 @@ onDeactivated(() => {
 })
 </script>
 <template>
-  <div class="es-page es-history">
+  <div class="es-page es-fill-page">
     <PageHeading :title="label" :selected="checked.length" @clear="checked = []">
       <span v-if="exported" role="status">{{ exported }}</span>
       <UiButton
@@ -279,6 +280,9 @@ onDeactivated(() => {
       <UiButton v-if="!live" :icon="BellRing" @click="operations = true">告警与存储</UiButton>
     </PageHeading>
     <UiTablePanel
+      :pagination="result"
+      @change="changePage"
+      @resize="resize"
       :title="live ? '活跃执行' : failures ? '失败记录' : '执行记录'"
       :count="result.total"
       :invalid="invalid || !!durationError"
@@ -286,28 +290,21 @@ onDeactivated(() => {
       @reset="resetFilters"
     >
       <template #filters>
-        <UiInput
-          v-model="query"
-          label="搜索执行记录"
+        <UiListFilters
+          v-model:query="query"
+          v-model:filter="state"
+          search-label="搜索执行记录"
           placeholder="任务名、标识或 ID"
+          filter-label="执行状态"
           :max-length="128"
-          search
-          @update:model-value="schedule"
-          @keydown.enter="search"
-        />
-        <UiSelect
-          v-model="state"
-          label="执行状态"
           :options="states"
           :disabled="busy"
-          @update:model-value="search"
-        />
-        <UiDateRange
-          v-model="range"
-          label="创建日期"
-          placeholder="创建日期范围"
-          :disabled="busy"
-          @update:model-value="search"
+          v-model:dates="range"
+          date-label="创建日期"
+          date-placeholder="创建日期范围"
+          @input="schedule"
+          @search="search"
+          @date-change="search"
         />
       </template>
       <template #filterActions>
@@ -402,14 +399,31 @@ onDeactivated(() => {
         <span v-if="durationError" role="alert">{{ durationError }}</span>
         <span v-if="invalid" role="alert">结束日期不能早于开始日期</span>
         <div v-if="live && snapshot" class="capacity">
+          <div class="workers">
+            并发
+            <strong>{{ snapshot.running }} / {{ snapshot.maxWorkers }}</strong>
+            <UiMeter
+              class="usage"
+              segmented
+              :value="snapshot.running"
+              :total="snapshot.maxWorkers"
+            />
+            {{
+              snapshot.maxWorkers ? Math.round((100 * snapshot.running) / snapshot.maxWorkers) : 0
+            }}%
+            <span>空闲 {{ Math.max(0, snapshot.maxWorkers - snapshot.running) }}</span>
+          </div>
           <span>
-            Worker {{ snapshot.running }} / {{ snapshot.maxWorkers }} · 空闲
-            {{ Math.max(0, snapshot.maxWorkers - snapshot.running) }} ·
-            {{ Math.round((100 * snapshot.running) / snapshot.maxWorkers) }}% 占用
+            排队
+            <strong>{{ snapshot.pending }}</strong>
           </span>
           <span>
-            排队 {{ snapshot.pending }} · 等待到期 {{ snapshot.delayed ?? 0 }} · 待重试
-            {{ snapshot.retryWaiting }}
+            等待到期
+            <strong>{{ snapshot.delayed ?? 0 }}</strong>
+          </span>
+          <span>
+            待重试
+            <strong>{{ snapshot.retryWaiting }}</strong>
           </span>
           <span v-if="snapshot.pendingLimit">
             未完成
@@ -421,25 +435,15 @@ onDeactivated(() => {
           </span>
         </div>
       </template>
-      <div class="history-list">
-        <ExecutionsTable
-          v-model:checked="checked"
-          :batch="failures && can('replay')"
-          :live="live"
-          :analysis="analysis?.kind"
-          :failures="failures"
-          :key="listKey"
-          :records="result.items"
-          v-model:selected="selected"
-        />
-      </div>
-      <UiPager
-        :page="result.page"
-        :page-size="result.pageSize"
-        :total="result.total"
-        :disabled="busy || invalid || !!durationError"
-        @change="changePage"
-        @resize="resize"
+      <ExecutionsTable
+        v-model:checked="checked"
+        :batch="failures && can('replay')"
+        :live="live"
+        :analysis="analysis?.kind"
+        :failures="failures"
+        :key="listKey"
+        :records="result.items"
+        v-model:selected="selected"
       />
     </UiTablePanel>
     <AuditDrawer v-if="audit" @close="audit = false" />
@@ -447,28 +451,6 @@ onDeactivated(() => {
   </div>
 </template>
 <style scoped>
-.es-history {
-  flex: 1;
-  min-height: 0;
-  grid-template-rows: auto minmax(0, 1fr);
-}
-.history-panel {
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.history-panel :deep(.es-panel-head) {
-  flex: none;
-  /* 横屏或窗口高度不足时只滚动筛选区，仍能操作下方列表和分页。 */
-  max-height: max(64px, calc(100% - 170px));
-  overflow-y: auto;
-  scrollbar-width: thin;
-}
-.history-list {
-  flex: 1;
-  min-height: 0;
-}
 .filter-count {
   min-width: 17px;
   border-radius: 9px;
@@ -532,7 +514,25 @@ onDeactivated(() => {
   height: 28px;
   width: 28px;
 }
+.workers {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.usage {
+  width: clamp(66px, 10cqi, 130px);
+  --meter-track: var(--line);
+  --meter-height: 7px;
+}
+.capacity strong {
+  color: var(--text);
+  font-weight: 650;
+  font-size: 13px;
+}
 .capacity {
+  background: var(--subtle);
+  border-radius: 9px;
+  padding: 9px 14px;
   grid-column: 1 / -1;
   display: flex;
   color: var(--secondary);
@@ -558,10 +558,7 @@ onDeactivated(() => {
     grid-column: 1 / -1;
   }
 }
-@container list-panel (max-width: 420px) {
-  .history-panel :deep(.es-panel-head) {
-    column-gap: 4px;
-  }
+@container list-panel (max-width:420px) {
   .duration {
     gap: 4px;
   }
@@ -569,17 +566,6 @@ onDeactivated(() => {
 @container list-panel (max-width: 330px) {
   .toggle-caption {
     display: none;
-  }
-}
-@media (max-height: 610px) {
-  .es-history {
-    gap: 5px;
-  }
-  .history-panel :deep(.es-panel-head) {
-    min-height: 38px;
-    padding-block: 4px;
-    row-gap: 6px;
-    max-height: max(94px, calc(100% - 145px));
   }
 }
 </style>

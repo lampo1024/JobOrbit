@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiEmpty from '../../shared/components/UiEmpty.vue'
 import { computed } from 'vue'
 import { ArrowUpRight, ChevronRight, ShieldCheck, Timer } from '@lucide/vue'
 import { useDashboard } from '../../shared/dashboard'
@@ -37,7 +38,7 @@ function cost(jobId: string) {
           <ArrowUpRight :size="14" />
         </UiButton>
       </template>
-      <div v-if="!summary?.supported" class="es-empty">{{ empty }}</div>
+      <UiEmpty v-if="!summary?.supported" :message="empty" />
       <div v-else-if="!totalFailures" class="clear">
         <div class="good"><ShieldCheck :size="32" /></div>
         <strong>近 24 小时无失败记录</strong>
@@ -82,11 +83,8 @@ function cost(jobId: string) {
           <span v-if="summary?.supported">· {{ summary.jobs }} 个任务</span>
         </span>
       </template>
-      <div v-if="!summary?.supported" class="es-empty">{{ empty }}</div>
-      <div v-else-if="!summary.costs.length" class="es-empty">
-        <Timer :size="30" />
-        暂无已结束的耗时样本
-      </div>
+      <UiEmpty v-if="!summary?.supported" :message="empty" />
+      <UiEmpty v-else-if="!summary.costs.length" :icon="Timer" message="暂无已结束的耗时样本" />
       <div v-else class="rank-rows">
         <UiButton
           v-for="(item, i) in summary.costs"

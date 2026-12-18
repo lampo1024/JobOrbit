@@ -1,14 +1,16 @@
 <script setup lang="ts">
+import UiMetricGrid from '../../shared/components/UiMetricGrid.vue'
+import UiMetricCard from '../../shared/components/UiMetricCard.vue'
 import { computed, defineAsyncComponent, onDeactivated, ref, shallowRef } from 'vue'
 import { Server, Network, ShieldCheck, Activity, ScrollText } from '@lucide/vue'
 import { api } from '../../shared/api'
 import { usePage, useDashboard, useDashboardChange } from '../../shared/dashboard'
 import { dateTime, contains } from '../../shared/display'
 import PageHeading from '../../shared/components/PageHeading.vue'
+import UiListFilters from '../../shared/components/UiListFilters.vue'
 import UiTablePanel from '../../shared/components/UiTablePanel.vue'
 import UiTable from '../../shared/components/UiTable.vue'
 import UiSelect from '../../shared/components/UiSelect.vue'
-import UiInput from '../../shared/components/UiInput.vue'
 import UiButton from '../../shared/components/UiButton.vue'
 
 const WorkLogDrawer = defineAsyncComponent(() => import('./WorkLogDrawer.vue'))
@@ -108,20 +110,26 @@ const columns = [
       </template>
     </PageHeading>
     <WorkLogDrawer v-if="canReadLog && showLog" @close="showLog = false" />
-    <div class="tiles">
-      <div v-for="tile in tiles" :key="tile.label" class="es-panel tile">
-        <component :is="tile.icon" :size="20" />
-        <div>
-          <small>{{ tile.label }}</small>
-          <strong>{{ tile.value }}</strong>
-        </div>
-      </div>
-    </div>
-    <UiTablePanel title="节点名册" :count="filtered.length" @reset="reset">
+    <UiMetricGrid aria-label="节点状态">
+      <UiMetricCard
+        v-for="(tile, i) in tiles"
+        :key="tile.label"
+        v-bind="tile"
+        :tone="i === 2 && tile.value ? 'red' : i === 1 ? 'violet' : 'blue'"
+      />
+    </UiMetricGrid>
+    <UiTablePanel layout="facets" title="节点名册" :count="filtered.length" @reset="reset">
       <template #filters>
-        <UiInput v-model="query" label="搜索节点" search placeholder="搜索节点或会话" />
-        <UiSelect v-model="role" label="节点角色" :options="choices(roles, '全部角色')" />
-        <UiSelect v-model="state" label="节点状态" :options="choices(states, '全部状态')" />
+        <UiListFilters
+          v-model:query="query"
+          v-model:filter="role"
+          search-label="搜索节点"
+          placeholder="搜索节点或会话"
+          filter-label="节点角色"
+          :options="choices(roles, '全部角色')"
+        >
+          <UiSelect v-model="state" label="节点状态" :options="choices(states, '全部状态')" />
+        </UiListFilters>
       </template>
       <UiTable
         :rows="filtered"
@@ -154,32 +162,10 @@ const columns = [
   </div>
 </template>
 <style scoped>
-.tiles {
-  display: grid;
-  grid-template-columns: 2fr 1fr 1fr;
-  gap: 14px;
-}
-.tile,
 p {
   display: flex;
   align-items: center;
   gap: 12px;
-}
-.tile {
-  padding: 18px var(--pad);
-  min-width: 0;
-}
-.tile svg {
-  color: var(--primary);
-  flex: none;
-  background: var(--tint);
-  padding: 10px;
-  box-sizing: content-box;
-  border-radius: 12px;
-}
-.tile strong {
-  font-size: 19px;
-  overflow-wrap: anywhere;
 }
 small,
 p {
@@ -213,17 +199,5 @@ p svg {
 .NoHeartbeat {
   color: var(--secondary);
   background: var(--canvas);
-}
-@media (max-width: 720px) {
-  .tiles {
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-  }
-  .tile:first-child {
-    grid-column: 1/-1;
-  }
-  .tile {
-    padding: 10px;
-  }
 }
 </style>

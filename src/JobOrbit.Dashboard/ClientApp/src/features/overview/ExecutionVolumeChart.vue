@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import UiEmpty from '../../shared/components/UiEmpty.vue'
 import { computed, ref } from 'vue'
 import { ChartColumn } from '@lucide/vue'
 import UiPanel from '../../shared/components/UiPanel.vue'
-import UiButton from '../../shared/components/UiButton.vue'
+import UiSegments from '../../shared/components/UiSegments.vue'
 import UiAnimatedNumber from '../../shared/components/UiAnimatedNumber.vue'
 import { dateTime } from '../../shared/display'
 import { dimensions, type Dimension, type ExecutionVolume } from './executionVolume'
@@ -58,17 +59,7 @@ const bars = computed(() =>
 <template>
   <UiPanel title="任务量趋势" class="volume">
     <template #tools>
-      <div class="switcher" role="group" aria-label="任务量统计维度">
-        <UiButton
-          v-for="choice in dimensions"
-          :key="choice.value"
-          variant="quiet"
-          :aria-pressed="choice.value === unit"
-          @click="unit = choice.value"
-        >
-          {{ choice.label }}
-        </UiButton>
-      </div>
+      <UiSegments label="任务量统计维度" v-model="unit" :items="dimensions" />
     </template>
     <div v-if="volume" class="volume-body">
       <div class="volume-legend">
@@ -106,37 +97,12 @@ const bars = computed(() =>
         </div>
       </div>
     </div>
-    <div v-else class="es-empty">
-      <ChartColumn :size="28" />
-      暂未获取到任务量统计
-    </div>
+    <UiEmpty v-else :icon="ChartColumn" message="暂未获取到任务量统计" />
   </UiPanel>
 </template>
 <style scoped>
 .volume {
   container: volume / inline-size;
-}
-.switcher {
-  display: flex;
-  background: var(--canvas);
-  border-radius: 10px;
-  padding: 3px;
-  gap: 3px;
-}
-.switcher .es-button {
-  height: 30px;
-  min-height: 30px;
-  min-width: 58px;
-  padding: 0 12px;
-  color: var(--secondary);
-  font-size: 13px;
-  border-radius: 7px;
-}
-.switcher .es-button[aria-pressed='true'] {
-  background: var(--surface);
-  color: var(--primary);
-  font-weight: 600;
-  box-shadow: 0 1px 5px #35496c1c;
 }
 .volume-body {
   padding: 4px var(--pad) 22px;
@@ -277,11 +243,6 @@ const bars = computed(() =>
 @container volume (max-width:480px) {
   .volume-legend {
     grid-template-columns: repeat(2, 1fr);
-  }
-  .switcher .es-button {
-    padding: 0 7px;
-    min-width: 39px;
-    font-size: 12px;
   }
   .volume-plot {
     margin-left: 38px;

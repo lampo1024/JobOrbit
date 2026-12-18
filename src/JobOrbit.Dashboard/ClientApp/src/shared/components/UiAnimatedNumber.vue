@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
+import { onActivated, onBeforeUnmount, onDeactivated, ref, watch } from 'vue'
 const props = withDefaults(
   defineProps<{
     value?: number | null
@@ -15,6 +15,7 @@ const props = withDefaults(
 const displayed = ref<number | null>(null)
 const element = ref<HTMLElement>()
 const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
+let active = true
 let frame = 0
 let accent: Animation | undefined
 
@@ -40,6 +41,7 @@ watch(
       // 高频趋势只在首个有效样本入场时补间，推送时一次提交最终读数。
       (props.animateOnce && previous != null) ||
       from === target ||
+      !active ||
       reduced.matches ||
       document.hidden ||
       props.duration <= 0
@@ -69,7 +71,13 @@ watch(
   { immediate: true, flush: 'post' },
 )
 reduced.addEventListener('change', finish)
-onDeactivated(finish)
+onActivated(() => {
+  active = true
+})
+onDeactivated(() => {
+  active = false
+  finish()
+})
 onBeforeUnmount(() => {
   finish()
   reduced.removeEventListener('change', finish)

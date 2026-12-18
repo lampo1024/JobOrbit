@@ -19,6 +19,7 @@ import {
 } from '@lucide/vue'
 import { useDashboard, type Page } from '../../shared/dashboard'
 import { dateTime } from '../../shared/display'
+import UiMeter from '../../shared/components/UiMeter.vue'
 import UiButton from '../../shared/components/UiButton.vue'
 import UiTablePanel from '../../shared/components/UiTablePanel.vue'
 import UiTable from '../../shared/components/UiTable.vue'
@@ -163,9 +164,7 @@ const tables = computed(() =>
       <template #rows="{ row }">
         <div class="quantity">
           <strong>{{ row.rows.toLocaleString() }}</strong>
-          <span class="bar" aria-hidden="true">
-            <span :style="{ width: (count ? (row.rows / count) * 100 : 0) + '%' }" />
-          </span>
+          <UiMeter :value="row.rows" :total="count" />
         </div>
       </template>
       <template #hint="{ row }">
@@ -259,17 +258,6 @@ const tables = computed(() =>
   font-size: 15px;
   color: var(--text);
   font-weight: 620;
-}
-.bar,
-.bar span {
-  display: block;
-  height: 4px;
-  border-radius: 4px;
-  background: var(--track);
-}
-.bar span {
-  background: #7394ff;
-  transition: width 300ms ease;
 }
 .hint {
   white-space: normal;

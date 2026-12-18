@@ -3,7 +3,8 @@
 
 :root {
   font-family:
-    Inter, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+    'Segoe UI Variable Text', Inter, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI',
+    'Microsoft YaHei', system-ui, sans-serif;
   --text: #152039;
   --secondary: #52617a;
   --muted: #76849a;
@@ -29,9 +30,14 @@
   --violet-soft: #f1edff;
   --cyan: #087f98;
   --cyan-soft: #e0f7fb;
-  --gap: 20px;
+  --gap: 16px;
+  --ease: cubic-bezier(0.22, 0.8, 0.25, 1);
+  --radius: 14px;
+  --panel-shadow: 0 1px 2px #14274a04, 0 4px 18px #14274a04;
+  --row-pad: 12px;
+  --status-ink: var(--text);
   --status-bar-height: 39px;
-  --pad: 22px;
+  --pad: 20px;
   --hys-ui-primary: var(--primary);
   --hys-ui-theme-primary: var(--primary);
   --hys-ui-border: #dce2ed;
@@ -54,7 +60,7 @@ p {
   margin: 0;
 }
 h1 {
-  font-size: 25px;
+  font-size: 24px;
   letter-spacing: -0.6px;
   line-height: 1.35;
   font-weight: 650;
@@ -103,7 +109,7 @@ svg.lucide {
   min-height: 38px;
 }
 .es-page-head .es-tools {
-  gap: 14px;
+  gap: 10px;
 }
 .es-live,
 .es-badge,
@@ -112,7 +118,7 @@ svg.lucide {
   border-radius: 6px;
   font-size: 12px;
   gap: 6px;
-  padding: 3px 9px;
+  padding: 3px 8px;
   font-weight: 500;
   white-space: nowrap;
   background: var(--track);
@@ -172,30 +178,18 @@ svg.lucide {
   min-width: 0;
   border: 1px solid var(--line);
   background: var(--surface);
-  border-radius: 15px;
-  box-shadow:
-    0 2px 4px #23365c03,
-    0 5px 15px #44588304;
+  border-radius: var(--radius);
+  box-shadow: var(--panel-shadow);
 }
 .es-panel-head {
-  padding: 17px var(--pad);
-  min-height: 64px;
+  padding: 14px var(--pad);
+  min-height: 58px;
 }
 .es-count {
-  border-radius: 20px;
-  padding: 1px 8px;
-}
-.es-empty {
-  display: grid;
-  justify-items: center;
-  align-content: center;
-  gap: 10px;
-  min-height: 165px;
-  color: var(--muted);
-  font-size: 13px;
-}
-.es-empty svg {
-  color: var(--empty-icon);
+  border-radius: 6px;
+  padding: 1px 7px;
+  font-weight: 600;
+  font-size: 11.5px;
 }
 .es-toast {
   position: fixed;
@@ -248,11 +242,36 @@ svg.lucide {
     font-size: 11px;
   }
 }
+:root[data-density='compact'] {
+  --row-pad: 6px;
+}
+.es-panel-head h2 {
+  font-size: 15px;
+  letter-spacing: 0.01em;
+}
+.es-page-head > .es-tools:first-child {
+  flex-wrap: wrap;
+}
+.es-page-head h1 {
+  font-weight: 670;
+  letter-spacing: -0.03em;
+}
+@media (max-width: 680px) {
+  .es-page-head h1 {
+    font-size: 21px;
+  }
+  .es-page-head .es-tools {
+    gap: 7px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
-    transition-duration: 0s !important;
-    animation-duration: 0s !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0s !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

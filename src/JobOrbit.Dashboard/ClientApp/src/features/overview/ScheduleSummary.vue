@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { CalendarDays, Layers, RotateCw, Cpu } from '@lucide/vue'
+import UiMeter from '../../shared/components/UiMeter.vue'
 import UiAnimatedNumber from '../../shared/components/UiAnimatedNumber.vue'
 import { useDashboard } from '../../shared/dashboard'
 import { dateTime } from '../../shared/display'
+import OrbitSky from '../../shared/components/OrbitSky.vue'
 import NextWakeDial from './NextWakeDial.vue'
 const { snapshot, access, session } = useDashboard()
 const target = computed(() => (access.value?.global ? snapshot.value?.nextWakeAtUtc : null))
@@ -12,15 +14,11 @@ const next = computed(() =>
     ? dateTime(target.value).split(' ')
     : [],
 )
-// 分组账号只能看到授权范围内的运行数，不能据此推断全局剩余容量。
-const occupancy = computed(() => {
-  const data = snapshot.value
-  return data?.maxWorkers ? Math.min(100, (data.running / data.maxWorkers) * 100) : 0
-})
 </script>
 <template>
   <section class="es-panel summary">
     <div class="next">
+      <OrbitSky />
       <div class="moment">
         <span class="caption">下次调度唤醒</span>
         <template v-if="next[1]">
@@ -58,9 +56,13 @@ const occupancy = computed(() => {
       >
         <Cpu />
         {{ access?.global ? '并发占用' : '组内并发' }}
-        <span v-if="snapshot?.maxWorkers" class="meter">
-          <i :style="{ width: occupancy + '%' }" />
-        </span>
+        <UiMeter
+          v-if="snapshot?.maxWorkers"
+          class="concurrency"
+          :value="snapshot.running"
+          :total="snapshot.maxWorkers"
+          segmented
+        />
         <strong>
           <UiAnimatedNumber :value="snapshot?.running" />
           <small v-if="snapshot?.maxWorkers">/ {{ snapshot.maxWorkers }}</small>
@@ -71,118 +73,140 @@ const occupancy = computed(() => {
 </template>
 <style scoped>
 .summary {
-  overflow: hidden;
+  --base: var(--primary);
+  --hue: color-mix(in srgb, var(--base) 57%, #151c56);
   display: flex;
   flex-direction: column;
-}
-.next {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  container: wake / inline-size;
-  position: relative;
-  min-height: 126px;
   overflow: hidden;
+  border-color: color-mix(in srgb, var(--primary) 32%, #14254a);
   background:
     radial-gradient(
-      ellipse 55% 150% at 81% 56%,
-      color-mix(in srgb, var(--primary) 15%, transparent),
-      transparent
+      ellipse 73% 100% at 83% 16%,
+      color-mix(in srgb, var(--base) 84%, #64cbf3),
+      transparent 78%
     ),
-    linear-gradient(
-      115deg,
-      color-mix(in srgb, var(--primary) 3%, var(--surface)),
-      color-mix(in srgb, var(--primary) 8%, var(--surface))
-    );
-  box-shadow: inset 0 -1px color-mix(in srgb, var(--primary) 9%, transparent);
-  color: var(--secondary);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
+    linear-gradient(145deg, #111c47, var(--hue) 60%, #162458);
+  color: #dfeaff;
+}
+:root[data-palette-mode='dark'] .summary {
+  --base: color-mix(in srgb, var(--primary) 39%, #0b1b45);
+}
+.next {
+  --primary: #a4ceff;
+  --surface: #192d62;
+  --accent: #c3baff;
+  --sky: #69f5ff;
+  --text: #fff;
+  --secondary: #dbe9ff;
+  display: flex;
+  align-items: center;
+  position: relative;
+  isolation: isolate;
+  flex: 1;
+  min-height: 166px;
+  container: wake / inline-size;
 }
 .moment {
   position: relative;
-  z-index: 1;
-  padding-left: clamp(14px, 5.6cqi, 26px);
+  padding-left: clamp(17px, 5.6cqi, 28px);
   white-space: nowrap;
+  font-size: 13px;
 }
 .caption {
-  font-weight: 500;
+  font-weight: 550;
   letter-spacing: 0.04em;
 }
 .moment time,
 .moment strong {
   display: flex;
-  color: color-mix(in srgb, var(--primary) 16%, var(--text));
-  line-height: 1.25;
-  font-weight: 680;
-  font-size: clamp(26px, 8.4cqi, 34px);
-  letter-spacing: -0.025em;
-  margin: 5px 0 4px;
+  line-height: 1.2;
+  font-weight: 660;
+  font-size: clamp(25px, 8.6cqi, 38px);
+  color: white;
+  letter-spacing: -0.035em;
+  margin: 7px 0;
 }
 .moment time span {
-  color: var(--primary);
-}
-.moment strong {
-  font-size: 22px;
+  color: #a4ecff;
 }
 .moment small {
   display: flex;
   align-items: center;
   gap: 6px;
+  letter-spacing: 0.035em;
   font-size: 12px;
-  letter-spacing: 0.025em;
+}
+.moment strong {
+  font-size: 20px;
 }
 .summary-list {
   display: grid;
-  grid-template-rows: repeat(3, 1fr);
-  padding: 8px 23px;
-  flex: 1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0 14px 14px;
+  background: linear-gradient(120deg, #ffffff17, #ffffff08);
+  border: 1px solid #ffffff2e;
+  border-radius: 11px;
+  padding: 4px 15px;
 }
 .summary-list div {
   display: flex;
   align-items: center;
-  gap: 11px;
-  color: var(--secondary);
+  gap: 8px;
+  min-height: 47px;
   font-size: 13px;
-  min-height: 45px;
 }
-.summary-list div + div {
-  border-top: 1px solid var(--line);
+.summary-list div:first-child {
+  padding-right: 14px;
+  position: relative;
+}
+.summary-list div:first-child:after {
+  content: '';
+  position: absolute;
+  right: 0;
+  height: 18px;
+  border-right: 1px solid #ffffff38;
+}
+.summary-list div:nth-child(2) {
+  padding-left: 14px;
+}
+.summary-list div:last-child {
+  grid-column: 1/-1;
+  border-top: 1px solid #ffffff23;
 }
 .summary-list svg {
   width: 16px;
-  color: var(--muted);
+  color: #bcdaff;
 }
 .summary-list strong {
+  color: #fff;
+  font-size: 17px;
   margin-left: auto;
-  font-size: 16px;
-  color: var(--text);
 }
 .summary-list small {
-  color: var(--muted);
+  font-size: 13px;
   font-weight: 500;
+  opacity: 0.8;
 }
-.meter {
-  background: var(--tint);
-  border-radius: 8px;
-  height: 6px;
+.concurrency {
+  --meter-height: 7px;
+  --meter-track: #ffffff2b;
+  --meter-ink: linear-gradient(90deg, #6da8ff, #60fff4);
   flex: 1;
-  max-width: 148px;
-  margin-inline: 6px;
+  margin: 0 5px;
 }
-.meter i {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, var(--primary), var(--sky));
-  transition: width 0.45s ease;
-}
-@media (min-width: 900px) and (max-height: 930px) {
-  .next {
-    min-height: 114px;
+@container overview (max-width:970px) {
+  .summary-list {
+    padding-inline: 10px;
+    margin: 0 10px 10px;
   }
   .summary-list div {
-    min-height: 42px;
+    gap: 5px;
+    font-size: 12px;
+  }
+}
+@container overview (max-width:320px) {
+  .summary-list div:not(:last-child) svg {
+    display: none;
   }
 }
 </style>

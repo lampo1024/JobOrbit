@@ -10,6 +10,9 @@
     linear-gradient(90deg, #667dbd12 1px, transparent 1px),
     linear-gradient(#667dbd12 1px, transparent 1px);
 }
+.light .flight {
+  opacity: 0.56;
+}
 .light .glass {
   background:
     linear-gradient(145deg, #ffffffeb, #f7faffc9) padding-box,

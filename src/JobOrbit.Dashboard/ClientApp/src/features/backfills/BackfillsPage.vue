@@ -15,10 +15,10 @@ import {
 } from '../../shared/display'
 import { groupBatches, type BackfillItem } from './batches'
 import PageHeading from '../../shared/components/PageHeading.vue'
+import UiListFilters from '../../shared/components/UiListFilters.vue'
+import UiMeter from '../../shared/components/UiMeter.vue'
 import UiTablePanel from '../../shared/components/UiTablePanel.vue'
 import UiTable from '../../shared/components/UiTable.vue'
-import UiInput from '../../shared/components/UiInput.vue'
-import UiDateRange from '../../shared/components/UiDateRange.vue'
 import UiSelect from '../../shared/components/UiSelect.vue'
 import UiButton from '../../shared/components/UiButton.vue'
 import UiDrawer from '../../shared/components/UiDrawer.vue'
@@ -152,11 +152,28 @@ const detailColumns = [
     </PageHeading>
     <UiTablePanel title="补跑批次" :count="filtered.length" @reset="reset">
       <template #filters>
-        <UiInput v-model="query" search label="搜索补跑批次" placeholder="搜索任务或批次号" />
-        <UiSelect v-model="filter" label="批次状态" :options="options" />
-        <UiDateRange v-model="range" label="批次提交日期" />
+        <UiListFilters
+          v-model:query="query"
+          v-model:filter="filter"
+          search-label="搜索补跑批次"
+          placeholder="搜索任务或批次号"
+          filter-label="批次状态"
+          :options="options"
+          v-model:dates="range"
+          date-label="批次提交日期"
+        />
       </template>
-      <UiTable :columns="columns" :rows="filtered" :filter-search="query + filter + range" paginate>
+      <UiTable
+        :empty="
+          query || filter || range
+            ? '没有匹配的补跑批次'
+            : '选择已启用的任务后，可以按时间段或业务日期发起补跑'
+        "
+        :columns="columns"
+        :rows="filtered"
+        :filter-search="query + filter + range"
+        paginate
+      >
         <template #job="{ row }">
           <strong>{{ row.first.name || row.first.key }}</strong>
           <small>{{ row.first.batchId.slice(0, 8) }} · {{ row.first.key }}</small>
@@ -170,9 +187,7 @@ const detailColumns = [
             {{ row.done }} / {{ row.total }}
             <small>{{ labels[row.status] }}</small>
           </div>
-          <div class="track" :class="row.status">
-            <span :style="{ width: (100 * row.done) / row.total + '%' }" />
-          </div>
+          <UiMeter class="track" :class="row.status" :value="row.done" :total="row.total" />
         </template>
         <template #result="{ row }">
           成功 {{ row.passed }}
@@ -263,28 +278,18 @@ p {
   font-variant-numeric: tabular-nums;
 }
 .track {
-  height: 5px;
-  background: var(--line);
-  border-radius: 4px;
   margin-top: 7px;
   max-width: 154px;
-  overflow: hidden;
 }
-.track span {
-  display: block;
-  height: 100%;
-  background: var(--primary);
-  transition: width 0.35s ease;
+.Succeeded {
+  --meter-ink: var(--green);
 }
-.Succeeded span {
-  background: var(--green);
+.Failed {
+  --meter-ink: var(--danger);
 }
-.Failed span {
-  background: var(--danger);
-}
-.Other span,
-.Incomplete span {
-  background: var(--secondary);
+.Other,
+.Incomplete {
+  --meter-ink: var(--secondary);
 }
 .failure {
   color: var(--danger);

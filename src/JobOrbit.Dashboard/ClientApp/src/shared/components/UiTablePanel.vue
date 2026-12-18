@@ -1,16 +1,33 @@
 <script setup lang="ts">
 import { useDashboard } from '../dashboard'
+import UiPager from './UiPager.vue'
 import UiPanel from './UiPanel.vue'
 import UiFilterActions from './UiFilterActions.vue'
 
-defineProps<{ title: string; count?: number; invalid?: boolean }>()
-defineEmits<{ reset: [] }>()
+defineProps<{
+  title: string
+  count?: number
+  invalid?: boolean
+  layout?: 'pair' | 'facets' | 'tags' | 'date'
+  pagination?: { page: number; pageSize: number; total: number }
+}>()
+defineEmits<{ reset: []; change: [page: number]; resize: [size: number] }>()
 const { busy, refreshingTable, refreshTable } = useDashboard()
 </script>
 <template>
-  <UiPanel :title="title" :count="count" :class="{ 'filter-panel': $slots.filters }">
+  <UiPanel
+    :title="title"
+    :count="count"
+    :class="{ 'filter-panel': $slots.filters, paged: pagination }"
+  >
     <template #tools>
-      <div v-if="$slots.filters" class="panel-filters" role="search" :aria-label="title + '筛选'">
+      <div
+        v-if="$slots.filters"
+        class="panel-filters"
+        :class="layout ?? 'date'"
+        role="search"
+        :aria-label="title + '筛选'"
+      >
         <slot name="filters" />
       </div>
       <UiFilterActions
@@ -27,11 +44,22 @@ const { busy, refreshingTable, refreshTable } = useDashboard()
       </UiFilterActions>
       <slot name="extraFilters" />
     </template>
-    <slot />
+    <template v-if="pagination">
+      <div class="records"><slot /></div>
+      <slot name="note" />
+      <UiPager
+        :page="pagination.page"
+        :page-size="pagination.pageSize"
+        :total="pagination.total"
+        :disabled="busy || invalid"
+        @change="$emit('change', $event)"
+        @resize="$emit('resize', $event)"
+      />
+    </template>
+    <slot v-else />
   </UiPanel>
 </template>
 <style scoped>
-/* 按卡片可用宽度换行，收起导航时可以自动恢复单行。 */
 .filter-panel {
   container: list-panel / inline-size;
 }
@@ -43,45 +71,103 @@ const { busy, refreshingTable, refreshTable } = useDashboard()
 }
 .panel-filters {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(122px, 12cqi, 144px) clamp(252px, 23cqi, 276px);
   gap: 10px;
   align-items: center;
   min-width: 0;
 }
-
-/* 中等宽度保留标题和操作在首行，将完整筛选区移至下一行。 */
-@container list-panel (max-width: 965px) {
+.date {
+  grid-template-columns: minmax(0, 1fr) clamp(122px, 12cqi, 144px) clamp(252px, 23cqi, 276px);
+}
+.tags {
+  grid-template-columns: minmax(0, 1fr) 112px 120px minmax(240px, 1fr);
+}
+.facets {
+  grid-template-columns: minmax(0, 1fr) clamp(136px, 14cqi, 156px) clamp(146px, 17cqi, 212px);
+}
+.pair {
+  grid-template-columns: minmax(0, 1fr) 130px;
+  max-width: 480px;
+  justify-self: end;
+  width: 100%;
+}
+/* 分页表格只滚动记录。低高度下限制筛选区，始终为翻页、选中与取消操作留空间。 */
+.paged {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.paged :deep(.es-panel-head) {
+  flex: none;
+  max-height: max(72px, calc(100% - 170px));
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.records {
+  flex: 1;
+  min-height: 0;
+}
+@media (max-height: 610px) {
+  .paged :deep(.es-panel-head) {
+    min-height: 38px;
+    padding-block: 4px;
+    row-gap: 6px;
+    max-height: max(94px, calc(100% - 145px));
+  }
+}
+@container list-panel (max-width:965px) {
   .filter-panel :deep(.es-panel-head) {
     grid-template-columns: minmax(0, 1fr) auto;
-    padding-block: 10px 16px;
+    padding-block: 10px 14px;
   }
   .panel-filters {
-    grid-column: 1 / -1;
+    grid-column: 1/-1;
     grid-row: 2;
   }
+  .pair {
+    max-width: none;
+  }
 }
-@container list-panel (max-width: 620px) {
+@container list-panel (max-width:790px) {
+  .tags {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container list-panel (max-width:620px) {
   .panel-filters {
-    grid-template-columns: minmax(124px, 1fr) minmax(248px, 2fr);
     gap: 8px;
   }
-  .panel-filters :deep(.es-input) {
-    grid-column: 1 / -1;
+  .date {
+    grid-template-columns: minmax(124px, 1fr) minmax(248px, 2fr);
+  }
+  .facets {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .facets > :first-child,
+  .facets :deep(.es-input),
+  .date :deep(.es-input),
+  .tags :deep(.es-input),
+  .tags :deep(.es-date) {
+    grid-column: 1/-1;
   }
 }
-@container list-panel (max-width: 460px) {
-  .panel-filters {
-    grid-template-columns: minmax(0, 1fr) 102px;
+@container list-panel (max-width:460px) {
+  .date,
+  .pair {
+    grid-template-columns: minmax(0, 1fr) 105px;
   }
-  .panel-filters :deep(.es-input) {
+  .date :deep(.es-input) {
     grid-column: auto;
   }
-  .panel-filters :deep(.es-date) {
-    grid-column: 1 / -1;
+  .date :deep(.es-date) {
+    grid-column: 1/-1;
   }
   .panel-filters :deep(.hys-ui-select) {
     padding-inline: 8px;
     gap: 4px;
+  }
+  .filter-panel :deep(.es-panel-head) {
+    column-gap: 4px;
   }
 }
 </style>

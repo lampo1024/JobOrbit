@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef } from 'vue'
+import {
+  defineAsyncComponent,
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  provide,
+  ref,
+  shallowRef,
+} from 'vue'
 import {
   UserRound,
   LockKeyhole,
@@ -20,7 +29,7 @@ import {
 } from '@lucide/vue'
 import { HysInput } from 'hys-ui'
 import { version } from '../../../package.json'
-import App from '../../App.vue'
+import OrbitSky from '../../shared/components/OrbitSky.vue'
 import BrandMark from '../../layout/BrandMark.vue'
 import UiButton from '../../shared/components/UiButton.vue'
 import UiDialog from '../../shared/components/UiDialog.vue'
@@ -32,6 +41,8 @@ import OrbitDisplay from './OrbitDisplay.vue'
 import SpaceBackdrop from './SpaceBackdrop.vue'
 import SetupSamples from './SetupSamples.vue'
 
+// 验证身份并完成初始化后才加载工作区，登录页不提前解析表格与图表。
+const App = defineAsyncComponent(() => import('../../App.vue'))
 const view = ref<'loading' | 'login' | 'setup' | 'dashboard'>('loading')
 const username = ref(''),
   password = ref(''),
@@ -225,7 +236,7 @@ onBeforeUnmount(() => {
           {{ username }}
         </span>
         <UiButton v-if="setup" variant="quiet" label="退出登录" :icon="LogOut" @click="logout" />
-        <span v-else class="product">TASK SCHEDULER</span>
+        <span v-else class="product">JOBORBIT &nbsp; / &nbsp; {{ version }}</span>
       </div>
     </header>
     <main class="gate">
@@ -257,6 +268,7 @@ onBeforeUnmount(() => {
         </div>
       </section>
       <section class="glass" :class="{ 'is-setup': setup }">
+        <div class="flight" aria-hidden="true"><OrbitSky /></div>
         <template v-if="view === 'loading'">
           <p>{{ error || '正在连接 JobOrbit…' }}</p>
           <UiButton v-if="error" @click="run(synchronize)">重新连接</UiButton>
@@ -264,7 +276,7 @@ onBeforeUnmount(() => {
         <template v-else>
           <div class="eyebrow">
             <span />
-            {{ setup ? 'SYSTEM SETUP' : 'ADMIN ACCESS' }}
+            {{ setup ? '系统初始化' : '管理控制台' }}
           </div>
           <h2>{{ title }}</h2>
           <p class="sub" :class="{ 'live-caption': phase === 'running' }" aria-live="polite">
@@ -426,7 +438,7 @@ onBeforeUnmount(() => {
     <footer class="orbit-footer">
       <span>
         <Orbit :size="14" />
-        JOBORBIT &nbsp;/&nbsp; {{ version }}
+        {{ setup ? '系统初始化' : '管理员入口' }}
       </span>
       <span class="footer-lines"></span>
       <span>任务调度管理系统</span>

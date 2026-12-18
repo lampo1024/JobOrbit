@@ -1,6 +1,17 @@
 <script setup lang="ts">
 import { computed, ref, shallowRef, onDeactivated, watch } from 'vue'
-import { Boxes, Plus, Play, Eye, Upload, Download, Trash2, Pause, CirclePlay } from '@lucide/vue'
+import {
+  ListFilter,
+  Boxes,
+  Plus,
+  Play,
+  Eye,
+  Upload,
+  Download,
+  Trash2,
+  Pause,
+  CirclePlay,
+} from '@lucide/vue'
 import JobImport from './JobImport.vue'
 import JobSamplesDialog from './JobSamplesDialog.vue'
 import { downloadJson } from '../../shared/download'
@@ -10,7 +21,6 @@ import { concurrencyPolicies, jobStatuses, type Job } from '../../shared/models'
 import UiAnimatedNumber from '../../shared/components/UiAnimatedNumber.vue'
 import { useJobStatistics } from './jobStatistics'
 import ExecutionDetails from '../history/ExecutionDetails.vue'
-import UiDateRange from '../../shared/components/UiDateRange.vue'
 import BatchRunButton from '../../shared/components/BatchRunButton.vue'
 import type { Execution } from '../../shared/models'
 import {
@@ -21,10 +31,10 @@ import {
   policyLabel,
   statusOptions,
 } from '../../shared/display'
-import UiInput from '../../shared/components/UiInput.vue'
 import UiSelect from '../../shared/components/UiSelect.vue'
 import UiButton from '../../shared/components/UiButton.vue'
 import UiTable from '../../shared/components/UiTable.vue'
+import UiListFilters from '../../shared/components/UiListFilters.vue'
 import UiTablePanel from '../../shared/components/UiTablePanel.vue'
 import PageHeading from '../../shared/components/PageHeading.vue'
 import StatusBadge from '../../shared/components/StatusBadge.vue'
@@ -40,6 +50,8 @@ import { concurrencyLabels } from './policies'
 import { useJobFilters } from './jobFilters'
 import { groupLabel } from '../groups/groupLabels'
 const selected = ref('')
+const moreOpen = ref(false)
+const extraCount = computed(() => [group.value, handler.value, policy.value].filter(Boolean).length)
 const running = shallowRef<Job>(),
   source = shallowRef<Job>()
 const details = ref(''),
@@ -199,19 +211,31 @@ function copy(job: Job) {
 <template>
   <div class="es-page">
     <PageHeading title="任务管理" :selected="checked.length" :limit="100" @clear="checked = []">
-      <UiButton :variant="state === 'Deleted' ? 'text' : 'default'" :icon="Trash2" @click="recycle">
-        {{ state === 'Deleted' ? '退出回收站' : '回收站' }}
+      <UiButton
+        :variant="state === 'Deleted' ? 'text' : 'default'"
+        :icon="Trash2"
+        :label="state === 'Deleted' ? '退出回收站' : '回收站'"
+        @click="recycle"
+      >
+        <span class="action-text">{{ state === 'Deleted' ? '退出回收站' : '回收站' }}</span>
       </UiButton>
-      <UiButton v-if="can('edit')" :icon="Upload" :disabled="busy" @click="importing = true">
-        导入
+      <UiButton
+        v-if="can('edit')"
+        :icon="Upload"
+        label="导入"
+        :disabled="busy"
+        @click="importing = true"
+      >
+        <span class="action-text">导入</span>
       </UiButton>
       <UiButton
         v-if="can('edit') && session?.supportsJobSamples"
         :icon="Boxes"
+        label="添加示例任务"
         :disabled="busy"
         @click="choosingSamples = true"
       >
-        添加示例任务
+        <span class="action-text">添加示例任务</span>
       </UiButton>
       <UiButton
         v-if="can('edit')"
@@ -270,45 +294,63 @@ function copy(job: Job) {
     <JobImport v-if="importing" @close="importing = false" />
     <JobSamplesDialog v-if="choosingSamples" @close="choosingSamples = false" />
     <UiTablePanel
+      layout="tags"
       :title="state === 'Deleted' ? '回收站' : '任务列表'"
       :count="filtered.length"
       @reset="resetList"
     >
+      <template #filterActions>
+        <UiButton
+          class="more-filters"
+          :variant="extraCount || moreOpen ? 'text' : 'quiet'"
+          :icon="ListFilter"
+          :label="moreOpen ? '收起列筛选' : '展开列筛选'"
+          :aria-expanded="moreOpen"
+          @click="moreOpen = !moreOpen"
+        >
+          <span v-if="extraCount">{{ extraCount }}</span>
+        </UiButton>
+      </template>
       <template #filters>
-        <UiInput v-model="query" label="搜索任务" placeholder="搜索任务、负责人或处理器" search />
-        <UiSelect v-model="state" label="任务状态" :options="statusOptions(jobStatuses)" />
-        <UiSelect
-          v-model="tag"
-          label="任务标签"
-          searchable
-          :options="[{ label: '全部标签', value: '' }, ...tags]"
-        />
-        <div class="small-filters">
+        <UiListFilters
+          v-model:query="query"
+          v-model:filter="state"
+          search-label="搜索任务"
+          placeholder="搜索任务、负责人或处理器"
+          filter-label="任务状态"
+          :options="statusOptions(jobStatuses)"
+          v-model:dates="range"
+          date-label="任务统计范围"
+          date-placeholder="统计周期 · 近 7 天"
+          :date-disabled="busy"
+          @date-change="refreshTable()"
+        >
           <UiSelect
-            v-model="group"
-            label="任务分组"
+            v-model="tag"
+            label="任务标签"
             searchable
-            :options="[{ label: '全部分组', value: '' }, ...options.group]"
+            :options="[{ label: '全部标签', value: '' }, ...tags]"
           />
-          <UiSelect
-            v-model="handler"
-            label="处理器"
-            searchable
-            :options="[{ label: '全部处理器', value: '' }, ...options.handler]"
-          />
-          <UiSelect
-            v-model="policy"
-            label="并发策略"
-            :options="[{ label: '全部并发策略', value: '' }, ...options.policy]"
-          />
-        </div>
-        <UiDateRange
-          v-model="range"
-          label="任务统计范围"
-          placeholder="统计周期 · 近 7 天"
-          :disabled="busy"
-          @update:model-value="refreshTable()"
-        />
+          <div class="small-filters" :class="{ expanded: moreOpen }">
+            <UiSelect
+              v-model="group"
+              label="任务分组"
+              searchable
+              :options="[{ label: '全部分组', value: '' }, ...options.group]"
+            />
+            <UiSelect
+              v-model="handler"
+              label="处理器"
+              searchable
+              :options="[{ label: '全部处理器', value: '' }, ...options.handler]"
+            />
+            <UiSelect
+              v-model="policy"
+              label="并发策略"
+              :options="[{ label: '全部并发策略', value: '' }, ...options.policy]"
+            />
+          </div>
+        </UiListFilters>
       </template>
       <UiTable
         v-model:filters="filters"
@@ -350,7 +392,11 @@ function copy(job: Job) {
           </div>
         </template>
         <template #group="{ row }">{{ groupLabel(row.definition.group) }}</template>
-        <template #handler="{ row }">{{ row.definition.handlerKey }}</template>
+        <template #handler="{ row }">
+          <span class="handler" :data-es-tooltip="row.definition.handlerKey">
+            {{ row.definition.handlerKey }}
+          </span>
+        </template>
         <template #status="{ row }"><StatusBadge :state="jobState(row.status)" /></template>
         <template #policy="{ row }">
           {{ policyLabel(row.definition.concurrency, concurrencyPolicies, concurrencyLabels) }}
@@ -467,23 +513,6 @@ function copy(job: Job) {
   </div>
 </template>
 <style scoped>
-.filter-panel :deep(.panel-filters) {
-  grid-template-columns: minmax(0, 1fr) 112px 120px minmax(240px, 1fr);
-}
-@container list-panel (max-width: 790px) {
-  .filter-panel :deep(.panel-filters) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .filter-panel :deep(.panel-filters .es-date) {
-    grid-column: auto;
-  }
-}
-@container list-panel (max-width: 620px) {
-  .filter-panel :deep(.panel-filters .es-date),
-  .filter-panel :deep(.panel-filters .es-input) {
-    grid-column: 1/-1;
-  }
-}
 @container list-panel (max-width: 1250px) {
   .filter-panel :deep(.es-table.hys-ui-table :is(td, th)) {
     padding-inline: 6px;
@@ -498,9 +527,6 @@ function copy(job: Job) {
     width: 24px;
     height: 24px;
     flex-shrink: 0;
-  }
-  .filter-panel :deep(.es-identity strong) {
-    font-size: 12px;
   }
   .filter-panel .pair small {
     font-size: 11px;
@@ -538,28 +564,38 @@ small {
   padding: 0;
   height: auto;
 }
-.small-filters {
+.handler {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.small-filters,
+.more-filters.es-button {
   display: none;
 }
 @media (max-width: 800px) {
-  .small-filters {
+  .more-filters.es-button {
+    display: inline-flex;
+    gap: 3px;
+  }
+  .small-filters.expanded {
     display: grid;
-    grid-column: 1 / -1;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;
-    order: 1;
+    grid-column: 1/-1;
+  }
+  .handler {
+    max-width: 53vw;
   }
 }
-/* 手机端没有表头列菜单，状态和另外三个条件按两列配对。 */
-@container list-panel (max-width: 460px) {
-  .small-filters {
-    display: contents;
-  }
-  .filter-panel :deep(.panel-filters) {
+@media (max-width: 520px) {
+  .small-filters.expanded {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-  .filter-panel :deep(.panel-filters .es-input) {
-    grid-column: 1 / -1;
+  .small-filters.expanded :deep(.es-select:last-child) {
+    grid-column: 1/-1;
   }
 }
 </style>

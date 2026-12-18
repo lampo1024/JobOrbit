@@ -1,6 +1,6 @@
 <script setup lang="ts" generic="T extends { id: string }">
 import { HysTable, type HysTableColumn, type HysTableFilters } from 'hys-ui'
-import { Inbox } from '@lucide/vue'
+import UiEmpty from './UiEmpty.vue'
 import { computed, ref, watch, onActivated, onDeactivated, nextTick } from 'vue'
 const props = defineProps<{
   rows: T[]
@@ -86,10 +86,7 @@ watch(
       <slot :name="column.key" :row="row">{{ value ?? '—' }}</slot>
     </template>
     <template #empty>
-      <div class="es-empty">
-        <Inbox :size="31" stroke-width="1.4" />
-        {{ empty ?? '暂无数据' }}
-      </div>
+      <UiEmpty :message="empty ?? '暂无数据'" />
     </template>
   </HysTable>
 </template>
@@ -98,6 +95,12 @@ watch(
   min-height: 0;
   height: 100%;
   border-radius: 0;
+  container: table-body / size;
+}
+@supports (height: 1cqh) {
+  .es-table-fill :deep(.es-empty) {
+    min-height: clamp(110px, calc(100cqh - 76px), 400px);
+  }
 }
 .es-table-fill :deep(.hys-ui-table-viewport),
 .es-table-fill :deep(.hys-ui-table-scroll) {

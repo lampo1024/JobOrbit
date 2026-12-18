@@ -1,31 +1,17 @@
 <script setup lang="ts">
-import { ref, onMounted, onUnmounted, type Component } from 'vue'
+import { computed, ref, onMounted, onUnmounted, type Component } from 'vue'
 import { PanelLeft, ChevronRight, Menu, CirclePause, AlertCircle, CircleCheck } from '@lucide/vue'
 import { useDashboard, type Page } from '../shared/dashboard'
 import UiButton from '../shared/components/UiButton.vue'
 import Sidebar from './Sidebar.vue'
+import { destinations } from './navigation'
+import QuickJump from './QuickJump.vue'
 import BrandMark from './BrandMark.vue'
 import WorkspaceToolbar from './WorkspaceToolbar.vue'
 import ExecutionStatusBar from '../features/history/ExecutionStatusBar.vue'
 defineProps<{ view: Component }>()
 const { page, snapshot, navigate, access, allows, session, error, notice } = useDashboard()
-const names: Record<Page, string> = {
-  overview: '运行概览',
-  inspection: '调度巡检',
-  jobs: '任务管理',
-  groups: '任务分组',
-  nodes: '节点管理',
-  settings: '系统配置',
-  maintenance: '数据维护',
-  backfills: '补跑管理',
-  triggers: '触发器',
-  'delayed-plans': '延迟计划',
-  active: '运行中任务',
-  'live-log': '实时日志',
-  failures: '失败与死信',
-  history: '执行历史',
-  workflows: '工作流',
-}
+const current = computed(() => destinations.find((item) => item.key === page.value))
 const compact = ref(false),
   mobileOpen = ref(false)
 const viewport = ref<HTMLElement>()
@@ -71,10 +57,11 @@ onUnmounted(() => window.removeEventListener('keydown', closeMobile))
             {{ session?.title || 'JobOrbit' }}
           </span>
           <span class="es-divider" />
-          <span>调度中心</span>
+          <span>{{ current?.section }}</span>
           <ChevronRight :size="14" />
-          <strong>{{ names[page] }}</strong>
+          <strong>{{ current?.label }}</strong>
         </div>
+        <QuickJump />
         <WorkspaceToolbar />
       </header>
       <div
@@ -102,7 +89,7 @@ onUnmounted(() => window.removeEventListener('keydown', closeMobile))
         </UiButton>
       </div>
       <main ref="viewport" class="es-viewport">
-        <div class="es-content">
+        <div class="es-content" :data-page="page">
           <div v-if="error" class="es-alert" role="alert">
             <AlertCircle :size="17" />
             {{ error }}
@@ -121,10 +108,12 @@ onUnmounted(() => window.removeEventListener('keydown', closeMobile))
       </main>
       <ExecutionStatusBar />
     </div>
-    <div v-if="notice" role="status" class="es-toast">
-      <CircleCheck :size="17" />
-      {{ notice }}
-    </div>
+    <Transition name="toast">
+      <div v-if="notice" role="status" class="es-toast">
+        <CircleCheck :size="17" />
+        {{ notice }}
+      </div>
+    </Transition>
   </div>
 </template>
 <style scoped>

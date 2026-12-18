@@ -119,6 +119,7 @@ const columns = computed(() => [
       </UiButton>
     </PageHeading>
     <UiTablePanel
+      layout="facets"
       class="trigger-panel"
       title="触发器配置"
       :count="filtered.length"
@@ -258,9 +259,6 @@ const columns = computed(() => [
   </div>
 </template>
 <style scoped>
-.trigger-panel :deep(.panel-filters) {
-  grid-template-columns: minmax(0, 1fr) clamp(142px, 15cqi, 166px) clamp(122px, 12cqi, 144px);
-}
 .job-filter {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -270,9 +268,6 @@ const columns = computed(() => [
   color: var(--secondary);
 }
 @container list-panel (max-width: 620px) {
-  .trigger-panel :deep(.panel-filters) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .job-filter {
     grid-column: 1 / -1;
   }

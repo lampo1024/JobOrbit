@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { Palette, Check, Sun, Moon, X } from '@lucide/vue'
+import UiSegments from '../../shared/components/UiSegments.vue'
 import UiButton from '../../shared/components/UiButton.vue'
 import { isDarkPalette, paletteStyle, palettes } from './palettes'
 import { usePalette } from './usePalette'
 
-const { selected, saved, select } = usePalette()
+const { selected, saved, select, compact, setCompact } = usePalette()
 const holder = ref<HTMLElement>()
 const open = ref(false)
 const groups = [
@@ -72,6 +73,18 @@ onBeforeUnmount(() => {
             <small v-if="theme.id === 'orbit'">默认</small>
             <Check v-if="selected.id === theme.id" :size="17" />
           </UiButton>
+        </div>
+        <div class="density">
+          <span>表格行距</span>
+          <UiSegments
+            label="表格行距"
+            :model-value="compact ? 'compact' : 'standard'"
+            :items="[
+              { value: 'standard', label: '标准' },
+              { value: 'compact', label: '紧凑' },
+            ]"
+            @update:model-value="setCompact($event === 'compact')"
+          />
         </div>
         <p role="status">{{ saved ? '偏好保存在当前浏览器' : '浏览器存储不可用，仅本次生效' }}</p>
       </section>
@@ -194,5 +207,16 @@ p {
     opacity: 0;
     transform: translateY(-5px) scale(0.97);
   }
+}
+.density {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 6px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.density span {
+  margin-right: auto;
 }
 </style>

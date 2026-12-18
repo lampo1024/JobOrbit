@@ -3,11 +3,11 @@ export const palettes = [
   {
     id: 'orbit',
     name: '星轨蓝',
-    primary: '#315ff4',
-    accent: '#7955de',
-    sky: '#169edc',
-    canvas: '#f4f6fb',
-    rail: '#ffffff',
+    primary: '#3454e5',
+    accent: '#7554e8',
+    sky: '#0f9fc4',
+    canvas: '#f3f5fa',
+    rail: '#111b34',
   },
   {
     id: 'lagoon',
@@ -25,7 +25,7 @@ export const palettes = [
     accent: '#cc498a',
     sky: '#8474ef',
     canvas: '#f6f4fb',
-    rail: '#fbf9ff',
+    rail: '#211c38',
   },
   {
     id: 'amber',
@@ -43,7 +43,7 @@ export const palettes = [
     accent: '#7654c6',
     sky: '#eb7388',
     canvas: '#fbf4f7',
-    rail: '#fffafb',
+    rail: '#301c2b',
   },
   {
     id: 'midnight',
@@ -53,7 +53,7 @@ export const palettes = [
     sky: '#54d1ee',
     canvas: '#0b1220',
     rail: '#101b30',
-    surface: '#152238',
+    surface: '#141f34',
   },
   {
     id: 'pine',

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, onDeactivated, onActivated, onBeforeUnmount, shallowRef } from 'vue'
+import { computed, onDeactivated, shallowRef } from 'vue'
+import { useDisplayClock } from '../../shared/useDisplayClock'
 import { causeLabels, workTime, type AnalysisFilter } from '../overview/analysis'
 import { ChevronRight } from '@lucide/vue'
 import { dateTime, duration, elapsed, executionState } from '../../shared/display'
@@ -21,17 +22,7 @@ const props = defineProps<{
   failures?: boolean
 }>()
 const checked = defineModel<string[]>('checked', { default: () => [] })
-const now = ref(Date.now())
-// 仅按本地时钟绘制已用时长，不发送网络请求。状态变化由工作区的事件流通知。
-let timer: ReturnType<typeof setInterval> | undefined
-onActivated(() => {
-  if (props.live) {
-    now.value = Date.now()
-    timer = setInterval(() => (now.value = Date.now()), 1000)
-  }
-})
-onDeactivated(() => clearInterval(timer))
-onBeforeUnmount(() => clearInterval(timer))
+const now = useDisplayClock(() => !!props.live && props.records.length > 0)
 function durationText(row: Execution) {
   if (props.live && props.analysis)
     return workTime(Math.max(0, now.value - Date.parse(row.scheduledAtUtc)))

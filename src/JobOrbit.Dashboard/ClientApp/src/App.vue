@@ -1,39 +1,41 @@
 <script setup lang="ts">
-import { defineAsyncComponent } from 'vue'
-import { provideDashboard } from './shared/dashboard'
+import { defineAsyncComponent, type Component } from 'vue'
+import { provideDashboard, type Page } from './shared/dashboard'
 import { providePalette } from './features/appearance/usePalette'
 import UiTooltipHost from './shared/components/UiTooltipHost.vue'
 import Workspace from './layout/Workspace.vue'
 import UiButton from './shared/components/UiButton.vue'
 import UiDialog from './shared/components/UiDialog.vue'
-import OverviewPage from './features/overview/OverviewPage.vue'
-import JobsPage from './features/jobs/JobsPage.vue'
-import TriggersPage from './features/triggers/TriggersPage.vue'
-import HistoryPage from './features/history/HistoryPage.vue'
-import WorkflowPage from './features/workflows/WorkflowPage.vue'
-import GroupsPage from './features/groups/GroupsPage.vue'
-import BackfillsPage from './features/backfills/BackfillsPage.vue'
-import SettingsPage from './features/settings/SettingsPage.vue'
-import NodesPage from './features/nodes/NodesPage.vue'
-const pages = {
-  inspection: defineAsyncComponent(() => import('./features/inspection/InspectionPage.vue')),
-  nodes: NodesPage,
-  settings: SettingsPage,
-  maintenance: defineAsyncComponent(() => import('./features/maintenance/MaintenancePage.vue')),
-  backfills: BackfillsPage,
-  groups: GroupsPage,
-  workflows: WorkflowPage,
-  overview: OverviewPage,
-  jobs: JobsPage,
-  triggers: TriggersPage,
-  'delayed-plans': defineAsyncComponent(
-    () => import('./features/delayed-plans/DelayedPlansPage.vue'),
-  ),
-  history: HistoryPage,
-  active: HistoryPage,
-  'live-log': defineAsyncComponent(() => import('./features/history/ExecutionLogPage.vue')),
-  failures: HistoryPage,
+import PagePending from './layout/PagePending.vue'
+
+/** 延迟展示加载态，缓存命中时直接进入页面。加载失败时保留导航和重试入口。 */
+function loadPage(loader: () => Promise<{ default: Component }>) {
+  return defineAsyncComponent({
+    loader,
+    loadingComponent: PagePending,
+    errorComponent: PagePending,
+    delay: 200,
+  })
 }
+const history = loadPage(() => import('./features/history/HistoryPage.vue'))
+// 历史的三个视图共用实现，Workspace 用页面键隔离各自的查询、分页和滚动位置。
+const pages = {
+  overview: loadPage(() => import('./features/overview/OverviewPage.vue')),
+  inspection: loadPage(() => import('./features/inspection/InspectionPage.vue')),
+  jobs: loadPage(() => import('./features/jobs/JobsPage.vue')),
+  groups: loadPage(() => import('./features/groups/GroupsPage.vue')),
+  triggers: loadPage(() => import('./features/triggers/TriggersPage.vue')),
+  'delayed-plans': loadPage(() => import('./features/delayed-plans/DelayedPlansPage.vue')),
+  workflows: loadPage(() => import('./features/workflows/WorkflowPage.vue')),
+  history,
+  active: history,
+  failures: history,
+  'live-log': loadPage(() => import('./features/history/ExecutionLogPage.vue')),
+  backfills: loadPage(() => import('./features/backfills/BackfillsPage.vue')),
+  nodes: loadPage(() => import('./features/nodes/NodesPage.vue')),
+  maintenance: loadPage(() => import('./features/maintenance/MaintenancePage.vue')),
+  settings: loadPage(() => import('./features/settings/SettingsPage.vue')),
+} satisfies Record<Page, Component>
 providePalette()
 const { page, prompt, connection } = provideDashboard()
 function reconnect() {

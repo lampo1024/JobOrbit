@@ -1,51 +1,17 @@
 <script setup lang="ts">
-import {
-  computed,
-  onActivated,
-  onBeforeUnmount,
-  onDeactivated,
-  onMounted,
-  shallowRef,
-  useId,
-  watch,
-} from 'vue'
+import { computed, useId } from 'vue'
+import { useDisplayClock } from '../../shared/useDisplayClock'
 import { wakeCountdown } from './overviewStats'
 const props = defineProps<{ target?: string | null; offset: number }>()
 const id = useId()
 const deadline = computed(() => Date.parse(props.target ?? ''))
-const remaining = shallowRef<ReturnType<typeof wakeCountdown>>(null)
+const now = useDisplayClock(
+  () => Number.isFinite(deadline.value),
+  () => props.offset,
+  () => deadline.value,
+)
+const remaining = computed(() => wakeCountdown(deadline.value, now.value))
 const shifted = computed(() => Math.min(60, remaining.value?.seconds ?? 0))
-let timer: ReturnType<typeof setTimeout> | undefined
-let active = false
-
-// 每次只预约下一个数字变化的边界，休眠恢复与目标更新都以绝对时间为准，不触发网络请求。
-function update() {
-  clearTimeout(timer)
-  if (!active || document.hidden) return
-  const now = Date.now() + props.offset
-  const left = wakeCountdown(deadline.value, now)
-  remaining.value = left
-  if (left?.seconds) {
-    const delay = deadline.value - now - (left.seconds - 1) * 1000
-    timer = setTimeout(update, Math.max(16, Math.ceil(delay)))
-  }
-}
-function start() {
-  if (active) return
-  active = true
-  document.addEventListener('visibilitychange', update)
-  update()
-}
-function stop() {
-  active = false
-  clearTimeout(timer)
-  document.removeEventListener('visibilitychange', update)
-}
-watch([deadline, () => props.offset], update)
-onMounted(start)
-onActivated(start)
-onDeactivated(stop)
-onBeforeUnmount(stop)
 </script>
 
 <template>
@@ -138,8 +104,8 @@ onBeforeUnmount(stop)
 <style scoped>
 .dial {
   position: absolute;
-  right: clamp(-16px, calc(15cqi - 58px), 8%);
-  width: clamp(178px, 55cqi, 236px);
+  right: clamp(-20px, calc(13cqi - 64px), 8%);
+  width: clamp(178px, 60cqi, 260px);
   top: 50%;
   transform: translateY(-50%);
   container-type: inline-size;
@@ -182,11 +148,6 @@ svg {
   }
   .point {
     transition: transform 450ms ease;
-  }
-}
-@media (min-width: 900px) and (max-height: 930px) {
-  .dial {
-    max-width: 211px;
   }
 }
 @container wake (max-width: 285px) {

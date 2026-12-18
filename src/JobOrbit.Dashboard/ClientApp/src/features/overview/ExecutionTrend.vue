@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiEmpty from '../../shared/components/UiEmpty.vue'
 import UiAnimatedNumber from '../../shared/components/UiAnimatedNumber.vue'
 import { computed, ref } from 'vue'
 import { delayMs, measure } from './overviewStats'
@@ -82,6 +83,11 @@ const labels = computed(() => {
   )
 })
 const focus = computed(() => (hover.value === undefined ? undefined : points.value[hover.value]))
+// 键盘和指针使用同一数据点，避免频繁推送时额外创建一组可聚焦节点。
+function move(step: number) {
+  const last = points.value.length - 1
+  hover.value = Math.min(last, Math.max(0, (hover.value ?? last) + step))
+}
 function track(e: PointerEvent) {
   const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
   const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
@@ -101,10 +107,11 @@ function track(e: PointerEvent) {
         @update:model-value="hover = undefined"
       />
     </template>
-    <div v-if="!points.length" class="es-empty">
-      <ChartNoAxesCombined :size="32" />
-      {{ latency ? '暂无可计算的首次调度记录' : '暂无已完成的执行' }}
-    </div>
+    <UiEmpty
+      v-if="!points.length"
+      :icon="ChartNoAxesCombined"
+      :message="latency ? '暂无可计算的首次调度记录' : '暂无已完成的执行'"
+    />
     <template v-else>
       <div class="legend">
         <div
@@ -126,7 +133,19 @@ function track(e: PointerEvent) {
           </strong>
         </div>
       </div>
-      <div class="plot" @pointermove="track" @pointerleave="hover = undefined">
+      <div
+        class="plot"
+        role="group"
+        tabindex="0"
+        :aria-label="title + '，用左右方向键查看样本'"
+        @focus="move(0)"
+        @blur="hover = undefined"
+        @keydown.left.prevent="move(-1)"
+        @keydown.right.prevent="move(1)"
+        @keydown.esc="hover = undefined"
+        @pointermove="track"
+        @pointerleave="hover = undefined"
+      >
         <div v-for="i in 5" :key="i" class="grid-line" :style="{ bottom: (i - 1) * 25 + '%' }">
           <span><UiAnimatedNumber :value="scale.base + (i - 1) * scale.step" animate-once /></span>
         </div>
@@ -229,6 +248,7 @@ function track(e: PointerEvent) {
         <div
           v-if="focus"
           class="tip"
+          role="status"
           :style="{ left: 'clamp(0px, ' + focus.x + '% - 85px, 100% - 176px)' }"
         >
           {{ focus.time }}
@@ -256,7 +276,7 @@ function track(e: PointerEvent) {
   /* 三列独立分配宽度，位数变化不挤动相邻指标和分隔线。 */
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  max-width: 440px;
+  max-width: 505px;
   align-items: center;
   gap: clamp(12px, 4cqi, 36px);
   color: var(--secondary);
@@ -490,7 +510,7 @@ function track(e: PointerEvent) {
 }
 @media (min-width: 900px) and (max-height: 930px) {
   .trend {
-    min-height: clamp(265px, 32vh, 294px);
+    min-height: clamp(290px, 34vh, 315px);
   }
   .trend :deep(.es-panel-head) {
     min-height: 56px;
@@ -500,7 +520,7 @@ function track(e: PointerEvent) {
     margin-bottom: 17px;
   }
   .legend strong {
-    font-size: 17px;
+    font-size: 19px;
   }
   .legend > div {
     gap: 1px;

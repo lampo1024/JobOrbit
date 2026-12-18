@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiEmpty from '../../shared/components/UiEmpty.vue'
 import { computed, ref, shallowRef } from 'vue'
 import {
   Archive,
@@ -19,7 +20,8 @@ import PageHeading from '../../shared/components/PageHeading.vue'
 import UiButton from '../../shared/components/UiButton.vue'
 import UiPanel from '../../shared/components/UiPanel.vue'
 import UiTablePanel from '../../shared/components/UiTablePanel.vue'
-import UiAnimatedNumber from '../../shared/components/UiAnimatedNumber.vue'
+import UiMetricGrid from '../../shared/components/UiMetricGrid.vue'
+import UiMetricCard from '../../shared/components/UiMetricCard.vue'
 import UiNumber from '../../shared/components/UiNumber.vue'
 import UiSwitch from '../../shared/components/UiSwitch.vue'
 import UiDialog from '../../shared/components/UiDialog.vue'
@@ -168,46 +170,32 @@ function completed(row: MaintenanceRun) {
       </UiButton>
     </PageHeading>
     <template v-if="state && draft">
-      <div class="stats" :class="{ expanded: inventory }">
-        <UiPanel v-if="inventory">
-          <span class="tile"><Database :size="21" /></span>
-          <div>
-            <small>{{ state.inMemory ? '集合总记录数' : '数据表总行数' }}</small>
-            <strong>{{ totalRows(inventory.tables).toLocaleString() }}</strong>
-          </div>
-        </UiPanel>
-        <UiPanel>
-          <span class="tile" :class="state.policy.enabled ? 'green' : 'other'">
-            <RefreshCw :size="21" />
-          </span>
-          <div>
-            <small>自动清理</small>
-            <strong>{{ state.policy.enabled ? '已开启' : '已关闭' }}</strong>
-          </div>
-        </UiPanel>
-        <UiPanel>
-          <span class="tile"><CalendarClock :size="21" /></span>
-          <div>
-            <small>下次清理</small>
-            <strong :class="{ date: state.nextAtUtc }">
-              {{
-                state.nextAtUtc ? dateTime(state.nextAtUtc) : state.running ? '清理中' : '未安排'
-              }}
-            </strong>
-          </div>
-        </UiPanel>
-        <UiPanel>
-          <span class="tile violet"><History :size="21" /></span>
-          <div>
-            <small>最近清理</small>
-            <strong v-if="latest">
-              <UiAnimatedNumber :value="total(latest)" />
-              条
-            </strong>
-            <strong v-else>暂无记录</strong>
-          </div>
-        </UiPanel>
-      </div>
+      <UiMetricGrid aria-label="维护概况">
+        <UiMetricCard
+          v-if="inventory"
+          :label="state.inMemory ? '集合总记录数' : '数据表总行数'"
+          :value="totalRows(inventory.tables).toLocaleString()"
+          :icon="Database"
+        />
+        <UiMetricCard
+          label="自动清理"
+          :value="state.policy.enabled ? '已开启' : '已关闭'"
+          :tone="state.policy.enabled ? 'green' : 'muted'"
+          :icon="RefreshCw"
+        />
+        <UiMetricCard
+          label="下次清理"
+          :value="state.nextAtUtc ? dateTime(state.nextAtUtc) : state.running ? '清理中' : '未安排'"
+          :icon="CalendarClock"
+        />
+        <UiMetricCard
+          label="最近清理"
+          :value="latest ? total(latest) : '暂无记录'"
+          :unit="latest ? '条' : undefined"
+          tone="violet"
+          :icon="History"
+        />
+      </UiMetricGrid>
       <div class="note" v-if="conflict" role="alert">
         其他管理员已更新策略，未保存的内容已保留。
         <UiButton @click="discardDraft">放弃草稿并载入</UiButton>
@@ -408,10 +396,7 @@ function completed(row: MaintenanceRun) {
       </UiDialog>
       <UiDrawer v-if="history" title="清理记录" :width="540" @close="history = false">
         <small>保留最近 10 次维护结果，时间按本地时区显示。</small>
-        <div v-if="!state.runs.length" class="es-empty">
-          <Archive :size="30" />
-          暂无清理记录
-        </div>
+        <UiEmpty v-if="!state.runs.length" :icon="Archive" message="暂无清理记录" />
         <div v-for="(run, index) in state.runs" :key="index" class="record">
           <div class="line">
             <b>{{ run.automatic ? '自动清理' : '手动清理' }} · {{ total(run) }} 条</b>

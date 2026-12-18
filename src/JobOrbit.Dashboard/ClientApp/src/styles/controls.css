@@ -11,6 +11,12 @@
   color: var(--secondary);
   background: var(--surface);
   height: 36px;
+  transition:
+    color 0.14s,
+    background-color 0.14s,
+    box-shadow 0.16s,
+    border-color 0.14s,
+    transform 0.16s var(--ease);
   min-width: 0;
   padding: 0 14px;
   box-shadow: 0 1px 2px #112e5306;
@@ -27,10 +33,12 @@
 }
 .es-button.es-button--primary,
 .es-button.es-button--destructive {
-  background: var(--primary);
+  background: linear-gradient(to bottom, #ffffff0b, transparent), var(--primary);
   color: var(--on-primary);
   border-color: transparent;
-  box-shadow: 0 2px 5px color-mix(in srgb, var(--primary) 16%, transparent);
+  box-shadow:
+    inset 0 1px 0 #ffffff20,
+    0 2px 4px color-mix(in srgb, var(--primary) 20%, transparent);
 }
 .es-button.es-button--primary:not(:disabled):hover {
   background: color-mix(in srgb, var(--primary) 86%, black);
@@ -150,7 +158,7 @@
 }
 .es-table.hys-ui-table {
   border: 0;
-  border-radius: 0 0 14px 14px;
+  border-radius: 0 0 var(--radius) var(--radius);
   box-shadow: none;
   font-size: 13px;
   overflow: hidden;
@@ -164,7 +172,7 @@
 }
 .es-table.hys-ui-table th,
 .es-table.hys-ui-table td {
-  padding: 12px;
+  padding: var(--row-pad) 11px;
   border: 0;
   border-bottom: 1px solid var(--line);
   line-height: 1.5;
@@ -183,10 +191,12 @@
   overflow-wrap: anywhere;
 }
 .es-table.hys-ui-table th {
-  background: color-mix(in srgb, var(--primary) 3%, var(--surface));
-  color: var(--muted);
+  background: var(--subtle);
+  border-top: 1px solid var(--line);
+  padding-block: 10px;
+  color: var(--secondary);
   font-size: 12px;
-  font-weight: 500;
+  font-weight: 600;
 }
 .es-table.hys-ui-table :is(td, th):first-child {
   padding-left: var(--pad);
@@ -237,7 +247,7 @@
   white-space: nowrap;
 }
 .es-identity strong {
-  font-weight: 550;
+  font-weight: 600;
   color: var(--text);
 }
 .es-identity small {
@@ -311,5 +321,61 @@
   }
   .es-button.es-button--primary {
     padding: 0 11px;
+  }
+}
+.es-button.es-button--primary:not(:disabled):hover {
+  box-shadow: 0 3px 10px color-mix(in srgb, var(--primary) 26%, transparent);
+}
+.es-button.hys-ui-btn:not(:disabled):active {
+  transform: scale(0.975);
+}
+.es-button.hys-ui-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.es-dialog {
+  border: 1px solid var(--line);
+  box-shadow:
+    0 24px 90px #08162e30,
+    0 4px 12px #08162e0c;
+}
+.es-dialog .hys-ui-modal-footer {
+  background: var(--subtle);
+}
+.es-table.hys-ui-table tbody tr:has(.hys-ui-checkbox-checked) td {
+  background: var(--tint);
+}
+.es-table.hys-ui-table tbody tr:hover .es-job-icon {
+  color: var(--on-primary);
+  background: var(--primary);
+}
+.es-table.hys-ui-table td {
+  transition: background-color 0.14s;
+}
+.es-table.hys-ui-table .es-row-actions {
+  gap: 4px;
+}
+.es-table .es-row-actions .es-button:hover:not(:disabled) {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 19%, transparent);
+}
+.es-job-icon {
+  transition:
+    color 0.15s,
+    background-color 0.15s;
+}
+.es-identity small {
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  letter-spacing: -0.015em;
+}
+:root[data-density='compact'] .es-table .es-identity small {
+  margin-top: 0;
+  line-height: 1.2;
+}
+:root[data-density='compact'] .es-table.hys-ui-table th {
+  padding-block: 7px;
+}
+@media (max-width: 680px) {
+  .es-page-head .es-tools .es-button {
+    padding-inline: 10px;
   }
 }

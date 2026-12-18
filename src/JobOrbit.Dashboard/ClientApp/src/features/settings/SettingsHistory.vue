@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiEmpty from '../../shared/components/UiEmpty.vue'
 import { ref } from 'vue'
 import { ChevronDown, ChevronUp, History } from '@lucide/vue'
 import { dateTime } from '../../shared/display'
@@ -17,10 +18,7 @@ function values(row: Revision) {
   <UiDrawer title="配置历史" :width="550" @close="emit('close')">
     <p class="help">保留最近 10 次保存的配置。载入后可继续编辑，确认保存才会生效。</p>
     <p v-if="dirty" class="help">请先保存或撤销当前草稿，再载入历史版本。</p>
-    <div v-if="!settings.revisions.length" class="es-empty">
-      <History :size="32" />
-      暂无配置变更
-    </div>
+    <UiEmpty v-if="!settings.revisions.length" :icon="History" message="暂无配置变更" />
     <div v-for="row in settings.revisions" :key="row.version" class="version">
       <div class="line">
         <strong>V{{ row.version }} · {{ row.reset ? '恢复宿主默认值' : '调整系统配置' }}</strong>

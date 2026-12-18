@@ -143,10 +143,10 @@
 }
 .glass {
   position: relative;
-  backdrop-filter: blur(28px);
+  isolation: isolate;
   border-radius: 26px;
   background:
-    linear-gradient(145deg, #14274ee6, #0a162fd9 52%, #0c1233ed) padding-box,
+    linear-gradient(145deg, #152957f7, #0b1633f7 52%, #0a1431fa) padding-box,
     linear-gradient(150deg, #6589bd99, #27437655 52%, #7188d872) border-box;
   box-shadow:
     0 32px 110px #01051875,
@@ -154,6 +154,23 @@
     inset 0 1px 0 #fff1;
   border: 1px solid transparent;
   padding: clamp(32px, 3.2vw, 50px);
+}
+.flight {
+  pointer-events: none;
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 auto auto;
+  width: 67%;
+  height: 146px;
+  border-top-right-radius: inherit;
+  overflow: hidden;
+  mask-image: radial-gradient(ellipse 93% 103% at 100% 0%, black 40%, transparent);
+  background: radial-gradient(ellipse at top right, #386fff44, transparent 73%);
+}
+.orbit-shell .eyebrow {
+  font-family: inherit;
+  letter-spacing: 0.09em;
+  font-size: 13px;
 }
 .glass:before {
   content: '';
@@ -251,8 +268,24 @@
     inset 0 1px 0 #b7b9ff44;
   margin-top: 30px;
 }
-.orbit-shell .es-button.launch:hover {
-  filter: brightness(1.13);
+.orbit-shell .es-button.launch:not(:disabled):hover {
+  box-shadow:
+    0 7px 28px #355aff5c,
+    inset 0 1px 0 #e0efffa1;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .launch :deep(svg) {
+    transition: transform 0.26s var(--ease);
+  }
+  .launch:not(:disabled):hover :deep(svg) {
+    transform: translateX(4px);
+  }
+  .credentials label {
+    animation: appear 0.4s ease-out 0.1s both;
+  }
+  .credentials label:nth-child(2) {
+    animation-delay: 0.16s;
+  }
 }
 .orbit-shell .es-button.launch:disabled {
   color: #fff;

@@ -19,9 +19,10 @@ import {
 import { usePage } from '../../shared/dashboard'
 import { contains, dateTime } from '../../shared/display'
 import PageHeading from '../../shared/components/PageHeading.vue'
-import UiInput from '../../shared/components/UiInput.vue'
+import UiSegments from '../../shared/components/UiSegments.vue'
+import UiListFilters from '../../shared/components/UiListFilters.vue'
+import UiEmpty from '../../shared/components/UiEmpty.vue'
 import UiButton from '../../shared/components/UiButton.vue'
-import UiSelect from '../../shared/components/UiSelect.vue'
 import { executionDuration, connectionState as state, type ExecutionLogEntry } from './executionLog'
 
 // 日志窗口由工作区唯一的 SSE 维护，切页时无需补查执行历史。
@@ -37,10 +38,10 @@ const phases = {
   Interrupted: { label: '执行中断', icon: TriangleAlert },
 }
 const densities = [
-  { id: 'compact', label: '紧凑', icon: List },
-  { id: 'relaxed', label: '舒适', icon: Rows3 },
+  { value: 'compact', label: '紧凑', icon: List },
+  { value: 'relaxed', label: '舒适', icon: Rows3 },
 ] as const
-type Density = (typeof densities)[number]['id']
+type Density = (typeof densities)[number]['value']
 // 行距是个人阅读偏好，不写入影响所有管理员的节点配置。
 const preference = 'joborbit:log-density:' + new URL('.', document.baseURI).pathname
 const density = ref<Density>('compact')
@@ -190,26 +191,21 @@ onDeactivated(() => {
     </PageHeading>
     <section class="es-panel log-panel" :class="density">
       <div class="log-tools">
-        <UiInput
-          v-model="search"
-          search
-          label="搜索实时执行日志"
+        <UiListFilters
+          v-model:query="search"
+          v-model:filter="filter"
+          search-label="搜索实时执行日志"
           placeholder="任务名称、标识或执行 ID"
+          filter-label="筛选日志事件"
+          :options="choices"
         />
-        <UiSelect v-model="filter" label="筛选日志事件" :options="choices" />
-        <div class="density" role="group" aria-label="日志行距">
-          <UiButton
-            v-for="item in densities"
-            :key="item.id"
-            variant="quiet"
-            :icon="item.icon"
-            :label="item.label + '行距'"
-            :aria-pressed="density === item.id"
-            @click="chooseDensity(item.id)"
-          >
-            <span>{{ item.label }}</span>
-          </UiButton>
-        </div>
+        <UiSegments
+          class="density"
+          label="行距"
+          :model-value="density"
+          :items="densities"
+          @update:model-value="chooseDensity"
+        />
         <UiButton
           class="follow"
           :icon="following ? Pause : ArrowDownToLine"
@@ -233,16 +229,18 @@ onDeactivated(() => {
             }
           "
         >
-          <div v-if="!visible.length" class="empty">
-            <Terminal :size="24" />
-            {{
+          <UiEmpty
+            v-if="!visible.length"
+            class="empty"
+            :icon="Terminal"
+            :message="
               filter || search
                 ? '没有符合条件的日志'
                 : connection === 'live'
                   ? '等待任务开始执行…'
                   : state[connection]
-            }}
-          </div>
+            "
+          />
           <UiButton
             v-if="matched.length > limit"
             class="earlier"
@@ -331,11 +329,11 @@ onDeactivated(() => {
   flex-direction: column;
   min-height: 0;
   padding: clamp(12px, 1.3vw, 18px);
-  --line-height: 30px;
+  --line-height: 32px;
   --mobile-height: 54px;
 }
 .relaxed {
-  --line-height: 40px;
+  --line-height: 42px;
   --mobile-height: 68px;
 }
 .log-tools {
@@ -346,24 +344,7 @@ onDeactivated(() => {
   margin-bottom: 14px;
 }
 .density {
-  display: flex;
   justify-self: end;
-  padding: 3px;
-  gap: 2px;
-  background: var(--canvas);
-  border-radius: 9px;
-}
-.density .es-button {
-  height: 32px;
-  min-height: 0;
-  padding: 0 11px;
-  font-size: 13px;
-  border-radius: 7px;
-}
-.density .es-button[aria-pressed='true'] {
-  color: var(--primary);
-  background: var(--surface);
-  box-shadow: 0 1px 5px #35496c1c;
 }
 .console {
   container-type: size;
@@ -373,7 +354,8 @@ onDeactivated(() => {
   overflow: hidden;
   border-radius: 11px;
   color: var(--log-text, #dfebff);
-  background: var(--log-surface, #101a2d);
+  background: linear-gradient(110deg, #263f741c, transparent 56%), var(--log-surface, #0e192f);
+  border: 1px solid #839bd233;
   font-size: 13px;
   --mono: 'Cascadia Mono', Consolas, monospace;
 }
@@ -396,12 +378,9 @@ onDeactivated(() => {
 }
 .empty {
   height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  color: var(--log-hint, #a8bbd6);
+  --surface: #152441;
+  --secondary: #c5d6ec;
+  --primary: #a4cafe;
 }
 .stream .earlier {
   color: var(--log-action, #93beff);
@@ -424,7 +403,7 @@ onDeactivated(() => {
   z-index: 2;
   top: 0;
   height: var(--heading-height);
-  background: var(--log-head, #1a2943);
+  background: linear-gradient(115deg, #36588b33, transparent), var(--log-head, #192746);
   color: var(--log-secondary, #acbfd9);
   font-size: 12px;
   box-shadow: inset 0 -1px var(--log-line, #2d405e);
@@ -501,7 +480,11 @@ time {
   color: var(--log-hint, #889eba);
 }
 .phase {
+  justify-self: start;
   color: var(--phase);
+  background: color-mix(in srgb, var(--phase) 9%, transparent);
+  padding: 2px 7px;
+  border-radius: 6px;
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
@@ -592,10 +575,10 @@ time {
   }
   .key,
   .key-label,
-  .density .es-button span {
+  .density :deep(.segment-label) {
     display: none;
   }
-  .density .es-button {
+  .density :deep(.es-button) {
     padding: 0;
     width: 34px;
   }
@@ -635,6 +618,8 @@ time {
   }
   .phase {
     grid-area: phase;
+    padding: 0;
+    background: none;
     gap: 4px;
   }
   .identity {

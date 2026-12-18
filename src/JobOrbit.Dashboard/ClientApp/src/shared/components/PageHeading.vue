@@ -53,6 +53,19 @@ const count = computed<number>((previous) => props.selected || previous || 0)
   justify-content: flex-end;
   flex-wrap: wrap;
 }
+.standard {
+  gap: 8px;
+}
+@container commands (max-width:485px) {
+  .standard :deep(.es-button:has(.action-text)) {
+    width: 36px;
+    padding: 0;
+    gap: 0;
+  }
+  .standard :deep(.action-text) {
+    display: none;
+  }
+}
 .selection {
   position: absolute;
   inset: 0;

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { shallowRef, watch } from 'vue'
-import { Plus, ArrowRight } from '@lucide/vue'
+import { Plus, ArrowRight, SquareTerminal } from '@lucide/vue'
 import { api } from '../../shared/api'
 import { mergeRecent } from '../../shared/liveUpdates'
 import { usePage, useDashboardChange } from '../../shared/dashboard'
@@ -63,6 +63,7 @@ useDashboardChange(({ executions, analysis: next }) => {
       <template #status>
         <span v-if="updated && !error && connection === 'live'" class="es-live">调度器在线</span>
       </template>
+      <UiButton :icon="SquareTerminal" @click="navigate('live-log')">实时日志</UiButton>
       <UiButton
         v-if="can('edit')"
         variant="primary"
@@ -74,10 +75,10 @@ useDashboardChange(({ executions, analysis: next }) => {
       </UiButton>
     </PageHeading>
     <MetricCards />
-    <QueueRisk :summary="analysis" style="--entry-order: 4" />
     <div class="overview-grid">
       <ExecutionTrend :records="records" style="--entry-order: 4" />
       <ScheduleSummary style="--entry-order: 5" />
+      <QueueRisk class="risk-band" :summary="analysis" style="--entry-order: 5" />
       <ExecutionTrend :records="records" latency style="--entry-order: 6" />
       <ExecutionResults :records="records" style="--entry-order: 7" />
     </div>
@@ -104,6 +105,14 @@ useDashboardChange(({ executions, analysis: next }) => {
   grid-template-columns: minmax(0, 1.73fr) minmax(314px, 1fr);
   gap: var(--gap);
 }
+.risk-band {
+  grid-column: 1/-1;
+}
+@media (max-width: 550px) {
+  .overview :deep(.es-page-head) {
+    flex-wrap: wrap;
+  }
+}
 /* 常用笔记本高度下留出第二排图表的可读空间。 */
 @media (min-width: 900px) and (max-height: 930px) {
   .overview {
@@ -120,7 +129,7 @@ useDashboardChange(({ executions, analysis: next }) => {
   }
   .summary {
     grid-column: 1;
-    grid-row: 3;
+    grid-row: 4;
   }
 }
 @container overview (max-width: 639px) {

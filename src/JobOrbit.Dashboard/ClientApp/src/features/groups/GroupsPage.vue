@@ -15,6 +15,7 @@ import UiInput from '../../shared/components/UiInput.vue'
 import UiSelect from '../../shared/components/UiSelect.vue'
 import UiCheck from '../../shared/components/UiCheck.vue'
 import UiTable from '../../shared/components/UiTable.vue'
+import UiListFilters from '../../shared/components/UiListFilters.vue'
 import UiTablePanel from '../../shared/components/UiTablePanel.vue'
 import StatusBadge from '../../shared/components/StatusBadge.vue'
 import { defaultGroup, groupLabel, groupOption } from './groupLabels'
@@ -164,12 +165,14 @@ function remove(group: Group) {
         新建分组
       </UiButton>
     </PageHeading>
-    <UiTablePanel title="分组列表" :count="rows.length" @reset="reset">
+    <UiTablePanel layout="pair" title="分组列表" :count="rows.length" @reset="reset">
       <template #filters>
-        <UiInput v-model="query" search label="搜索分组" placeholder="搜索分组、任务或负责人" />
-        <UiSelect
-          v-model="filter"
-          label="分组成员"
+        <UiListFilters
+          v-model:query="query"
+          v-model:filter="filter"
+          search-label="搜索分组"
+          placeholder="搜索分组、任务或负责人"
+          filter-label="分组成员"
           :options="[
             { label: '全部分组', value: '' },
             { label: '有成员', value: 'used' },
@@ -186,7 +189,7 @@ function remove(group: Group) {
       >
         <template #name="{ row }">
           <div class="group">
-            <Folder :size="17" />
+            <span class="es-job-icon"><Folder :size="17" /></span>
             <strong>{{ groupLabel(row.id) }}</strong>
             <span v-if="row.managed" class="es-tag">宿主配额</span>
           </div>
@@ -202,8 +205,8 @@ function remove(group: Group) {
           }}
         </template>
         <template #actions="{ row }">
-          <div class="es-tools">
-            <UiButton :icon="Users" variant="text" @click="edit('move', row)">成员</UiButton>
+          <div class="es-row-actions">
+            <UiButton :icon="Users" label="管理成员" variant="text" @click="edit('move', row)" />
             <UiButton
               v-if="can('edit') && !row.managed"
               :icon="Pencil"
@@ -327,11 +330,5 @@ small,
 .hint {
   margin-top: 14px;
   font-size: 13px;
-}
-:deep(.panel-filters) {
-  grid-template-columns: minmax(0, 1fr) 122px;
-  max-width: 470px;
-  justify-self: end;
-  width: 100%;
 }
 </style>

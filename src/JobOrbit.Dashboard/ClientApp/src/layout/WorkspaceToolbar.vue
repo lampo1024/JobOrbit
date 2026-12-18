@@ -99,10 +99,10 @@ function selectAccountAction(action: string) {
   --indicator: var(--warning);
   gap: 8px;
   height: 30px;
-  padding: 0 12px;
-  border-radius: 18px;
+  padding: 0 3px;
+  border-radius: 9px;
   color: var(--indicator);
-  background: color-mix(in srgb, var(--indicator) 7%, var(--surface));
+  background: transparent;
   font-size: 12px;
   font-weight: 500;
 }
@@ -158,7 +158,7 @@ time {
   width: 34px;
   height: 34px;
   flex: none;
-  border-radius: 50%;
+  border-radius: 12px;
   background: linear-gradient(140deg, var(--primary) 15%, var(--accent));
   color: var(--on-primary);
   font-size: 15px;
@@ -236,6 +236,40 @@ small {
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .live .dot {
+    position: relative;
+  }
+  .live .dot::before {
+    content: '';
+    position: absolute;
+    inset: -3px;
+    border: 1px solid currentColor;
+    border-radius: 50%;
+    animation: signal 1.3s var(--ease) 2 both;
+  }
+  @keyframes signal {
+    0% {
+      opacity: 0.8;
+      transform: scale(0.6);
+    }
+    100% {
+      opacity: 0;
+      transform: scale(1.6);
+    }
+  }
+}
+@media (max-width: 380px) {
+  .toolbar {
+    gap: 4px;
+  }
+  .actions {
+    gap: 1px;
+  }
+  .account::before {
+    display: none;
   }
 }
 </style>

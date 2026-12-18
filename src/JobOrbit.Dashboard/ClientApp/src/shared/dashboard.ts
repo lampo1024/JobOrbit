@@ -20,6 +20,7 @@ import { pageAllowed, parseRoute, routeHash, type Page, type Access } from './ro
 export type { Page } from './routes'
 /** 仅从任务行或快捷入口跳转时传递意图，侧栏切换不能覆盖已缓存的筛选条件。 */
 export interface Destination {
+  status?: 'Pending' | 'Running'
   analysis?: AnalysisFilter
   jobId?: string
   create?: boolean
