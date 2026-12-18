@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text.Json;
 using JobOrbit.AdminApi;
 using Microsoft.AspNetCore.Http;
@@ -151,6 +152,48 @@ public sealed partial class ConfigurationAndDashboardTests
         using var reader = new StreamReader(await next.Content.ReadAsStreamAsync());
         var ready = JsonSerializer.Deserialize<JsonElement>((await ReadEventAsync(reader, timeout.Token)).Data);
         Assert.Equal(events.Select(x => x.GetRawText()), ready.GetProperty("executionLog").GetProperty("entries").EnumerateArray().Select(x => x.GetRawText()));
+    }
+
+    /// <summary>通过真实连接核对进程采样、首帧基线和短期缓存，避免后台监控触发业务数据刷新。</summary>
+    /// <returns>等待下一次资源推送的异步测试任务。</returns>
+    [Fact]
+    public async Task HostResourcesShareSamplesAndPushOnlyTheNewPoint()
+    {
+        await using var app = await Start(false);
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "yes");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(16));
+        using var response = await client.GetAsync(ChangesPath, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+        using var ready = JsonDocument.Parse((await ReadEventAsync(reader, timeout.Token)).Data);
+        client.DefaultRequestHeaders.Add("X-Scheduler-Stream", ready.RootElement.GetProperty("streamId").GetString());
+        const string path = "/ops/scheduler/api/host-resources";
+        var first = Assert.Single((await client.GetFromJsonAsync<JsonElement[]>(path, timeout.Token))!);
+        Assert.Equal(JsonValueKind.Null, first.GetProperty("cpuPercent").ValueKind);
+        Assert.True(first.GetProperty("managedBytes").GetInt64() > 0);
+        Assert.Equal(Environment.ProcessorCount, first.GetProperty("processors").GetInt32());
+        while (true)
+        {
+            var frame = await ReadEventAsync(reader, timeout.Token);
+            if (frame.Event != "host-resource") continue;
+            using var next = JsonDocument.Parse(frame.Data);
+            var point = next.RootElement;
+            if (point.GetProperty("atUtc").GetString() == first.GetProperty("atUtc").GetString()) continue;
+            Assert.InRange(point.GetProperty("cpuPercent").GetDouble(), 0, 100);
+            var window = (await client.GetFromJsonAsync<JsonElement[]>(path, timeout.Token))!;
+            Assert.Equal(2, window.Length);
+            Assert.Equal(point.GetProperty("atUtc").GetString(), window[^1].GetProperty("atUtc").GetString());
+            break;
+        }
+
+        // 其他页面只读取访问范围，不重新订阅资源。用跨越一次推送周期的窗口检查是否已停发。
+        using var access = await client.GetAsync("/ops/scheduler/api/access", timeout.Token);
+        access.EnsureSuccessStatusCode();
+        using var stopped = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+        {
+            while ((await ReadEventAsync(reader, stopped.Token)).Event != "host-resource") { }
+        });
     }
 
     /// <summary>读取一个完整 SSE 事件，忽略协议级重试提示和空闲心跳。</summary>

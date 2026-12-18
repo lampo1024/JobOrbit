@@ -5,7 +5,7 @@ using System.Data;
 namespace JobOrbit.Persistence.MySql;
 
 /// <summary>独占连接 + MySQL advisory lock，防止同一数据库被两个正常调度器同时启动。
-/// 写入前验证会话与递增令牌，连接丢失时停止，不在旧进程中重连。仅在启动时根据 SchemaMode 执行迁移。</summary>
+/// 写入前验证会话与递增令牌，连接丢失时默认停止，显式配置时核对提交回执和世代。仅在启动时根据 SchemaMode 执行迁移。</summary>
 public sealed partial class MySqlSchedulerStore(string connectionString, MySqlSchemaOptions? schemaOptions = null) : ISchedulerStore, IWorkflowStore, ISchedulerOwnership, IInitializingStore
 {
     /// <inheritdoc/>
@@ -35,7 +35,9 @@ public sealed partial class MySqlSchedulerStore(string connectionString, MySqlSc
         var options = schemaOptions ?? new MySqlSchemaOptions();
         options.Validate();
         progress?.Report(8, "连接 MySQL 并获取调度独占锁");
+        _storageState = options.WaitForOwner ? "Standby" : "Connecting";
         var connection = await MySqlSession.OpenOwnedAsync(connectionString, ct, options.WaitForOwner ? options.NodeName : null);
+        _storageState = null;
         _connection = connection;
         try
         {
@@ -61,7 +63,8 @@ public sealed partial class MySqlSchedulerStore(string connectionString, MySqlSc
                 .SingleOrDefault() ?? ConsoleState.Empty;
             var jobs = await ReadAsync<JobRecord>("SELECT document FROM es_jobs", null, ct);
             var triggers = await ReadAsync<TriggerRecord>("SELECT document FROM es_triggers", null, ct);
-            var active = await ReadAsync<ExecutionRecord>("SELECT document FROM es_executions WHERE is_terminal=0 ORDER BY created_ticks,id", null, ct);
+            var active = progress != null && options.RecoveryPageSize > 0
+                ? new List<ExecutionRecord>() : await ReadAsync<ExecutionRecord>("SELECT document FROM es_executions WHERE is_terminal=0 ORDER BY created_ticks,id", null, ct);
             var flows = await ReadAsync<WorkflowRecord>("""
                 (SELECT document FROM es_workflows WHERE finished=0)
                 UNION ALL (SELECT document FROM es_workflows WHERE finished=1 ORDER BY created_ticks DESC,id DESC LIMIT 100)
@@ -70,7 +73,7 @@ public sealed partial class MySqlSchedulerStore(string connectionString, MySqlSc
         }
         catch { await DisposeAsync(); throw; }
     }
-    public async Task CommitAsync(StoreChange change, CancellationToken ct)
+    private async Task WriteAsync(StoreChange change, string? token, CancellationToken ct)
     {
         // 所有方法仅由调度器单写者调用；同一连接确保锁与写事务在同一会话。
         await using var tx = await Connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
@@ -95,14 +98,25 @@ public sealed partial class MySqlSchedulerStore(string connectionString, MySqlSc
             await save.ExecuteNonQueryAsync(ct);
         }
         foreach (var entry in change.Entries ?? []) await InsertManagementAsync(entry, tx, ct);
-        // 若提交结果不确定，不在内存盲目重试；引擎停止并在下次启动重载。
+        if (change.Delivery is { } item)
+            await UpsertAsync("es_event_receipts", item.Receipt.Id, item.Version, item, tx, ct,
+                ("next_ticks", (object?)item.Receipt.NextAttemptUtc?.UtcTicks ?? DBNull.Value),
+                ("settled_ticks", (object?)item.SettledAtUtc?.UtcTicks ?? DBNull.Value));
+        if (token != null)
+        {
+            using var receipt = new MySqlCommand("""
+                INSERT INTO es_commit_receipt(slot,token) VALUES(1,@token) ON DUPLICATE KEY UPDATE token=@token
+                """, Connection, tx);
+            receipt.Parameters.AddWithValue("@token", token);
+            await receipt.ExecuteNonQueryAsync(ct);
+        }
         await tx.CommitAsync(ct);
         if (change.Console != null) SavedConsole = change.Console;
     }
     private async Task UpsertAsync<T>(string table, Guid id, long version, T record, MySqlTransaction tx,
         CancellationToken ct, params (string Name, object Value)[] columns)
     {
-        using var cmd = Connection.CreateCommand();
+        using var cmd = tx.Connection!.CreateCommand();
         cmd.Transaction = tx;
         // table/column names 只来自本类固定常量，用户数据全部参数化。
         if (version == 1)
@@ -128,8 +142,8 @@ public sealed partial class MySqlSchedulerStore(string connectionString, MySqlSc
             result.Add(JsonSerializer.Deserialize<T>(reader.GetString(0), Json) ?? throw new InvalidOperationException("Invalid persisted JSON."));
         return result;
     }
-    public async Task<ExecutionRecord?> FindExecutionAsync(Guid id, CancellationToken ct)
-        => (await ReadAsync<ExecutionRecord>("SELECT document FROM es_executions WHERE id=@id", c => c.Parameters.AddWithValue("@id", id.ToString("N")), ct)).SingleOrDefault();
+    public Task<ExecutionRecord?> FindExecutionAsync(Guid id, CancellationToken ct)
+        => ReadOwnedAsync(async () => (await ReadAsync<ExecutionRecord>("SELECT document FROM es_executions WHERE id=@id", c => c.Parameters.AddWithValue("@id", id.ToString("N")), ct)).SingleOrDefault(), ct);
     public async Task<ExecutionRecord?> FindByFireKeyAsync(string key, CancellationToken ct)
         => (await ReadAsync<ExecutionRecord>("SELECT document FROM es_executions WHERE fire_key=@key", c => c.Parameters.AddWithValue("@key", key), ct)).SingleOrDefault();
     public async Task<IReadOnlyList<ExecutionRecord>> HistoryAsync(Guid? jobId, int limit, CancellationToken ct)

@@ -11,6 +11,7 @@ defineProps<{
   title: string
   fill?: boolean
   filtersOpen?: boolean
+  collapseOnMobile?: boolean
   count?: number
   invalid?: boolean
   layout?: 'pair' | 'facets' | 'tags' | 'date'
@@ -28,6 +29,7 @@ const { busy, loadingIndicator, refreshTable } = useDashboard()
       'filter-panel': $slots.filters,
       paged: fill || pagination,
       'filters-open': filtersOpen || expanded,
+      'mobile-fold': collapseOnMobile,
     }"
   >
     <template #tools>
@@ -196,6 +198,18 @@ const { busy, loadingIndicator, refreshTable } = useDashboard()
   display: none;
 }
 /* 小窗口优先留出数据行。已有高级筛选的页面复用原入口，避免重复的筛选按钮。 */
+@media (max-width: 680px) {
+  .mobile-fold .compact-filters.es-button {
+    display: inline-flex;
+  }
+  .mobile-fold:not(.filters-open) .panel-filters {
+    display: none;
+  }
+  .mobile-fold:not(.filters-open) :deep(.es-panel-head) {
+    min-height: 44px;
+    padding-block: 4px;
+  }
+}
 @media (max-height: 540px), (max-width: 680px) and (max-height: 760px) {
   .compact-filters.es-button {
     display: inline-flex;

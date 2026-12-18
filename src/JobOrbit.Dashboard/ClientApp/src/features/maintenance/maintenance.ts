@@ -52,8 +52,48 @@ export const categories = [
     value: 6,
     key: 'audit',
     label: '操作审计',
-    hint: '保留配置版本、渠道开关及空间基线',
+    hint: '仅普通管理审计，保留配置版本和渠道开关',
     suggest: 180,
+    archive: false,
+  },
+  {
+    value: 12,
+    key: 'spaceSamples',
+    label: '空间采样',
+    hint: '保存的表空间测量值，按采样时间清理，不影响表内数据',
+    suggest: 0,
+    archive: false,
+  },
+  {
+    value: 11,
+    key: 'operationLogs',
+    label: '操作日志',
+    hint: '归档和清理的开始、结算记录，按各自写入时间清理',
+    suggest: 90,
+    archive: false,
+  },
+  {
+    value: 8,
+    key: 'archiveCopies',
+    label: '冷数据 · 执行归档',
+    hint: '从写入冷表时起计算，到期移除副本，去重凭据独立保留',
+    suggest: 90,
+    archive: false,
+  },
+  {
+    value: 9,
+    key: 'eventReceipts',
+    label: '已受理事件回执',
+    hint: '只清理全部目标已入队的回执。清理后同一事件 ID 可再次投递',
+    suggest: 0,
+    archive: false,
+  },
+  {
+    value: 10,
+    key: 'workflowRuns',
+    label: '已成功工作流实例',
+    hint: '按完成时间清理成功实例，保留模板与异常实例。过期的请求 ID 可再次启动',
+    suggest: 0,
     archive: false,
   },
 ] as const
@@ -77,10 +117,16 @@ export function tableKey(name: string) {
 /** 每类清理只指向一个数据源。运行日志是执行记录内的字段，不能作为独立表累计。 */
 export function tableCategories(name: string, available: readonly Category[]) {
   const key = tableKey(name)
-  if (key !== 'management' && key !== 'executions') return []
-  return available.filter((c) =>
-    c.key === 'alerts' || c.key === 'audit' ? key === 'management' : key === 'executions',
-  )
+  const tables: Partial<Record<Category['key'], string>> = {
+    alerts: 'management',
+    audit: 'management',
+    spaceSamples: 'management',
+    operationLogs: 'operation_logs',
+    archiveCopies: 'archive',
+    eventReceipts: 'event_receipts',
+    workflowRuns: 'workflows',
+  }
+  return available.filter((c) => (tables[c.key] ?? 'executions') === key)
 }
 
 export function totalRows(tables: MaintenanceTable[]) {
@@ -113,6 +159,9 @@ export interface MaintenancePreview {
   item: MaintenanceItem
 }
 export interface MaintenanceRun {
+  runId?: string
+  paused?: boolean
+  hasMore?: boolean
   startedAtUtc: string
   finishedAtUtc: string
   actor: string
@@ -149,6 +198,10 @@ export interface MaintenanceStatus {
   configurable: boolean
   classified: boolean
   supportsAlerts: boolean
+  supportsTiering?: boolean
+  deferredReason?: string | null
+  window?: string | null
+  idleSeconds?: number
   inMemory: boolean
   running: boolean
   nextAtUtc: string | null
@@ -160,13 +213,48 @@ export function total(run: MaintenanceRun) {
 export function daysText(days: number) {
   return days === 0 ? '不清理' : days + ' 天'
 }
+/** 填充冷热分层草稿，保留已经配置的正数期限，不隐式启用事件或工作流去重过期。 */
+export function tieredPolicy(p: RetentionPolicy): RetentionPolicy {
+  return {
+    ...p,
+    enabled: true,
+    archive: true,
+    success: p.success || 7,
+    other: p.other || 7,
+    failure: p.failure || 30,
+    deadLetter: p.deadLetter || 30,
+    archiveCopies: p.archiveCopies || 90,
+    operationLogs: p.operationLogs || 90,
+  }
+}
+/** 数据表预览始终取已保存值，同表不同分类分别展示，避免将草稿误认为生效期限。 */
+export function retentionSummary(
+  name: string,
+  available: readonly Category[],
+  policy: RetentionPolicy,
+) {
+  const items = tableCategories(name, available)
+  if (!items.length) return '—'
+  if (!policy.enabled) return '自动清理已关闭'
+  const active = items.filter((c) => policy[c.key] > 0)
+  if (!active.length) return '不清理'
+  if (items.length === 1) return daysText(policy[items[0]!.key])
+  return active.map((c) => c.label + ' ' + daysText(policy[c.key])).join(' · ')
+}
+
 export function activeRules(p: RetentionPolicy) {
   return categories.filter((c) => p[c.key] > 0)
 }
 export function validate(p: RetentionPolicy) {
   if (!Number.isInteger(p.intervalHours) || p.intervalHours < 1 || p.intervalHours > 168)
     return '清理间隔应为 1 至 168 小时'
-  if (categories.some((c) => !Number.isInteger(p[c.key]) || p[c.key] < 0 || p[c.key] > 36500))
+  if (
+    categories.some(
+      (c) =>
+        !(c.value >= 8 && p[c.key] === undefined) &&
+        (!Number.isInteger(p[c.key]) || p[c.key] < 0 || p[c.key] > 36500),
+    )
+  )
     return '保留天数应为 0 至 36500 的整数'
   if (p.enabled && !activeRules(p).length) return '请为至少一类数据设置保留天数，再开启自动清理'
   return ''

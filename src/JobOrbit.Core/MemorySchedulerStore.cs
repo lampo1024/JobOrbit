@@ -10,6 +10,7 @@ public sealed partial class MemorySchedulerStore : ISchedulerStore, IManagementH
         lock (_gate) return Task.FromResult(_workflows.GetValueOrDefault(id));
     }
     private readonly List<ManagementEntry> _entries = new();
+    private readonly List<ManagementEntry> _operations = new();
 
     /// <inheritdoc/>
     public Task<ManagementEntry[]> ReadManagementAsync(ManagementFilter filter, CancellationToken ct)
@@ -17,8 +18,14 @@ public sealed partial class MemorySchedulerStore : ISchedulerStore, IManagementH
         ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
-            var acknowledged = _entries.Where(e => e.Action == "告警确认" && e.Success).Select(e => e.Target).ToHashSet();
-            return Task.FromResult(_entries.AsEnumerable().Reverse().Where(e =>
+            HashSet<Guid?> acknowledged = filter.OperationsOnly ? [] :
+                _entries.Where(e => e.Action == "告警确认" && e.Success).Select(e => e.Target).ToHashSet();
+            // 从尾部直接读，避免 Enumerable.Reverse 在只需要一页时复制完整历史。
+            static IEnumerable<ManagementEntry> NewestFirst(List<ManagementEntry> source)
+            {
+                for (var i = source.Count - 1; i >= 0; i--) yield return source[i];
+            }
+            IEnumerable<ManagementEntry> Recent(List<ManagementEntry> source) => NewestFirst(source).Where(e =>
             (string.IsNullOrWhiteSpace(filter.ReasonContains) || e.Reason?.Contains(filter.ReasonContains) == true) &&
             (filter.Acknowledged == null || filter.Acknowledged == acknowledged.Contains(e.Id)) &&
             (filter.Target == null || filter.Target == e.Target) && (filter.EntryId == null || filter.EntryId == e.Id) &&
@@ -26,8 +33,13 @@ public sealed partial class MemorySchedulerStore : ISchedulerStore, IManagementH
             (filter.BeforeVersion == null || e.Version < filter.BeforeVersion) &&
             (string.IsNullOrEmpty(filter.Actor) || e.Actor == filter.Actor) &&
             (string.IsNullOrEmpty(filter.Action) || e.Action == filter.Action) &&
-            (filter.FromUtc == null || e.AtUtc >= filter.FromUtc) && (filter.ToUtc == null || e.AtUtc < filter.ToUtc)).Take(100)
-            .Select(e => e with { Acknowledged = acknowledged.Contains(e.Id) }).ToArray());
+            (filter.FromUtc == null || e.AtUtc >= filter.FromUtc) && (filter.ToUtc == null || e.AtUtc < filter.ToUtc)).Take(100);
+            var entries = filter.OperationsOnly ? [] : Recent(_entries);
+            // 两个集合各取至多一页，避免普通版本查询扫描运维历史。
+            if (!filter.Revisions && filter.BeforeVersion == null && filter.Acknowledged != true &&
+                (filter.OperationsOnly || filter.Action is null or "" or "数据归档" or "数据清理"))
+                entries = Recent(_operations).Concat(entries).OrderByDescending(e => e.AtUtc).Take(100);
+            return Task.FromResult(entries.Select(e => e with { Acknowledged = acknowledged.Contains(e.Id) }).ToArray());
         }
     }
     private readonly object _gate = new();
@@ -37,6 +49,12 @@ public sealed partial class MemorySchedulerStore : ISchedulerStore, IManagementH
     private readonly Dictionary<Guid, TriggerRecord> _triggers = new();
     private readonly Dictionary<Guid, ExecutionRecord> _executions = new();
     private readonly Dictionary<string, Guid> _fireKeys = new(StringComparer.Ordinal);
+    internal int RetiredKeyDays { get; set; }
+    internal TimeProvider Clock { get; set; } = TimeProvider.System;
+    private readonly PriorityQueue<string, long> _keyExpirations = new();
+    // 计数由持锁的写入方发布，探针不等清理锁。
+    private volatile int _keyCount;
+    internal int KeyCount => _keyCount;
     private bool _open;
     /// <inheritdoc/>
     public ConsoleState SavedConsole { get; private set; } = ConsoleState.Empty;
@@ -76,8 +94,10 @@ public sealed partial class MemorySchedulerStore : ISchedulerStore, IManagementH
                 Validate(_workflows, [flow], x => x.Id, x => x.Version);
                 _workflows[flow.Id] = flow;
             }
+            if (change.Delivery != null) SaveEvent(change.Delivery);
             if (change.Console != null) SavedConsole = change.Console;
-            if (change.Entries != null) _entries.AddRange(change.Entries);
+            foreach (var entry in change.Entries ?? [])
+                (entry.Operation == null ? _entries : _operations).Add(entry);
             foreach (var j in change.Jobs ?? [])
             {
                 _jobs[j.Id] = j;
@@ -85,6 +105,7 @@ public sealed partial class MemorySchedulerStore : ISchedulerStore, IManagementH
             }
             foreach (var t in change.Triggers ?? []) _triggers[t.Id] = t;
             foreach (var e in change.Executions ?? []) { _executions[e.Id] = e; _fireKeys[e.FireKey] = e.Id; }
+            _keyCount = _fireKeys.Count;
         }
         return Task.CompletedTask;
     }

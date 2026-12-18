@@ -21,8 +21,18 @@ public static class AdminEndpoints
     internal static RouteGroupBuilder MapProtectedApi(RouteGroupBuilder api, bool readOnly)
     {
         api.AddEndpointFilter((ctx, next) => AdminSecurity.InvokeAsync(ctx, next, readOnly));
+        api.MapOutbox();
+        // 资源面板只读单个进程。切换视图由 /access 撤销订阅，不随作业变更重发整段曲线。
+        var resources = new HostResourceMonitor();
+        api.MapGet("/host-resources", (HttpContext http, SchedulerEngine engine) =>
+        {
+            if (Connection(http, engine) is { } subscription) subscription.HostResources = true;
+            http.Response.Headers.CacheControl = "no-store";
+            return resources.Window();
+        });
         api.MapGet("/work-log", (JobOrbitWorkLog log) => log.Recent());
         api.MapGet("/inspection", (SchedulerEngine engine, CancellationToken ct) => engine.InspectScheduleAsync(ct));
+        api.MapGet("/scheduler-health", (SchedulerEngine engine) => engine.ReadHealth());
         api.MapGet("/delayed-plans/counts", async (SchedulerEngine engine, CancellationToken ct) =>
             (await engine.GetSnapshotAsync(ct)).DelayedByJob);
         api.MapGet("/delayed-plans", async ([AsParameters] DelayedPlanQuery query, SchedulerEngine engine, HttpContext http, CancellationToken ct) =>
@@ -74,12 +84,13 @@ public static class AdminEndpoints
             engine.ControlWorkflowAsync(id, request.Action, request.RequestId, ct));
         // 先让权限过滤器完成前后两次核验，随后由 IResult 开始写入事件流。
         api.MapGet("/changes", (SchedulerEngine engine) =>
-            new SchedulerChangeStream(engine, SchedulerAccess.Current!, readOnly));
+            new SchedulerChangeStream(engine, SchedulerAccess.Current!, readOnly, resources));
         api.MapGet("/access", (HttpContext http, SchedulerEngine engine) =>
         {
             // 切换页面会先读取权限，不再维护已离开的历史窗口。
             if (Connection(http, engine) is { } subscription)
             {
+                subscription.HostResources = false;
                 subscription.Page = null;
                 subscription.Plans = null;
                 Interlocked.Exchange(ref subscription.Nodes, null);
@@ -88,8 +99,11 @@ public static class AdminEndpoints
             }
             return new { SchedulerAccess.Current!.Permissions, SchedulerAccess.Current.Global };
         });
-        api.MapGet("/audit", async ([AsParameters] ManagementFilter filter, ISchedulerStore store, CancellationToken ct) =>
-            store is IManagementHistory history ? await history.ReadManagementAsync(filter with { Revisions = false }, ct) : []);
+        api.MapGet("/audit", async ([AsParameters] ManagementFilter filter, bool? operations, ISchedulerStore store, CancellationToken ct) =>
+            store is IManagementHistory history ? await history.ReadManagementAsync(filter with
+            {
+                Revisions = false, OperationsOnly = operations == true
+            }, ct) : []);
         api.MapGet("/triggers/{id:guid}/versions", (Guid id, SchedulerEngine engine, CancellationToken ct) => engine.TriggerRevisionsAsync(id, ct));
         api.MapGet("/jobs/{id:guid}/versions", (Guid id, long? beforeVersion, SchedulerEngine engine, CancellationToken ct) =>
             engine.RevisionsAsync(id, ct, beforeVersion));
@@ -187,7 +201,9 @@ public static class AdminEndpoints
                     [HistoryCategory.Success] = maintenance.Success, [HistoryCategory.Failure] = maintenance.Failure,
                     [HistoryCategory.Other] = maintenance.Other, [HistoryCategory.DeadLetter] = maintenance.DeadLetter,
                     [HistoryCategory.Logs] = maintenance.Logs, [HistoryCategory.Audit] = maintenance.Audit,
-                    [HistoryCategory.Alerts] = maintenance.Alerts
+                    [HistoryCategory.Alerts] = maintenance.Alerts, [HistoryCategory.ArchiveCopies] = maintenance.ArchiveCopies,
+                    [HistoryCategory.OperationLogs] = maintenance.OperationLogs, [HistoryCategory.SpaceSamples] = maintenance.SpaceSamples,
+                    [HistoryCategory.EventReceipts] = maintenance.EventReceipts, [HistoryCategory.WorkflowRuns] = maintenance.WorkflowRuns
                 } : new Dictionary<HistoryCategory, int>();
             return new
             {
@@ -222,6 +238,24 @@ public static class AdminEndpoints
             return handler.TestAsync(request.PayloadJson, request.Key, ct);
         });
         api.MapGet("/handlers", (JobRegistry registry) => registry.SelectableKeys);
+        api.MapGet("/jobs/directory", async (Guid? after, SchedulerEngine engine, CancellationToken ct) =>
+        {
+            var page = await engine.JobDirectoryAsync(after, ct);
+            return new
+            {
+                page.Next,
+                Items = page.Items.Select(j => j with { Definition = j.Definition with
+                {
+                    PayloadJson = SchedulerAccess.Current!.Allows("edit") && j.Definition.HandlerKey != "http" ?
+                        ExecutionRedaction.Parameters(j.Definition.PayloadJson) : null
+                }}).ToArray()
+            };
+        });
+        api.MapGet("/triggers/directory", async (Guid? after, SchedulerEngine engine, CancellationToken ct) =>
+        {
+            var page = await engine.TriggerDirectoryAsync(after, ct);
+            return new { page.Next, Items = page.Items.Select(VisibleTrigger).ToArray() };
+        });
         api.MapGet("/jobs", async (IScheduler s, CancellationToken ct) =>
             (await s.ListJobsAsync(ct)).Select(j => j with
             {
@@ -232,8 +266,8 @@ public static class AdminEndpoints
                 }
             }).ToArray());
         // 原始参数只能在主动打开编辑或复制时读取，避免进入长期缓存的列表和执行快照。
-        api.MapGet("/jobs/{id:guid}/configuration", async (Guid id, IScheduler s, CancellationToken ct) =>
-            (await s.ListJobsAsync(ct)).SingleOrDefault(j => j.Id == id) ?? throw new SchedulerAccessDeniedException());
+        api.MapGet("/jobs/{id:guid}/configuration", (Guid id, SchedulerEngine engine, CancellationToken ct) =>
+            engine.ReadJobAsync(id, ct));
         api.MapPost("/jobs", (RegisterRequest request, SchedulerEngine engine, CancellationToken ct) =>
             engine.RegisterWithRulesAsync(request.Definition, request.Trigger, request.CopyFrom, ct));
         api.MapPut("/jobs/{id:guid}", (Guid id, JobDefinition d, long expectedVersion, SchedulerEngine s, CancellationToken ct) => s.UpdateJobCheckedAsync(id, d, expectedVersion, ct));
@@ -272,6 +306,8 @@ public static class AdminEndpoints
             var execution = await s.GetExecutionAsync(id, ct);
             return execution is null ? Results.NotFound() : Results.Ok(ForDisplay(execution));
         });
+        api.MapPost("/delayed-plans/{id:guid}/change", (Guid id, ReservationCommand request, SchedulerEngine engine, CancellationToken ct) =>
+            engine.ChangeReservationAsync(id, request, ct));
         api.MapPost("/executions/{id:guid}/cancel", async (Guid id, IScheduler s, CancellationToken ct) =>
             ForDisplay(await s.CancelExecutionAsync(id, ct)));
         api.MapGet("/executions", async (Guid? jobId, int? limit, bool? compact, IScheduler s, CancellationToken ct) =>

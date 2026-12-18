@@ -2,6 +2,7 @@ import { onBeforeUnmount, ref, shallowRef } from 'vue'
 
 import { setStreamId } from './api'
 import { applyExecutionLog, type ExecutionLogWindow } from '../features/history/executionLog'
+import { mergeResources, type HostResourcePoint } from '../features/nodes/hostResources'
 import type { MaintenanceProgress } from '../features/maintenance/maintenance'
 import type { AttemptReport, EnumValue, Execution, Job, Snapshot, Trigger } from './models'
 import type { AnalysisSummary } from '../features/overview/analysis'
@@ -10,7 +11,29 @@ import type { Entry } from '../features/history/AuditDrawer.vue'
 import type { EventRow } from '../features/history/AlertHistory.vue'
 
 /** 已提交的主键增量。分页变化只补充窗口边界和相邻页移入的行，日志不会触发列表渲染。 */
+export interface SchedulerHealth {
+  state: string
+  pending: number
+  running: number
+  retrying: number
+  commandDepth: number
+  lastRejection?: string | null
+  active: number
+  delayed: number
+  pendingLimit: number
+  reservationLimit: number
+  reservedPending: number
+  oldestWaitSeconds: number
+  rejected: number
+  restored: number
+  coldReservations: number
+  lastCommitMs: number
+  memoryKeys?: number | null
+  memoryKeyLimit: number
+}
+
 export interface DashboardChange {
+  schedulerHealth?: SchedulerHealth | null
   delayedCounts?: Record<string, number> | null
   plans?: import('../features/delayed-plans/plans').PlanPatch | null
   backfills?: import('../features/backfills/batches').BackfillItem[]
@@ -96,6 +119,7 @@ export function compact(row: Execution): Execution {
 export function useLiveUpdates() {
   const connection = ref<'connecting' | 'live' | 'retrying' | 'closed' | 'revoked'>('connecting')
   const serverMinute = ref(0)
+  const hostResources = shallowRef<HostResourcePoint[]>([])
   const executionLog = shallowRef<ExecutionLogWindow>({ capacity: 0, entries: [] })
   // 手动清理的 HTTP 请求持续到整轮结束，独立进度不能被表格的写入等待队列阻塞。
   const maintenanceProgress = shallowRef<MaintenanceProgress>()
@@ -105,6 +129,7 @@ export function useLiveUpdates() {
   let rotating = false
 
   function close() {
+    hostResources.value = []
     setStreamId('')
     source?.close()
     source = undefined
@@ -121,11 +146,17 @@ export function useLiveUpdates() {
     source = stream
     stream.addEventListener('ready', (event) => {
       const ready = JSON.parse(event.data)
+      hostResources.value = []
       setStreamId(ready.streamId)
       executionLog.value = ready.executionLog ?? { capacity: 0, entries: [] }
       connection.value = 'live'
       // 不依赖服务端长期保留消息，首次连接也能补齐首屏查询和订阅建立之间的变化。
       change.value = { sync: true }
+    })
+    // 进程采样独立更新，不进入业务变更队列，避免触发表格与概览图的重算。
+    stream.addEventListener('host-resource', (event) => {
+      if (source === stream)
+        hostResources.value = mergeResources(hostResources.value, [JSON.parse(event.data)])
     })
     stream.addEventListener('maintenance-progress', (event) => {
       maintenanceProgress.value = JSON.parse(event.data)
@@ -202,6 +233,7 @@ export function useLiveUpdates() {
     start,
     withSessionRotation,
     serverMinute,
+    hostResources,
     maintenanceProgress,
     executionLog,
   }

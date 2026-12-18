@@ -110,6 +110,18 @@ public sealed class HostResilienceTests(ITestOutputHelper output)
         Assert.Equal(15, page.Items.Length);
         Assert.All(page.Items, p => Assert.Equal(Now.AddHours(1), p.ScheduledAtUtc));
         await host.StopAsync(ct);
+        // 相同到期时间跨越多个分页边界，索引必须覆盖全部预约，正文只在读取明细或唤醒时加载。
+        using (var cold = Build(new MySqlSchedulerStore(connection, new() { RecoveryPageSize = 128, RecoveryBytesLimit = 67108864 })))
+        {
+            var compact = cold.Services.GetRequiredService<SchedulerEngine>();
+            timer.Restart();
+            await cold.StartAsync(ct);
+            output.WriteLine($"MySQL paged recovery: 1000 reservations, {timer.ElapsedMilliseconds} ms");
+            Assert.True(compact.ReadHealth().ColdReservations >= rows.Length);
+            Assert.Equal(rows.Length, (await compact.DelayedPlansAsync(new(JobId: id), ct)).Total);
+            Assert.Equal(rows[^1].Id, (await compact.GetExecutionAsync(rows[^1].Id, ct))!.Id);
+            await cold.StopAsync(ct);
+        }
         // 同一测试数据库还要运行其他宿主，不让这些测试预约在后续测试里触发。
         await using var cleanup = new MySqlSchedulerStore(connection);
         await cleanup.OpenAsync(ct);

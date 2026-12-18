@@ -19,8 +19,17 @@ public sealed class MySqlSchemaOptions
     public int CommandTimeoutSeconds { get; set; } = 120;
     /// <summary>恢复时允许加载的未完成执行上限。0 表示沿用原有容量策略，超限时保留全部记录并拒绝部分恢复。</summary>
     public int MaxRecoveryExecutions { get; set; }
+    /// <summary>启用分批恢复时每页的记录数。0 沿用旧的完整快照。</summary>
+    public int RecoveryPageSize { get; set; }
+    /// <summary>恢复页累计 JSON 字符串字节预算，0 仅按记录数限制。</summary>
+    public long RecoveryBytesLimit { get; set; }
+    /// <summary>运行期写入或心跳断线后最多尝试重新取得原所有权的次数。默认不重连。</summary>
+    public int ReconnectAttempts { get; set; }
     internal void Validate()
     {
+        if (RecoveryPageSize is < 0 or > 1024 || RecoveryBytesLimit < 0 ||
+            RecoveryBytesLimit > 0 && RecoveryPageSize == 0 || ReconnectAttempts is < 0 or > 8)
+            throw new ArgumentException("请检查恢复页大小、恢复字节预算与重连次数。");
         if (MaxRecoveryExecutions < 0) throw new ArgumentOutOfRangeException(nameof(MaxRecoveryExecutions));
         if (HeartbeatSeconds is < 0 or > 300 || string.IsNullOrWhiteSpace(NodeName) || NodeName.Length > 128 || !Enum.IsDefined(Mode) || CommandTimeoutSeconds is < 1 or > 3600)
             throw new ArgumentOutOfRangeException(nameof(MySqlSchemaOptions));

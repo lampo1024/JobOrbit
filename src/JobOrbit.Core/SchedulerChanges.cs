@@ -49,11 +49,12 @@ internal sealed class SchedulerChanges
         internal MaintenanceStatus? Maintenance;
         internal MaintenanceProgress? MaintenanceProgress;
         internal OperationsPolicy? Operations;
+        internal bool HealthChanged;
         internal bool LimitsChanged => Operations != null;
         internal GroupDirectory? Groups;
         internal bool Reset;
         internal int Count => Jobs.Count + Triggers.Count + Executions.Count + Journals.Count + Workflows.Count + Entries.Count
-            + (Groups == null ? 0 : 1) + (LimitsChanged ? 1 : 0) + (Maintenance == null ? 0 : 1);
+            + (HealthChanged ? 1 : 0) + (Groups == null ? 0 : 1) + (LimitsChanged ? 1 : 0) + (Maintenance == null ? 0 : 1);
     }
 
     /// <summary>每个连接只保留一批待发送的记录，超出上限时用一次重新同步替代不完整的增量。</summary>
@@ -69,6 +70,8 @@ internal sealed class SchedulerChanges
         internal SchedulerAccess Access { get; } = access;
         // 仅节点页保持名册基线，离开时释放，按现有 SSE 心跳发送增量。
         internal SchedulerNode[]? Nodes;
+        // 只由带有当前授权连接标识的资源请求开启，离开监控页面即停止发送。
+        internal volatile bool HostResources;
         internal volatile LiveExecutionPage? Page;
         internal volatile LiveDelayedPlans? Plans;
         internal volatile string? Analysis;

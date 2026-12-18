@@ -4,6 +4,8 @@ JobOrbit 是运行在 .NET 10 / .NET 11 宿主中的任务调度器。它把时�
 
 **JobOrbit 1.5.0** 支持在 C# 中创建定时任务和延迟预约，也可以在管理面板预约 HTTP 请求、查看倒计时和取消计划。本版支持按需添加示例任务，默认管理入口改为 `/job-orbit/`。已有项目请先阅读[升级说明](#升级到-150)。
 
+> **当前开发分支**新增[预约与事件可靠投递](#预约与事件可靠投递)、[HTTP 自动重试](#http-自动重试)、[重启保护](#宿主隔离与重启)和[空闲归档与日志保留](#空闲归档与日志保留)。以下标注“源码”的接口需要引用本仓库项目。使用 MySQL 前请先查看[第 9 版迁移说明](docs/配置与数据库升级.md)。
+
 [快速运行](#快速运行) · [Web 接入](#web-接入) · [Worker 接入](#worker-接入) · [扫描与注册](#扫描与注册) · [C# 调度入门](#代码调度入门) · [定时任务](#定时任务示例) · [延迟任务](#延迟任务示例) · [调度场景](#调度场景) · [HTTP 任务](#http-任务) · [配置参考](#配置参考) · [工作日志](#工作日志) · [实时执行日志](#实时执行日志) · [运维与排障](#运维与排障) · [构建与升级](#构建与升级)
 
 ## 快速运行
@@ -606,7 +608,7 @@ var extraRunId = await scheduler.TriggerAfterAsync(
 
 #### 单次 HTTP 预约
 
-启用[内置 HTTP 处理器](#http-任务)后，具有全局范围和执行权限的用户可在「新建延迟计划 → HTTP 请求」直接填写预约名称、延迟时长、请求方法、地址、Query 参数、请求头及请求体。可先用示例的默认地址和 GET 预约 30 秒后的检查。提交时只校验配置，到期再发送，失败不自动重试。需要多次尝试时，请创建配置了重试策略的普通 HTTP 任务，再选择「已有任务」预约。
+启用[内置 HTTP 处理器](#http-任务)后，具有全局范围和执行权限的用户可在「新建延迟计划 → HTTP 请求」直接填写预约名称、延迟时长、请求方法、地址、Query 参数、请求头及请求体。可先用示例的默认地址和 GET 预约 30 秒后的检查。提交时校验配置，到期发送。独立预约默认只尝试一次。源码面板可勾选「失败后自动重试」，单独配置本次请求的尝试次数、退避时间和允许重试的失败类型。选「已有任务」时沿用任务配置。
 
 管理接口为 `POST /job-orbit/api/http/run-after`，使用登录会话和防伪令牌，遵守只读模式和手动执行开关。请求包含 `delaySeconds`、非空 GUID `requestId`、序列化后的 HTTP 请求配置 `payloadJson` 和可选的 `name`（最多 80 字）。同一笔提交重试时复用 `requestId`，新预约请更换标识。见 [scheduler.http](samples/JobOrbit.Sample.WebApi/scheduler.http)。
 
@@ -623,6 +625,61 @@ var httpExecutionId = await scheduler.ScheduleAfterAsync<HttpJob>(
 ```
 
 未指定 `jobKey` 的 `ScheduleAfterAsync<HttpJob>`、`ScheduleAtAsync<HttpJob>` 和面板中的独立 HTTP 预约共用默认分组的 `joborbit.http.delayed`。首次受理时自动创建，任务定义不保存请求参数。该任务可在「任务管理」统一暂停和恢复，暂停期间到期的预约会跳过。单笔取消请在「延迟计划」打开详情。预约名称会显示在列表和历史中，请勿填入敏感数据。每笔请求配置单独加密，使用持久化存储时请同时保留宿主数据保护密钥。面板默认不记录响应正文。
+
+### 预约与事件可靠投递
+
+**源码 · 以订单为例**　支付期限从下单成功时起算。业务已经保存待办的场景可直接调用以下接口，进程中断后从业务库取回同一个 `requestId` 和原期限重投。下单和待办需要一起提交时，建议用下一节的事务发件箱。
+
+```csharp
+var business = new BusinessReference("order", orderId);
+var executionId = await scheduler.ScheduleBusinessAsync<CloseUnpaid>(
+    business, createdAtUtc.AddMinutes(30), new { orderId, revision = 1 },
+    requestId, "demo.checkout.expire", ct);
+
+var current = await scheduler.GetExecutionAsync(executionId, ct);
+if (current is { Status: ExecutionStatus.Delayed })
+{
+    // 先完成订单侧的期限变更。重复提交同一个命令时要复用命令 ID、预期版本和参数。
+    var change = new ReservationCommand(commandId, current.Version, newDueAtUtc, "延长支付期限");
+    var receipt = await scheduler.ChangeReservationAsync(executionId, change, ct);
+}
+```
+
+在「延迟计划」搜索业务类型或业务标识，可对等待中的预约改期或撤销。将命令的新时间设为 `null` 即撤销。单笔最多改期 32 次，记录原因、操作人和前后期限。过期版本将被拒绝，请取最新状态再决定。**改期只调整唤醒时间**，不会修改业务表或替换执行参数。订单版本变化时，应让旧处理器按版本退出，为新版本另投一条新请求，或由处理器读取最新期限重新判断。
+
+#### 事务发件箱和投递对账
+
+使用 MySQL 持久化调度器，目标处理器和任务键保持稳定。每个处理器注册一个发件箱。部署时单独调用 `outbox.EnsureSchemaAsync(ct)` 创建业务库的 `joborbit_outbox`，切勿在下单事务内执行 DDL。
+
+```csharp
+builder.AddJobOrbit().UseMySql(schedulerConnection)
+    .AddJob<CloseUnpaid>("demo.checkout.expire")
+    .AddOutbox<CloseUnpaid>(businessConnection, "demo.checkout.expire",
+        orders.NeedsCheckAsync, exposeToDashboard: true);
+
+// 注入 JobOrbitOutbox<CloseUnpaid> outbox。在同一个 MySqlTransaction 中保存订单和待投记录。
+await using var tx = await db.BeginTransactionAsync(ct);
+await orders.InsertAsync(tx, order, ct);
+await outbox.EnqueueAsync(tx, requestId, new("order", order.Id), order.DueAtUtc,
+    new { orderId = order.Id, revision = order.Revision }, ct);
+await tx.CommitAsync(ct);
+```
+
+- 回滚时两者都不会提交。后台每批最多领取 16 条，使用短事务和 60 秒租约。调用调度器时不持有订单事务，确认丢失后复用原请求标识。业务库保存参数明文，建议仅传不含个人信息的业务主键与版本。
+- 可传入 `Func<BusinessReference, CancellationToken, Task<bool>>` 判断是否仍需检查。投递前后会核对，已经支付时尝试撤销尚未开始的检查。关单时仍需在业务库原子判断未支付、到期和订单版本。
+- `FindAsync(order.Id, ct)` 查该订单的回执，`FindAsync(null, ct)` 列出待核对记录。首次投递失败会退避，连续异常或逾期检查达到 8 次转 `Review`。使用 `RetryAsync(requestId, ct)` 解除人工挂起。只对未确认受理的请求按原 ID 再投，已有执行 ID 的仅重新核对，失败的业务执行仍需单独处理。
+- 管理入口默认关闭。设置 `exposeToDashboard: true` 后，全局管理员可在「延迟计划 → 投递对账」查询，重新核对另需执行权限和确认。单次最多显示 100 条，不返回业务参数。
+- [Worker 订单示例](samples/JobOrbit.Sample.Worker/Orders/OrderDemo.cs)需设置 `ES_MYSQL` 和 `JOBORBIT_DEMO_ORDERS` 为隔离的调度、业务测试库连接。执行 `dotnet run --project samples/JobOrbit.Sample.Worker -f net10.0 -- --OrderDemo:Verify=true`，约 35 秒后验证一笔未付关单和一笔已付款保护。示例会在测试库创建表并保留演示记录。
+
+#### 可靠业务事件
+
+```csharp
+var accepted = await scheduler.PublishReliableEventAsync("order.paid", eventId,
+    new { orderId, revision }, ct);
+var latest = await scheduler.GetEventDeliveryAsync(eventId, ct);
+```
+
+仅允许宿主 C# 调用。事件参数最多 16,384 个 JSON 字符，首次匹配最多 64 个订阅目标。复用事件 ID 时主题和序列化内容必须一致。每个目标分别标记为 `Pending`、`Accepted` 或 `Review`，已入队目标不再补投。容量不足等临时原因最多尝试 8 轮。规则发生变化、无法解密或目标是 HTTP 配置时转人工核对。通过目标的执行 ID 查询业务结果。MySQL 可跨进程恢复，内存模式只在当前存储实例有效。保护待投参数的密钥环要跨重启保留，普通处理器的执行快照仍应避免传入敏感信息。
 
 ### 管理面板中的延迟计划
 
@@ -706,6 +763,26 @@ API 客户端可以将以下对象序列化为 `JobDefinition.PayloadJson`，并
 - 默认 HTTP 2xx 表示成功，配置响应字段后还要通过业务条件检查。超时、重试与取消沿用任务策略。下游可按请求头 `X-EventScheduler-Execution-Id` 对同一执行的多次尝试去重。
 - 任务配置仍会持久化，请勿填写明文密钥或密码。执行详情展示脱敏后的实际请求。新的 HTTP 执行快照使用宿主的数据保护密钥加密原始请求参数，部署时须持久化密钥环。详见[请求记录与重放](docs/任务管理与运维.md)。默认在每次执行尝试中记录文本或 JSON 响应。涉及敏感数据时，请关闭「记录响应正文」或设置 `saveResponse: false`。
 
+### HTTP 自动重试
+
+**源码**　普通 HTTP 任务通过任务的 `Retry` 策略控制总次数，独立 HTTP 预约可设置本次的 `reservationRetry`。下面示例仅对暂时性故障重试。先通过宿主的允许列表授权目标地址。
+
+```csharp
+await scheduler.ScheduleAfterAsync<HttpJob>(TimeSpan.FromMinutes(5), new
+{
+    url = "https://orders.example.com/callback",
+    method = "POST",
+    body = new { orderId },
+    retryStatuses = new[] { 408, 429, 500, 502, 503, 504 },
+    retryNetwork = true,
+    retryTimeout = true,
+    retryBusiness = false,
+    reservationRetry = new RetryPolicy(3, 5, 300, 0.15)
+}, requestId: requestId, ct: ct);
+```
+
+示例最多尝试 3 次，含首次。退避从 5 秒开始，按指数增长并添加随机抖动，最长 300 秒。等候期间释放执行槽。有效的 `Retry-After` 秒数或 HTTP 日期是重试下限，超过本地最大延迟时停止自动重试并写入执行日志。省略 `retryStatuses` 时沿用原行为，状态码不符合条件即允许重试，空数组关闭状态码重试。网络、超时和业务失败开关默认开启，建议对写操作显式配置。接收方必须能按业务唯一键或请求头 `X-EventScheduler-Execution-Id` 去重，超时后对端可能已经提交。
+
 ### 带凭据的定时请求
 
 下例演示将任务定义与密钥分开管理。请先把示例域名替换为实际服务。`JobOrbit` 下放入下列配置，通过环境变量 `JobOrbit__HttpCredentials__reportApi__Value` 注入 Bearer 令牌。`HttpCredentials` 与 `Http` 同级。
@@ -783,11 +860,14 @@ API 客户端可以将以下对象序列化为 `JobDefinition.PayloadJson`，并
 
 | `Storage.Schema` 下的键 | 默认值 | 说明 |
 | --- | --- | --- |
-| `Mode` | `Auto` | 连接 MySQL 8.0.16+ 的已有库，自动建表或升级到版本 8。由 DBA 管理结构时先完成迁移，再使用 `Validate` 只校验 |
+| `Mode` | `Auto` | 连接 MySQL 8.0.16+ 的已有库，当前源码自动建表或升级到版本 9。由 DBA 管理结构时先完成迁移，再使用 `Validate` 只校验 |
 | `CommandTimeoutSeconds` | 120 | 结构操作命令超时，1～3600 秒 |
 | `NodeName` | 机器名与进程 ID | 最长 128 个字符，主备分开命名，不要包含连接信息 |
 | `HeartbeatSeconds` | 0 | 0 关闭调度心跳，最大 300 秒。启用后可在节点管理中检查运行状态 |
 | `WaitForOwner` | `false` | 同一数据库只允许一个调度所有者。开启后，在启动阶段等候当前所有者释放独占锁 |
+| `RecoveryPageSize` | 0 | 源码，设为 1～1024 开启分页恢复，建议从 128 开始。远期预约参数按需读，保留全量轻量索引 |
+| `RecoveryBytesLimit` | 0 | 源码，开启分页时限制恢复页 JSON 的累计 UTF-16 字节估算，0 不设限，超限停止恢复。不能代替进程内存限制 |
+| `ReconnectAttempts` | 0 | 源码，运行中瞬断最多尝试 1～8 次，默认不自动重连。建议同时启用心跳 |
 | `MaxRecoveryExecutions` | 0 | 仅 MySQL，0 不额外限制。大于 0 时先检查未完成执行数。超限则记录错误、释放锁并保留全部原记录，核对内存预算和上限后重新启动 |
 
 **容器部署**　主备使用同一调度库、相同版本的处理器和兼容的 Data Protection 应用标识及密钥环。分别挂载各自的管理员目录和工作日志目录。备机等待时不要把它当作就绪的 API 节点。切换后，原进程的实时日志不会同步给新节点。结构升级前备份数据库和密钥环，先在副本验证，详细步骤见[配置与数据库升级](docs/配置与数据库升级.md)。
@@ -831,6 +911,10 @@ Docker 只创建空库，组件负责表结构。另一 Worker 示例 `dotnet ru
 | `PriorityEnabled` / `NotificationsEnabled` | 均为 `true` | 控制优先级和对外通知。关闭外发仍可查站内告警 |
 | `WorkerGroups` | 空 | 分组设置 `MaxConcurrency` 与 `ReservedWorkers`，预留总数须小于 `MaxWorkers` |
 | `PendingLimit` / `SkipOnOverflow` | 0 / `false` | 限制未完成执行数，0 不限。选择超限时是否留下跳过记录 |
+| `ReservationLimit` / `ReservationReadyLimit` | 0 / 0 | 源码，分别限制休眠预约数和继续唤醒预约时的全局就绪队列长度。0 沿用原策略 |
+| `CriticalGroups` / `ReservedPending` | 空 / 0 | 源码，预留给指定组的即时任务，须小于未完成总量上限，远期预约不能占用 |
+| `MemoryKeyLimit` / `MemoryEventLimit` | 0 / 1000 | 源码，内存去重键默认不限，可靠事件回执默认限 1000 个事件。超限拒绝新的标识 |
+| `RetiredKeyDays` | 0 | 源码，默认永久保留。显式设置 1～36500 天时，清理执行正文后开始计时，在后续执行历史清理批次回收。过期后同一请求可能再次执行 |
 | `DispatchesPerSecond` | 0 | 每秒最多派发次数，0 不限，最大 100000 |
 | `PauseAfterFailures` | 0 | 连续失败后自动暂停的次数，0 关闭 |
 | `DrainTimeoutSeconds` | 0 | 停机宽限时间，0～3600 秒。还需配合宿主关闭超时 |
@@ -842,9 +926,38 @@ Docker 只创建空库，组件负责表结构。另一 Worker 示例 `dotnet ru
 
 ### 宿主隔离与重启
 
+**源码配置示例**　以下是 `appsettings.json` 的局部示例，请沿用实际的 MySQL 连接设置。容量仅供试验，部署前需结合任务大小和宿主预算调整。
+
+```json
+{
+  "JobOrbit": {
+    "WaitForStartup": false,
+    "PendingLimit": 10000,
+    "ReservationLimit": 8000,
+    "ReservedPending": 500,
+    "CriticalGroups": ["payment"],
+    "ReservationReadyLimit": 128,
+    "DueBatchSize": 32,
+    "DispatchesPerSecond": 50,
+    "Storage": {
+      "Provider": "MySql",
+      "Schema": {
+        "MaxRecoveryExecutions": 10000,
+        "RecoveryPageSize": 128,
+        "RecoveryBytesLimit": 67108864,
+        "HeartbeatSeconds": 10,
+        "ReconnectAttempts": 3
+      }
+    }
+  }
+}
+```
+
+使用 `builder.Services.AddHealthChecks().AddCheck<SchedulerHealthCheck>("joborbit", tags: ["ready"]);` 注册调度就绪检查。宿主的存活探针应排除此项，避免因为备机等待或存储重连重启整个应用。可在节点页或 `SchedulerEngine.ReadHealth()` 查看容量和恢复进度。过载请求可根据 `SchedulerValidationException.Code` 和 `RetryAfterSeconds` 决定如何重试，管理 API 对限流和不可用分别返回 HTTP 429、503。
+
 Web 示例使用后台恢复，未完成执行上限为 10,000，示例切到 MySQL 时恢复上限同为 10,000。这是演示配置。生产环境应结合任务参数大小、处理器内存占用和下游并发能力设置上限。记录条数不能代替内存预算。调整在线排队上限时，也要检查下次启动的恢复上限。
 
-调度器恢复完成前，宿主能响应自己的请求。依赖调度的业务应等待其就绪并传递取消令牌，通过 `GetSnapshotAsync` 确认可用。开库失败或运行中出现提交结果不确定时，不要把预约当作成功。记录业务请求 ID，在核实存储状态后复用该 ID 重试。JobOrbit 遇到运行时基础设施故障会停止接单和派发，记录工作日志，不修改整个进程的后台异常策略。后台恢复模式可让其他宿主服务继续运行，显式同步等待启动时仍会向启动方报告失败。
+调度器恢复完成前，宿主能响应自己的请求。依赖调度的业务应等待其就绪并传递取消令牌，通过 `GetSnapshotAsync` 确认可用。开库失败或运行中出现提交结果不确定时，不要把预约当作成功。记录业务请求 ID，在核实存储状态后复用该 ID 重试。JobOrbit 默认在运行时基础设施故障后停止接单和派发。开启重连后，对受支持的心跳、写入和单条读取瞬断先暂停调度，重新获取所有权并核对原世代和提交凭据。其他节点已经接管、提交结果无法确认或超过重试上限时停止调度。故障会记录到工作日志，不修改整个进程的后台异常策略。后台恢复模式可让其他宿主服务继续运行，显式同步等待启动时仍会向启动方报告失败。
 
 MySQL 使用恢复索引读取未完成记录，保留原计划时间。停机期间到期的预约按批次受理，已运行但未确认完成的记录按中断和重试策略处理。业务操作需要幂等。若任务代码可能耗尽内存、调用不受控的本地库或长期阻塞，建议把执行器部署到独立进程并限制资源。同进程调度无法隔离操作系统终止、进程级故障或内存耗尽。
 
@@ -895,25 +1008,69 @@ MySQL 使用恢复索引读取未完成记录，保留原计划时间。停机�
 ```json
 {
   "JobOrbit": {
-    "HistoryRetentionDays": 90,
+    "AutomaticTiering": true,
+    "MaintenanceIntervalHours": 1,
+    "MaintenanceWindowStart": "01:00:00",
+    "MaintenanceWindowEnd": "05:00:00",
+    "MaintenanceTimeZone": "Asia/Shanghai",
+    "MaintenanceIdleSeconds": 5,
+    "MaintenanceBatchSize": 100,
+    "MaintenanceMaxBatches": 32,
     "Retention": {
-      "Success": 30, "Failure": 90, "DeadLetter": 180, "Other": 30,
-      "Logs": 14, "Audit": 180, "Alerts": 60
-    },
-    "MaintenanceIntervalHours": 24,
-    "ArchiveHistory": true
+      "Success": 7, "Failure": 30, "DeadLetter": 30, "Other": 7,
+      "Logs": 3, "Audit": 180, "Alerts": 30, "SpaceSamples": 60,
+      "OperationLogs": 90, "ArchiveCopies": 90,
+      "EventReceipts": 0, "WorkflowRuns": 0
+    }
   }
 }
 ```
 
 保留天数范围为 0～36500。`HistoryRetentionDays` 为未单独指定的执行类别提供默认值。分类显式设为 0 可停用该类清理。`DeadLetter` 只清理已解决的死信。`Logs` 针对持久化的执行日志，与实时窗口和启动日志相互独立。`ArchiveHistory` 默认关闭，开启后删除前保存执行副本，仍需规划归档空间。自动清理间隔为 1～168 小时，默认 24 小时。
 
+### 空闲归档与日志保留
+
+当前源码对应 MySQL 结构版本 9。管理界面「数据维护 → 保留策略」可逐项改天数，启用自动清理后保存并确认。页面保存的策略优先，恢复默认才重新使用宿主的保留规则。宿主仍控制空闲条件、时段和批次预算。
+
+| 数据表 | 保留项 | 到期处理 |
+| --- | --- | --- |
+| `es_executions` | `Success`、`Failure`、`DeadLetter`、`Other` | 按完成时间移出终态明细，开归档时同事务写入并校验副本，未解决死信除外 |
+| `es_executions` | `Logs` | 仅清除仍在热表的过程日志，保留结果与请求。已转冷的内容跟随归档副本 |
+| `es_archive` | `ArchiveCopies` | 从实际归档日起计算，过期同时移除 `es_archive_clock` 记录，旧副本从补登记时起保留完整期限 |
+| `es_management` | `Audit`、`Alerts`、`SpaceSamples` | 分别处理普通操作审计、告警及关联确认、空间采样，保留配置版本与渠道状态 |
+| `es_operation_logs` | `OperationLogs` | 按写入时间清理自动及手动维护事件，与普通审计独立 |
+| `es_event_receipts` | `EventReceipts` | 只清理所有目标均已入队的回执。清理后相同事件 ID 可重新投递 |
+| `es_workflows` | `WorkflowRuns` | 仅清理有完成时间的成功实例。保留定义、失败和在途实例。清理后相同请求 ID 可再次启动 |
+
+- `AutomaticTiering` 默认关闭。单独开启时，成功和取消或跳过保留 7 天，失败和已解决死信保留 30 天，执行归档与操作日志分别保留 90 天。显式分类优先于全局天数，全局天数优先于预设。界面的「填入冷热分层方案」只修改草稿并保留已有正数。
+- 自动维护和手动热数据归档都要满足空闲条件。可选窗口需成对填写，允许跨午夜。工作队列积压、仍有任务运行、即将调度或未持续空闲时，自动维护约 1 分钟后再检查。每批之间重新判断。长期高频运行时可能一直推迟，应监控表增长并预留低峰容量。
+- 每批 1～500 条，默认 500。每轮每个自动分类最多 1～10000 批，默认 64。触及预算后约 1 分钟再检查。MySQL 维护使用独立连接和短事务。日志记录业务条数，关联确认、去重键和索引不重复计数。
+- `RetiredKeyDays` 独立控制新退休的去重键，默认永久保留。配置有限期前请确认业务可接受过期后重放。事件回执与成功工作流实例也默认长期保留。业务库 `joborbit_outbox` 的数据归业务方管理，调度库维护不会跨库删除业务数据。
+
+详见[数据维护](docs/任务管理与运维.md#数据维护)和[数据库升级](docs/配置与数据库升级.md)。
+
+## 宿主与节点监控
+
+在「运行概览」查看宿主进程的资源趋势，点击「节点管理」可查看主备名册、调度引擎状态和等待队列。「调度详情」保留容量上限、关键预留、拒绝原因、恢复进度和提交耗时等信息。只有具备全局查看权限的账号能读取进程采样。
+
+| 指标 | 读数说明 |
+| --- | --- |
+| 进程 CPU | 按 .NET 可用逻辑核数归一化，覆盖宿主内的全部工作。首次需要两次采样才能计算使用率 |
+| 驻留内存 | 进程实际驻留的物理内存，另列托管内存估算值。悬停可查看累计第 2 代 GC 次数 |
+| .NET 线程池 | 线程总数、忙碌工作线程数和排队工作项。与调度引擎的就绪、执行中、重试任务分别统计 |
+| 节点状态 | 内存模式显示本地节点。MySQL 模式显示主节点、等待接管的备节点及超时或离线数量 |
+
+进程指标只覆盖响应管理请求的宿主。查看其他节点的资源时，请打开该节点的管理面板。多实例代理应将同一管理会话的接口请求和事件流路由至同一节点。
+
+打开上述页面时，面板从 `GET /job-orbit/api/host-resources` 读取最近样本，之后通过已有 SSE 连接每约 5 秒接收一个采样点。最近约两分钟的样本由同一面板的各连接共享，最多保存 25 个点，仅驻留内存。离开这两个页面后停止该连接的资源推送。没有订阅时不会在后台持续采样。采样间断超过 15 秒时重新建立基线，缺失的计数器显示为「—」。
+
 ## 工作日志
 
-按要回答的问题选择入口。三类日志的存储和权限不同。
+按要回答的问题选择入口。各类日志的存储和权限不同。
 
 | 要查看的内容 | 在哪里看 | 保留方式 |
 | --- | --- | --- |
+| 哪一轮归档了哪些表、搬移多少条、何时完成 | 数据维护 → 操作日志，点击批次号 | 独立操作日志表，受 `Retention.OperationLogs` 控制。最近 10 轮摘要另存于控制台 |
 | 扫描到哪些程序集、处理器和触发器，服务何时就绪 | 节点管理 → 工作日志 | 当前节点的启动时间线，启用本地归档后可切换最近 10 次启动 |
 | 每次尝试的开始、运行、结果和耗时 | 底部状态栏 → 查看全部，或侧栏「实时日志」 | 服务端进程内最近 N 条事件，刷新和重连恢复，重启清空 |
 | 处理器写出的业务日志、进度、请求、结果和错误摘要 | 运行中任务或执行历史 → 详情 | 运行中查看实时报告，结束后随执行历史保存，受存储方式与清理策略约束 |

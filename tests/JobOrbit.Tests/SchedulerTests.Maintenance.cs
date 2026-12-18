@@ -91,7 +91,8 @@ public sealed partial class SchedulerTests
         await using var h = await Harness.StartAsync();
         var engine = (SchedulerEngine)h.S;
         var p = (await engine.MaintenanceAsync()).Policy;
-        foreach (var rule in new[] { p with { Enabled = true }, p with { Alerts = -1 }, p with { IntervalHours = 169 }, p with { Audit = 36501 } })
+        foreach (var rule in new[] { p with { Enabled = true }, p with { Alerts = -1 }, p with { IntervalHours = 169 }, p with { Audit = 36501 },
+            p with { OperationLogs = -1 }, p with { SpaceSamples = 36501 } })
             await Assert.ThrowsAsync<SchedulerValidationException>(() => engine.ChangeMaintenanceAsync(new(0, rule)));
         foreach (var request in new MaintenanceRequest[] { new(HistoryCategory.All, 1), new(HistoryCategory.Alerts, 0),
             new(HistoryCategory.Logs, 1, true), new(HistoryCategory.Alerts, 1, true) })
@@ -142,7 +143,7 @@ public sealed partial class SchedulerTests
         var management = store is MySqlSchedulerStore ? "es_management" : "management";
         if (store is MySqlSchedulerStore)
         {
-            Assert.Equal(11, before.Count);
+            Assert.Equal(16, before.Count);
             Assert.Equal(MySqlSchemaManager.CurrentVersion, before["es_schema_history"]);
             Assert.Contains("es_standby", before.Keys);
             Assert.DoesNotContain("execution_logs_sample", before.Keys);
@@ -165,5 +166,11 @@ public sealed partial class SchedulerTests
         var remaining = await provider.ReadManagementAsync(new(Target: target), default);
         Assert.Single(remaining, e => e.Action == "保留审计");
         Assert.NotEqual(message.Id, Assert.Single(remaining, e => e.Action == "告警").Id);
+        var operationFilter = new ManagementFilter(Target: result.RunId) { OperationsOnly = true };
+        var rows = await provider.ReadManagementAsync(operationFilter, default);
+        Assert.Equal(2, rows.Length);
+        Assert.All(rows, entry => Assert.Equal("数据清理", entry.Action));
+        Assert.Equal(result.Items[0].Count, Assert.Single(rows[0].Operation!.Tables).Rows);
+        Assert.Empty(await provider.ReadManagementAsync(operationFilter with { Revisions = true }, default));
     }
 }

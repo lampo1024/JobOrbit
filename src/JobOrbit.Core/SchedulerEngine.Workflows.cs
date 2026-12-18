@@ -202,9 +202,11 @@ public sealed partial class SchedulerEngine
                 // 父节点本次提交即释放占用，队列上限为 1 时也应允许串行启动后继。
                 var waiting = created.Count(e => e.Version == 1 && !e.IsTerminal) - created.Count(e => e.IsTerminal && _active.ContainsKey(e.Id));
                 var accepted = created.Count(e => e.JobId == job.Id && !e.IsTerminal) - created.Count(e => e.JobId == job.Id && e.IsTerminal && _active.ContainsKey(e.Id));
-                if (SkipBusy(job, accepted) || IsFull(waiting))
+                if (_options.MemoryKeyLimit > 0 && KeyLimitHit(created.Count(e => e.Version == 1)))
+                    throw Refused("memory_keys");
+                if (SkipBusy(job, accepted) || IsFull(job, waiting))
                     throw new SchedulerValidationException("任务并发或队列已满。");
-                var e = NewExecution(job, null, $"workflow:{flow.Id:N}:{node.Key}", Now, reserved: waiting)
+                var e = NewExecution(job, null, $"workflow:{flow.Id:N}:{flow.CreatedAtUtc.UtcTicks}:{node.Key}", Now, reserved: waiting)
                     with
                 { WorkflowId = flow.Id, NodeKey = node.Key };
                 created.Add(e);
@@ -215,6 +217,7 @@ public sealed partial class SchedulerEngine
         }
         var status = steps.Values.Any(n => n.State is "Waiting" or "Running") ? "Running" :
             steps.Values.Any(n => n.State == "Failed") ? "Failed" : "Succeeded";
-        return flow with { Steps = steps.ToImmutable(), Status = status };
+        return flow with { Steps = steps.ToImmutable(), Status = status,
+            CompletedAtUtc = status is "Succeeded" or "Failed" ? Now : null };
     }
 }

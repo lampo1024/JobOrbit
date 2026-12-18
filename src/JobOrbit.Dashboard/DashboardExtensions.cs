@@ -152,6 +152,7 @@ public static class DashboardExtensions
                 httpJobOrigins = http.RequestServices.GetService<HttpJobOptions>()?.AllowedOrigins,
                 // 前端开发服务可独立升级，旧后端仅支持 HTTP 任务模板，不能提交独立预约。
                 supportsHttpReservations = true,
+                supportsOutbox = !options.ReadOnly && http.RequestServices.GetServices<IOutboxDirectory>().Any(),
                 supportsJobSamples = samples.Length > 0,
                 serverUtc = http.RequestServices.GetRequiredService<TimeProvider>().GetUtcNow(),
                 readOnly = options.ReadOnly,

@@ -2,7 +2,7 @@
 import UiTimestamp from '../../shared/components/UiTimestamp.vue'
 import { computed, defineAsyncComponent, onDeactivated, ref, shallowRef } from 'vue'
 import { CalendarClock, Plus, AlarmClock, Send } from '@lucide/vue'
-import { api } from '../../shared/api'
+import { api, directory } from '../../shared/api'
 import { mergeRows } from '../../shared/liveUpdates'
 import { usePage, useDashboardChange } from '../../shared/dashboard'
 import { jobState, policyLabel, statusOptions } from '../../shared/display'
@@ -80,7 +80,7 @@ const { activeJobs, refresh, readOnly, busy, can, access } = usePage(async (targ
   const id = target?.jobId ?? jobId.value
   const next = activeJobs.value.some((j) => j.id === id) ? id : (activeJobs.value[0]?.id ?? '')
   if (next !== jobId.value) chooseJob(next)
-  index.value = await api<Trigger[]>('triggers')
+  index.value = await directory<Trigger>('triggers')
 })
 const canPublish = computed(() => can('execute') && access.value?.global)
 useDashboardChange(({ triggers }) => {

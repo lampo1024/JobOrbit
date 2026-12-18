@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="JobOrbit.Core" />
+    <InternalsVisibleTo Include="JobOrbit.Persistence.MySql" />
     <InternalsVisibleTo Include="JobOrbit.AdminApi" />
   </ItemGroup>
 </Project>

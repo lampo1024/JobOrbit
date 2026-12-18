@@ -20,10 +20,15 @@ public sealed partial class MySqlSchedulerStore : IMaintenanceInventory
             UNION ALL SELECT 'es_triggers', COUNT(*) FROM es_triggers
             UNION ALL SELECT 'es_workflows', COUNT(*) FROM es_workflows
             UNION ALL SELECT 'es_archive', COUNT(*) FROM es_archive
+            UNION ALL SELECT 'es_operation_logs', COUNT(*) FROM es_operation_logs
+            UNION ALL SELECT 'es_archive_clock', COUNT(*) FROM es_archive_clock
             UNION ALL SELECT 'es_retired_keys', COUNT(*) FROM es_retired_keys
             UNION ALL SELECT 'es_console', COUNT(*) FROM es_console
             UNION ALL SELECT 'es_owner', COUNT(*) FROM es_owner
             UNION ALL SELECT 'es_standby', COUNT(*) FROM es_standby
+            UNION ALL SELECT 'es_commit_receipt', COUNT(*) FROM es_commit_receipt
+            UNION ALL SELECT 'es_event_receipts', COUNT(*) FROM es_event_receipts
+            UNION ALL SELECT 'es_key_expiry', COUNT(*) FROM es_key_expiry
             UNION ALL SELECT 'es_schema_history', COUNT(*) FROM es_schema_history
             """, connection);
         var sampledAt = DateTimeOffset.UtcNow;

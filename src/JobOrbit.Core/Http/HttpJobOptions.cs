@@ -174,10 +174,20 @@ public sealed class HttpJobOptions
         AllowDuplicateProperties = false
     };
 
+    /// <summary>仅从本次独立预约提取重试预算，绝不修改共享 HTTP 任务。</summary>
+    /// <param name="json">预约请求参数。</param><returns>未指定时只发送一次。</returns>
+    internal static RetryPolicy ReservationPolicy(string json)
+    {
+        if (json.Length > 65536) throw new SchedulerValidationException("JSON 最大 65536 字符。");
+        try { return JsonSerializer.Deserialize<HttpPayload>(json, JsonOptions)?.ReservationRetry ?? new(1); }
+        catch (JsonException) { throw new SchedulerValidationException("请检查 HTTP 预约及重试参数。"); }
+    }
+
     /// <summary>HttpJob 与任务表单共用的参数格式，省略方法时执行 GET。</summary>
     private sealed record HttpPayload(string Url, string Method = "GET", Dictionary<string, string>? Headers = null,
         JsonElement Body = default, string ContentType = "application/json",
         string? SuccessPath = null, string? SuccessValue = null, string TimeZoneId = "Asia/Shanghai", bool SaveResponse = true,
         string? Credential = null, string? AuthType = null, int RequestTimeoutSeconds = 0, int? SuccessStatus = null,
-        int[]? RetryStatuses = null, bool RetryNetwork = true, bool RetryTimeout = true, bool RetryBusiness = true);
+        int[]? RetryStatuses = null, bool RetryNetwork = true, bool RetryTimeout = true, bool RetryBusiness = true,
+        RetryPolicy? ReservationRetry = null);
 }

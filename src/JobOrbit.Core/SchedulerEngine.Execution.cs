@@ -71,6 +71,7 @@ public sealed partial class SchedulerEngine
                 var outcome = AttemptOutcome.Succeeded;
                 string? error = null;
                 var canRetry = true;
+                TimeSpan? retryAfter = null;
                 string? failureKind = null;
                 string? stackTrace = null;
                 int? httpStatus = null;
@@ -127,9 +128,19 @@ public sealed partial class SchedulerEngine
                     };
                     if (ex is HttpAttemptException http)
                     {
+                        retryAfter = http.RetryAfter;
                         canRetry = http.Retry;
+                        if (retryAfter > TimeSpan.FromSeconds(EffectiveRetry(e).MaxDelaySeconds))
+                        {
+                            // 下游要求的最短冷却超过本地最大值时不能提前重试。
+                            canRetry = false;
+                            item.Journal.Log("Retry-After 超过最大重试延迟，停止自动重试");
+                        }
+                        else if (retryAfter.HasValue)
+                            item.Journal.Log($"下游要求至少等待 {Math.Ceiling(retryAfter.Value.TotalSeconds)} 秒");
                         item.Journal.Log(canRetry ? "HTTP 策略允许重试，仍受最大尝试次数限制" : "HTTP 策略禁止重试");
                     }
+                    else if (e.Snapshot.HandlerKey == "http" && ex is SchedulerValidationException) canRetry = false;
                     // 只保存调用帧，不记录文件路径、参数值、内部异常的消息或 Exception.Data。
                     stackTrace = SafeStack(ex);
                     error = ex.GetType().Name + ": " + ExecutionRedaction.Text(ex.Message);
@@ -140,7 +151,7 @@ public sealed partial class SchedulerEngine
                 }
                 finally { SchedulerTelemetry.Duration.Record(_clock.GetElapsedTime(startStamp).TotalMilliseconds); }
                 var trace = activity is { Recorded: true, IdFormat: ActivityIdFormat.W3C } ? activity.TraceId.ToHexString() : null;
-                await _mailbox.Writer.WriteAsync(new Completed(item, outcome, error, Now, canRetry, failureKind, httpStatus, trace, stackTrace), stop);
+                await _mailbox.Writer.WriteAsync(new Completed(item, outcome, error, Now, canRetry, failureKind, httpStatus, trace, stackTrace, retryAfter), stop);
             }
         }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
@@ -209,7 +220,7 @@ public sealed partial class SchedulerEngine
                     {
                         Status = ExecutionStatus.RetryWaiting,
                         StartedAtUtc = null,
-                        NextRetryAtUtc = finished + GetRetryDelay(retry, e.Attempt)
+                        NextRetryAtUtc = finished + GetRetryDelay(retry, e.Attempt, message.RetryAfter)
                     };
                 break;
         }
@@ -223,11 +234,12 @@ public sealed partial class SchedulerEngine
         SchedulerTelemetry.Finished.Add(1, new KeyValuePair<string, object?>("outcome", outcome.ToString()));
         _log.LogInformation("Execution {ExecutionId} ended attempt {Attempt}: {Status}", id, e.Attempt, result.Status);
     }
-    private static TimeSpan GetRetryDelay(RetryPolicy retry, int attempt)
+    private static TimeSpan GetRetryDelay(RetryPolicy retry, int attempt, TimeSpan? lowerBound)
     {
         var seconds = Math.Min(retry.MaxDelaySeconds, retry.InitialDelaySeconds * Math.Pow(2, Math.Min(attempt - 1, 30)));
         var jitter = 1 + (Random.Shared.NextDouble() * 2 - 1) * retry.JitterRatio;
-        return TimeSpan.FromSeconds(Math.Clamp(seconds * jitter, 0.1, retry.MaxDelaySeconds));
+        var delay = TimeSpan.FromSeconds(Math.Clamp(seconds * jitter, 0.1, retry.MaxDelaySeconds));
+        return lowerBound > delay ? lowerBound.Value : delay;
     }
     private void RequestCancel(RunningSlot slot)
     {

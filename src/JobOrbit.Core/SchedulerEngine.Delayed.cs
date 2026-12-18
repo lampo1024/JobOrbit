@@ -18,7 +18,7 @@ public sealed partial class SchedulerEngine
 
     // 首笔请求和无参数的共享定义同事务落库。请求内容只进入加密执行快照，避免任务、版本和规则随预约数量增长。
     private ValueTask<Guid> ReserveHttpAsync(TimeSpan? delay, DateTimeOffset? dueAt, string? json, Guid? requestId,
-        string? name, bool automatic)
+        string? name, bool automatic, BusinessReference? business = null)
     {
         const string key = "joborbit.http.delayed";
         if (SchedulerAccess.Current is { } caller && (!caller.Global || !caller.Allows("execute")))
@@ -32,7 +32,7 @@ public sealed partial class SchedulerEngine
         JobRecord job;
         if (create)
         {
-            // 独立回调可能包含非幂等 POST。只尝试一次，仍受宿主工作线程和分组并发上限约束。
+            // 独立回调可能包含非幂等 POST。默认只尝试一次，仍受宿主工作线程和分组并发上限约束。
             var definition = new JobDefinition(key, "http", "HTTP 延迟请求",
                 Concurrency: ConcurrencyPolicy.AllowConcurrent, Retry: new(MaxAttempts: 1));
             var now = Now;
@@ -44,7 +44,7 @@ public sealed partial class SchedulerEngine
             if (!job.HttpReservationsOnly)
                 throw new SchedulerValidationException("任务标识 joborbit.http.delayed 已被其他任务使用，无法创建 HTTP 预约。");
         }
-        return AcceptReservationAsync(job, delay, dueAt, requestId, json, automatic, create, name);
+        return AcceptReservationAsync(job, delay, dueAt, requestId, json, automatic, create, name, business);
     }
 
     /// <inheritdoc cref="IScheduler.ScheduleAfterAsync{TJob}"/>
@@ -59,14 +59,14 @@ public sealed partial class SchedulerEngine
 
     // 一种业务共用一个任务定义，不为每张订单创建任务、触发器或驻留线程。
     private Task<Guid> ReserveAsync<TJob>(TimeSpan? delay, DateTimeOffset? dueAt, object? payload,
-        Guid? requestId, string? jobKey, CancellationToken ct) where TJob : class, IScheduledJob
+        Guid? requestId, string? jobKey, CancellationToken ct, BusinessReference? business = null) where TJob : class, IScheduledJob
     {
         var json = SerializePayload(payload);
         return SendAsync<Guid>(s =>
         {
             var handler = s._registry.HandlerKey(typeof(TJob));
             if (typeof(TJob) == typeof(HttpJob) && jobKey == null)
-                return s.ReserveHttpAsync(delay, dueAt, json, requestId, null, automatic: true);
+                return s.ReserveHttpAsync(delay, dueAt, json, requestId, null, automatic: true, business);
             var key = jobKey ?? handler;
             var create = !s._jobKeys.TryGetValue(key, out var id);
             if (SchedulerAccess.Current is { } access && (!access.Allows("execute") || create && !access.Allows("edit")))
@@ -87,31 +87,39 @@ public sealed partial class SchedulerEngine
                 if (job.Definition.HandlerKey != handler)
                     throw new SchedulerValidationException("该任务标识已绑定其他处理器，请指定不同的 jobKey。");
             }
-            return s.AcceptReservationAsync(job, delay, dueAt, requestId, json, automatic: true, create);
+            return s.AcceptReservationAsync(job, delay, dueAt, requestId, json, automatic: true, create, business: business);
         }, ct);
     }
 
     // 管理端手动执行和业务预约独立去重。支付、过期等业务命令不能因管理员关闭手动执行而丢失。
     private async ValueTask<Guid> AcceptReservationAsync(JobRecord job, TimeSpan? delay, DateTimeOffset? dueAt,
-        Guid? requestId, string? payloadJson, bool automatic, bool create, string? name = null)
+        Guid? requestId, string? payloadJson, bool automatic, bool create, string? name = null, BusinessReference? business = null)
     {
         int? seconds = delay is { } interval ? TriggerDefinition.WholeSeconds(interval) : null;
         if (dueAt is { Year: < 2000 or > 9980 }) throw new SchedulerValidationException("预约时间须在 2000 至 9980 年之间。");
         if (requestId == Guid.Empty) throw new SchedulerValidationException("需要有效请求标识。");
         var source = automatic ? "scheduled" : "manual";
         var key = $"{source}:{job.Id:N}:{(requestId ?? Guid.NewGuid()):N}";
-        if (!create && requestId.HasValue && await ResolveAsync(key) is { } existing) return existing;
+        if (!create && requestId.HasValue && await ResolveAsync(key) is { } existing)
+        {
+            if (business != null && await _store.FindExecutionAsync(existing, _stop) is { } prior &&
+                CheckExecution(prior)!.Business != business)
+                throw new SchedulerValidationException("该请求标识已绑定其他业务记录。");
+            return existing;
+        }
         if (!automatic && !_policy.ManualRunsEnabled) throw new SchedulerValidationException("管理员已关闭手动执行。");
         if (job.Status != JobStatus.Active) throw new SchedulerValidationException("该任务未启用。");
         // 业务方必须知道预约未被接受，才能重投。不能将容量不足时的跳过记录当作成功预约返回。
-        if (IsFull() && (automatic || job.HttpReservationsOnly || !_limits.SkipOnOverflow))
-            throw new SchedulerValidationException("队列容量不足。");
+        if (AdmissionIssue(job, reservation: true) is { } issue &&
+            (automatic || job.HttpReservationsOnly || !_limits.SkipOnOverflow || issue != "queue_full"))
+            throw Refused(issue);
         var snapshot = payloadJson == null ? job : job with
         {
             Definition = job.Definition with
             {
                 PayloadJson = payloadJson,
-                Name = string.IsNullOrEmpty(name) ? job.Definition.Name : name
+                Name = string.IsNullOrEmpty(name) ? job.Definition.Name : name,
+                Retry = job.HttpReservationsOnly ? HttpJobOptions.ReservationPolicy(payloadJson) : job.Definition.Retry
             }
         };
         ValidateJob(snapshot.Definition);
@@ -121,7 +129,7 @@ public sealed partial class SchedulerEngine
         var row = NewExecution(snapshot, null, key, dueAt ?? now + delay!.Value);
         var delayed = row with
         {
-            DelaySeconds = seconds, CreatedAtUtc = now, EnqueuedAtUtc = null,
+            Business = business, DelaySeconds = seconds, CreatedAtUtc = now, EnqueuedAtUtc = null,
             Status = row.IsTerminal ? row.Status : ExecutionStatus.Delayed
         };
         await CommitAsync(new(Jobs: create ? [job] : null, Executions: [delayed]));

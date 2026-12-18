@@ -8,7 +8,7 @@ namespace JobOrbit.Persistence.MySql;
 /// <summary>只在启动/独立运维命令执行；MySQL DDL 隐式提交，不伪装成跨 DDL 事务。</summary>
 public static class MySqlSchemaManager
 {
-    public const int CurrentVersion = 8;
+    public const int CurrentVersion = 9;
     private sealed record Migration(int Version, string Name, string Sql)
     {
         public string Checksum => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Sql)));
@@ -16,7 +16,7 @@ public static class MySqlSchemaManager
     private static readonly Migration[] Migrations =
     [new(1, "initial", ReadScript("001_init.sql")), new(2, "execution_integrity", ReadScript("002_execution_integrity.sql")),
         new(3, "retired_keys", ReadScript("003_retired_keys.sql")), new(4,"management",ReadScript("004_management.sql")),new(5,"archive",ReadScript("005_archive.sql")),new(6,"workflows",ReadScript("006_workflows.sql")),new(7,"owner",ReadScript("007_owner.sql")),
-        new(8, "console", ReadScript("008_console.sql"))];
+        new(8, "console", ReadScript("008_console.sql")), new(9, "delivery", ReadScript("009_delivery.sql"))];
 
     private static string ReadScript(string name)
     {
@@ -79,6 +79,7 @@ public static class MySqlSchemaManager
         if (applied.Count >= 7) await ValidateOwnerAsync(connection, options, ct);
         if (applied.Count >= 6) await ValidateWorkflowAsync(connection, options, ct);
         if (applied.Count >= 8) await ValidateConsoleAsync(connection, options, ct);
+        if (applied.Count >= 9) await ValidateDeliveryAsync(connection, options, ct);
         progress?.ReportSchema(applied.Count, CurrentVersion, $"已校验 {applied.Count} / {CurrentVersion} 个结构版本");
         foreach (var migration in Migrations.Skip(applied.Count))
         {
@@ -124,6 +125,11 @@ public static class MySqlSchemaManager
                         await ExecuteAsync(connection, options, statement, ct);
                     await ValidateConsoleAsync(connection, options, ct);
                     break;
+                case 9:
+                    foreach (var statement in migration.Sql.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                        await ExecuteAsync(connection, options, statement, ct);
+                    await ValidateDeliveryAsync(connection, options, ct);
+                    break;
                 default: throw new InvalidOperationException("Migration implementation missing.");
             }
             using var cmd = new MySqlCommand("INSERT INTO es_schema_history(version,name,checksum,applied_at_utc) VALUES(@v,@n,@c,UTC_TIMESTAMP(6))", connection)
@@ -137,10 +143,56 @@ public static class MySqlSchemaManager
             {
                 1 => "任务、触发器与执行记录", 2 => "执行完整性约束", 3 => "历史去重键",
                 4 => "告警与审计", 5 => "执行归档", 6 => "工作流", 7 => "节点所有权", 8 => "系统配置与备机",
+                9 => "提交凭据、业务事件、归档与操作日志",
                 _ => migration.Name
             };
             progress?.ReportSchema(migration.Version, CurrentVersion, $"结构升级 {migration.Version} / {CurrentVersion} · {description}");
         }
+    }
+
+    private static async Task ValidateDeliveryAsync(MySqlConnection c, MySqlSchemaOptions options, CancellationToken ct)
+    {
+        var columns = await RowsAsync(c, options, """
+            SELECT c.COLUMN_NAME FROM information_schema.COLUMNS c JOIN information_schema.TABLES t USING(TABLE_SCHEMA,TABLE_NAME)
+            WHERE c.TABLE_SCHEMA=DATABASE() AND t.ENGINE='InnoDB' AND (
+                c.TABLE_NAME='es_commit_receipt' AND ((c.COLUMN_NAME='slot' AND c.COLUMN_KEY='PRI' AND c.DATA_TYPE='tinyint')
+                    OR (c.COLUMN_NAME='token' AND c.COLUMN_TYPE='char(32)' AND c.COLLATION_NAME='ascii_bin'))
+                OR c.TABLE_NAME='es_operation_logs' AND (
+                    (c.COLUMN_NAME='sequence_id' AND c.COLUMN_KEY='PRI' AND c.DATA_TYPE='bigint' AND c.EXTRA='auto_increment')
+                    OR (c.COLUMN_NAME='at_ticks' AND c.DATA_TYPE='bigint')
+                    OR (c.COLUMN_NAME IN ('run_id','entry_id') AND c.COLUMN_TYPE='char(32)' AND c.COLLATION_NAME='ascii_bin'
+                        AND (c.COLUMN_NAME='run_id' OR c.COLUMN_KEY='UNI'))
+                    OR (c.COLUMN_NAME='actor' AND c.COLUMN_TYPE='varchar(200)')
+                    OR (c.COLUMN_NAME='action_name' AND c.COLUMN_TYPE='varchar(100)')
+                    OR (c.COLUMN_NAME='success' AND c.DATA_TYPE='tinyint')
+                    OR (c.COLUMN_NAME='reason' AND c.DATA_TYPE='text')
+                    OR (c.COLUMN_NAME='details' AND c.DATA_TYPE='json'))
+                OR c.TABLE_NAME='es_archive_clock' AND ((c.COLUMN_NAME='id' AND c.COLUMN_KEY='PRI'
+                    AND c.COLUMN_TYPE='char(32)' AND c.COLLATION_NAME='ascii_bin')
+                    OR (c.COLUMN_NAME='archived_at' AND c.DATA_TYPE='datetime'))
+                OR c.TABLE_NAME='es_event_receipts' AND ((c.COLUMN_NAME='id' AND c.COLUMN_KEY='PRI'
+                    AND c.COLUMN_TYPE='char(32)' AND c.COLLATION_NAME='ascii_bin')
+                    OR (c.COLUMN_NAME IN ('version','next_ticks','settled_ticks') AND c.DATA_TYPE='bigint')
+                    OR (c.COLUMN_NAME='document' AND c.DATA_TYPE='json'))
+                OR c.TABLE_NAME='es_key_expiry' AND ((c.COLUMN_NAME='fire_key' AND c.COLUMN_KEY='PRI'
+                    AND c.COLUMN_TYPE='varchar(200)' AND c.COLLATION_NAME='ascii_bin')
+                    OR (c.COLUMN_NAME='expires_at' AND c.DATA_TYPE='datetime')))
+                AND c.IS_NULLABLE=IF(c.COLUMN_NAME IN ('next_ticks','settled_ticks'),'YES','NO')
+            """, ct);
+        if (columns.Count != 20) throw new InvalidOperationException("投递、归档或操作日志表结构校验失败。");
+        // 重投和过期回收只读时间索引头部，缺少索引会把一次唤醒放大成全表扫描。
+        var indexes = await RowsAsync(c, options, """
+            SELECT GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS parts,TABLE_NAME
+            FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE()
+                AND TABLE_NAME IN ('es_event_receipts','es_key_expiry','es_archive_clock','es_operation_logs') AND IS_VISIBLE='YES'
+            GROUP BY TABLE_NAME,INDEX_NAME
+            HAVING (TABLE_NAME='es_event_receipts' AND parts IN ('next_ticks,id','settled_ticks,id'))
+                OR (TABLE_NAME='es_key_expiry' AND parts='expires_at,fire_key')
+                OR (TABLE_NAME='es_archive_clock' AND parts='archived_at,id')
+                OR (TABLE_NAME='es_operation_logs' AND parts IN ('at_ticks,sequence_id','run_id,sequence_id','action_name,sequence_id'))
+            """, ct);
+        if (indexes.Select(row => row[0]).Distinct().Count() != 7)
+            throw new InvalidOperationException("缺少投递、归档、操作日志或去重期限索引。");
     }
 
     // 目录与成员共用事务，备机按会话登记。两张表都需要唯一主键。

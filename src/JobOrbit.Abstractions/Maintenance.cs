@@ -13,6 +13,16 @@ public sealed record RetentionPolicy
     public required int Logs { get; init; }
     public required int Audit { get; init; }
     public required int Alerts { get; init; }
+    /// <summary>归档副本从写入冷表时起保留的天数，零为永久。</summary>
+    public int ArchiveCopies { get; init; }
+    /// <summary>全部目标都已入队后保留事件回执的天数，过期后相同事件可以再次发布。</summary>
+    public int EventReceipts { get; init; }
+    /// <summary>成功工作流实例按完成时间保留，模板、运行中和失败实例不会被删除。</summary>
+    public int WorkflowRuns { get; init; }
+    /// <summary>运维事件按写入时间单独过期。零表示永久保留。</summary>
+    public int OperationLogs { get; init; }
+    /// <summary>仅影响管理端手动保存的空间测量，不触碰表本身。</summary>
+    public int SpaceSamples { get; init; }
 }
 
 /// <summary>一次分类清理的实际范围，日志按涉及的执行记录数统计，告警按消息数统计。</summary>
@@ -20,7 +30,15 @@ public sealed record MaintenanceItem(HistoryCategory Category, int Days, DateTim
 
 /// <summary>控制台仅保存最近的清理结果，不保存任何被清理的日志、请求或消息原文。</summary>
 public sealed record MaintenanceRun(DateTimeOffset StartedAtUtc, DateTimeOffset FinishedAtUtc, string Actor,
-    bool Automatic, bool Success, IReadOnlyList<MaintenanceItem> Items);
+    bool Automatic, bool Success, IReadOnlyList<MaintenanceItem> Items)
+{
+    /// <summary>与两条操作审计、实时进度和节点工作日志共用的标识。</summary>
+    public Guid? RunId { get; init; }
+    /// <summary>执行期间有任务唤醒，本轮已把资源让回调度器。</summary>
+    public bool Paused { get; init; }
+    /// <summary>仍需在下一次空闲检查继续处理。</summary>
+    public bool HasMore { get; init; }
+}
 
 /// <summary>数据维护清单中的一张物理表或内存集合，只返回名称和总行数，不携带业务内容。</summary>
 /// <param name="Name">存储提供的表名或集合标识。</param>

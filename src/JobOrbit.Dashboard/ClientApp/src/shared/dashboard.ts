@@ -10,9 +10,10 @@ import {
   watch,
   type InjectionKey,
 } from 'vue'
+import { mergeResources, type HostResourcePoint } from '../features/nodes/hostResources'
 import { useLiveUpdates, mergeRows, type DashboardChange } from './liveUpdates'
 import type { AnalysisFilter } from '../features/overview/analysis'
-import { api, connect } from './api'
+import { api, connect, directory } from './api'
 import { clock, errorMessage, jobState } from './display'
 import type { Job, Session, Snapshot } from './models'
 
@@ -97,6 +98,7 @@ function createDashboard() {
     withSessionRotation,
     serverMinute,
     executionLog,
+    hostResources,
     maintenanceProgress,
   } = useLiveUpdates()
   const change = shallowRef<DashboardChange>()
@@ -210,6 +212,7 @@ function createDashboard() {
       if (needsPageData) {
         const [permissions] = await Promise.all([api<Access>('access'), handshake])
         access.value = permissions
+        if (!permissions.global) hostResources.value = []
         // 首次直达时授权信息晚于地址解析，在受限页请求发出前回到可见页面。
         if (!pageAllowed(page.value, permissions)) {
           pendingNavigation ??= { next: 'overview', replace: true }
@@ -218,11 +221,18 @@ function createDashboard() {
         // 下面会完整读取页面，已到达的 ready 和业务变更不必再触发第二次加载。
         pending = []
         sync = false
-        const [s, j, h] = await Promise.all([
+        const monitor = permissions.global && (page.value === 'overview' || page.value === 'nodes')
+        const [s, j, h, resources] = await Promise.all([
           api<Snapshot>('snapshot'),
-          api<Job[]>('jobs'),
+          directory<Job>('jobs'),
           api<string[]>('handlers'),
+          monitor ? api<HostResourcePoint[]>('host-resources').catch(() => null) : null,
         ])
+        // 基线与增量可能交错到达。资源计数器不可用时，任务与节点管理仍可使用。
+        hostResources.value =
+          resources && connection.value !== 'revoked'
+            ? mergeResources(resources, hostResources.value)
+            : []
         snapshot.value = s
         jobs.value = j
         handlers.value = h
@@ -231,7 +241,7 @@ function createDashboard() {
         updated.value = clock(new Date())
       } else if (page.value === 'jobs' || page.value === 'groups') {
         // 任务列表直接绑定共享任务集合，其他表格由当前页按原筛选条件读取。
-        jobs.value = await api<Job[]>('jobs')
+        jobs.value = await directory<Job>('jobs')
         await loadPage()
       } else {
         await loadPage()
@@ -289,6 +299,7 @@ function createDashboard() {
   return {
     page,
     maintenancePolicy,
+    hostResources,
     maintenanceProgress,
     executionLog,
     change,

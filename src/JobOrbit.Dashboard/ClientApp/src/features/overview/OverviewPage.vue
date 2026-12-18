@@ -9,6 +9,7 @@ import UiButton from '../../shared/components/UiButton.vue'
 import PageHeading from '../../shared/components/PageHeading.vue'
 import UiTablePanel from '../../shared/components/UiTablePanel.vue'
 import ExecutionsTable from '../history/ExecutionsTable.vue'
+import HostResourceCards from '../nodes/HostResourceCards.vue'
 import MetricCards from './MetricCards.vue'
 import ExecutionTrend from './ExecutionTrend.vue'
 import ScheduleSummary from './ScheduleSummary.vue'
@@ -23,7 +24,7 @@ import { applyVolume, type ExecutionVolume } from './executionVolume'
 const analysis = shallowRef<AnalysisSummary>()
 const records = shallowRef<Execution[]>([])
 const volume = shallowRef<ExecutionVolume>()
-const { navigate, can, error, updated, busy, connection, serverMinute, page } = usePage(
+const { navigate, can, error, updated, busy, connection, serverMinute, page, access } = usePage(
   async () => {
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
     const data = await api<{
@@ -82,6 +83,7 @@ useDashboardChange(({ executions, analysis: next }) => {
       <ExecutionTrend :records="records" latency style="--entry-order: 6" />
       <ExecutionResults :records="records" style="--entry-order: 7" />
     </div>
+    <HostResourceCards v-if="page === 'overview' && access?.global" compact />
     <ExecutionVolumeChart :volume="volume" style="--entry-order: 8" />
     <ExecutionRankings :summary="analysis" />
     <SlowTasks v-if="analysis?.supported" :summary="analysis" style="--entry-order: 10" />

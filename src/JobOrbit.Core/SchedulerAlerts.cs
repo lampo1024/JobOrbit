@@ -199,6 +199,13 @@ public sealed class SchedulerAlerts(SchedulerOptions options, ILogger<SchedulerA
     /// <param name="stoppingToken">宿主停止令牌。</param><returns>通知服务的生命周期任务。</returns>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // 宿主直接释放容器时，通道等待的取消也属于正常关闭，不能上报为后台服务故障。
+        try { await DeliverAlertsAsync(stoppingToken); }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
+    }
+
+    private async Task DeliverAlertsAsync(CancellationToken stoppingToken)
+    {
         var channels = options.Channels.Where(c => c.Enabled).ToList();
         if (!string.IsNullOrEmpty(options.AlertWebhook)) channels.Add(new() { Name = "默认 Webhook", Address = options.AlertWebhook });
         using var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })

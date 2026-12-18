@@ -49,6 +49,10 @@ internal static class AdminSecurity
         var http = ctx.HttpContext;
         var path = (http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "";
         if (path.EndsWith("/groups") && http.Request.Method != "GET") return ("edit", "维护任务分组", false);
+        if (path.EndsWith("/outbox") || path.EndsWith("/outbox/receipts")) return ("admin", "查询投递回执", true);
+        if (path.EndsWith("/outbox/{id:guid}/retry")) return ("admin", "重新核对投递", true);
+        if (path.EndsWith("/host-resources")) return ("view", "查看宿主资源", true);
+        if (path.EndsWith("/scheduler-health")) return ("view", "查看调度健康", true);
         if (path.EndsWith("/nodes")) return ("view", "查看节点名册", true);
         if (path.EndsWith("/work-log"))
             return (SchedulerAccess.Current?.Allows("audit") == true ? "audit" : "admin", "查看启动工作日志", true);
@@ -98,6 +102,7 @@ internal static class AdminSecurity
             return plan.FromDate != null || plan.Range != null || plan.ToDate != null ? ("backfill", "补跑", false) : ("execute", "手动执行", false);
         }
         if (path.EndsWith("/batch-run")) return ctx.Arguments.OfType<BatchRun>().Single().ReplayFailures ? ("replay", "批量重试", false) : ("execute", "批量执行", false);
+        if (path.EndsWith("/delayed-plans/{id:guid}/change")) return ("execute", "变更预约", false);
         if (path.EndsWith("/cancel")) return ("execute", "取消执行", false);
         if (path.EndsWith("/review")) return ("execute", "死信处置", false);
         if (path.EndsWith("/preview-backfill")) return ("backfill", "补跑预览", false);
@@ -144,10 +149,18 @@ internal static class AdminSecurity
             return result;
         }
         catch (SchedulerAccessDeniedException) { error = "权限不足或授权已变更"; return Results.StatusCode(403); }
+        catch (SchedulerValidationException ex) when (ex.Code != null)
+        {
+            error = ex.Code;
+            if (ex.RetryAfterSeconds is { } seconds)
+                ctx.HttpContext.Response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return Results.Json(new { error = ex.Message, ex.Code, ex.RetryAfterSeconds },
+                statusCode: ex.Code == "unavailable" ? 503 : 429);
+        }
         catch (SchedulerValidationException ex) { error = "参数、版本或状态校验失败"; return Results.BadRequest(new { error = ex.Message }); }
         finally
         {
-            if (write && (id != null || error != null || !ctx.Arguments.Any(x => x is BatchRun or BatchStatusRequest)))
+            if (write && error != "unavailable" && (id != null || error != null || !ctx.Arguments.Any(x => x is BatchRun or BatchStatusRequest)))
                 await engine.AuditAsync(action, id, error == null, error);
         }
     }

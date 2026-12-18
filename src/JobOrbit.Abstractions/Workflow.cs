@@ -13,7 +13,11 @@ public sealed record WorkflowStep(string State, Guid? ExecutionId = null, string
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? Output = null);
 /// <summary>无定义引用时为流程模板，否则为实例。版本及节点推进与执行记录在同一事务内提交。</summary>
 public sealed record WorkflowRecord(Guid Id, long Version, Guid? DefinitionId, long DefinitionVersion, WorkflowDefinition Definition,
-    string Status, DateTimeOffset CreatedAtUtc, ImmutableDictionary<string, WorkflowStep> Steps, Guid? RetryOf = null);
+    string Status, DateTimeOffset CreatedAtUtc, ImmutableDictionary<string, WorkflowStep> Steps, Guid? RetryOf = null)
+{
+    /// <summary>历史实例可能缺少此字段，缺少时不推断完成时间，避免误删。</summary>
+    public DateTimeOffset? CompletedAtUtc { get; init; }
+}
 /// <summary>扩展存储按主键定位已结束实例，重投时可复用同一条记录。</summary>
 public interface IWorkflowStore
 {

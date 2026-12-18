@@ -27,7 +27,7 @@ public sealed partial class MySqlSchedulerStore
             DELETE FROM es_standby WHERE session_id=CONNECTION_ID() OR heartbeat_utc < UTC_TIMESTAMP(6) - INTERVAL 1 DAY
             """, Connection);
         await cleanup.ExecuteNonQueryAsync(ct);
-        if (HeartbeatSeconds > 0) await HeartbeatAsync(ct);
+        if (HeartbeatSeconds > 0) await PulseAsync(ct);
     }
 
     // 持有行锁直到事务提交，禁止在检查和写入之间切换所有权。
@@ -41,8 +41,7 @@ public sealed partial class MySqlSchedulerStore
             throw new InvalidOperationException("调度所有权已失效，拒绝写入。");
     }
 
-    /// <inheritdoc/>
-    public async Task HeartbeatAsync(CancellationToken ct)
+    private async Task PulseAsync(CancellationToken ct)
     {
         await using var tx = await Connection.BeginTransactionAsync(ct);
         await VerifyOwnerAsync(tx, ct);

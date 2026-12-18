@@ -3,7 +3,11 @@ using System.Diagnostics;
 namespace JobOrbit;
 
 /// <summary>HTTP 测试与正式执行共享的结果，不把业务响应原文带入日志。</summary>
-public sealed record HttpJobResult(int StatusCode, bool Success, long DurationMs, string Message, string? Preview = null, bool Retry = true);
+public sealed record HttpJobResult(int StatusCode, bool Success, long DurationMs, string Message, string? Preview = null, bool Retry = true)
+{
+    /// <summary>下游建议的最短等待时间，由调度计时队列执行，等待期间释放 Worker。</summary>
+    public TimeSpan? RetryAfter { get; init; }
+}
 
 /// <summary>
 /// 内置 HTTP 任务处理器。每次调度尝试只发起一次调用，超时、重试和取消均由工作线程管理。
@@ -31,7 +35,7 @@ public sealed class HttpJob(HttpJobOptions options, Microsoft.Extensions.Configu
         context.Journal.Log("正在发起 HTTP 请求");
         var result = await SendAsync(context, cancellationToken, capture: true);
         context.Journal.SetResultSummary($"HTTP {result.StatusCode} · {result.DurationMs} ms · {result.Message}");
-        if (!result.Success) throw new HttpAttemptException($"HTTP 请求返回状态码 {result.StatusCode}，{result.Message}", result.Retry, result.StatusCode);
+        if (!result.Success) throw new HttpAttemptException($"HTTP 请求返回状态码 {result.StatusCode}，{result.Message}", result.Retry, result.StatusCode, retryAfter: result.RetryAfter);
     }
 
     /// <summary>手动测试仅发送一次，不进入调度队列或自动重试。</summary>
@@ -76,10 +80,14 @@ public sealed class HttpJob(HttpJobOptions options, Microsoft.Extensions.Configu
             if (policy.SuccessStatus.HasValue && policy.SuccessStatus != status) { success = false; message = "状态码与期望不符"; }
             var retry = statusFailure ? (policy.RetryStatuses?.Contains(status) ?? true) : policy.RetryBusiness;
             if (capture && !save) message += " · 已关闭正文记录";
+            // HTTP 日期按响应的服务器时钟换算，秒数和日期都只允许延长本地退避。
+            var hint = response.Headers.RetryAfter;
+            var wait = hint?.Delta ?? (hint?.Date - (response.Headers.Date ?? DateTimeOffset.UtcNow));
             return new(status, success, watch.ElapsedMilliseconds, message,
-                !capture && save ? context.Journal.Snapshot().Result : null, retry);
+                !capture && save ? context.Journal.Snapshot().Result : null, retry)
+            { RetryAfter = !success && retry && wait > TimeSpan.Zero ? wait : null };
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadline.IsCancellationRequested)
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
         {
             throw new HttpAttemptException("HTTP 独立请求超时。", policy.RetryTimeout, timedOut: true);
         }

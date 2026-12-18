@@ -10,7 +10,18 @@ internal sealed class HistoryRetentionService(SchedulerEngine engine, ILogger<Hi
     /// <param name="stoppingToken">宿主停止令牌。</param><returns>直到停机才结束的维护任务。</returns>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        try { await engine.RunRetentionAsync(stoppingToken); }
+        try
+        {
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                try { await engine.RunRetentionAsync(stoppingToken); return; }
+                catch (SchedulerValidationException ex) when (ex.Code == "unavailable" && ex.RetryAfterSeconds is > 0)
+                {
+                    // 暂时断线时保留后台维护能力，永久故障仍由外层停止服务且不影响宿主。
+                    await Task.Delay(TimeSpan.FromSeconds(ex.RetryAfterSeconds.Value), stoppingToken);
+                }
+            }
+        }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
         catch (Exception ex)
         {

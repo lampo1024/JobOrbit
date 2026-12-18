@@ -29,7 +29,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: []; done: [row: MaintenanceRun] }>()
 const { busy, maintenanceProgress } = useDashboard()
 const category = shallowRef(props.choices[0])
-const days = ref(props.policy[category.value.key] || category.value.suggest)
+const days = ref(props.policy[category.value.key] || category.value.suggest || 90)
 const archive = ref(category.value.archive && props.policy.archive)
 const preview = shallowRef<MaintenancePreview>()
 const loading = ref(false)
@@ -50,7 +50,7 @@ watch(
 function choose(next: Category) {
   if (category.value.key === next.key || busy.value || props.state.running) return
   category.value = next
-  days.value = props.policy[next.key] || next.suggest
+  days.value = props.policy[next.key] || next.suggest || 90
   archive.value = next.archive && props.policy.archive
   void estimate()
 }

@@ -100,6 +100,10 @@ public sealed record ExecutionRecord(Guid Id, Guid JobId, Guid? TriggerId, long 
     DateTimeOffset? NextRetryAtUtc = null, bool CancelRequested = false,
     string? Error = null, ImmutableArray<AttemptRecord> Attempts = default)
 {
+    /// <summary>可供业务对账的引用，不从任务参数推断。</summary>
+    public BusinessReference? Business { get; init; }
+    /// <summary>改期与撤销凭据随预约保存，兼容旧快照。</summary>
+    public ImmutableList<ReservationReceipt> ReservationChanges { get; init; } = [];
     // 仅查询运行中的执行详情时附加实时报告；终态报告归入各次尝试。
     public AttemptReport? LiveReport { get; init; }
     public DateTimeOffset? EnqueuedAtUtc { get; init; }
@@ -162,4 +166,10 @@ public sealed record SchedulerSnapshot(int Jobs, int Triggers, int Pending, int 
     public IReadOnlyDictionary<Guid, int> RunningByJob { get; init; } = new Dictionary<Guid, int>();
 }
 
-public sealed class SchedulerValidationException(string message) : Exception(message);
+public sealed class SchedulerValidationException(string message) : Exception(message)
+{
+    /// <summary>容量或可用性拒绝的稳定原因码，供调用方识别暂时不可用。</summary>
+    public string? Code { get; init; }
+    /// <summary>建议最早重试间隔。为空表示需要先处理配置或人工核对。</summary>
+    public int? RetryAfterSeconds { get; init; }
+}

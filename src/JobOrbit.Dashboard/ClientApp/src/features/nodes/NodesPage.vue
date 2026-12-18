@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import UiMetricGrid from '../../shared/components/UiMetricGrid.vue'
-import UiMetricCard from '../../shared/components/UiMetricCard.vue'
+import HostResourceCards from './HostResourceCards.vue'
 import { computed, defineAsyncComponent, onDeactivated, ref, shallowRef } from 'vue'
 import { ShieldCheck, ScrollText } from '@lucide/vue'
 import { api } from '../../shared/api'
@@ -13,8 +12,12 @@ import UiTable from '../../shared/components/UiTable.vue'
 import UiSelect from '../../shared/components/UiSelect.vue'
 import UiButton from '../../shared/components/UiButton.vue'
 
+import SchedulerHealthStrip from './SchedulerHealthStrip.vue'
+import type { SchedulerHealth } from '../../shared/liveUpdates'
+
+const health = shallowRef<SchedulerHealth>()
 const WorkLogDrawer = defineAsyncComponent(() => import('./WorkLogDrawer.vue'))
-const { access, allows } = useDashboard()
+const { access, allows, page } = useDashboard()
 const showLog = ref(false)
 const canReadLog = computed(() => access.value?.global && (allows('audit') || allows('admin')))
 onDeactivated(() => (showLog.value = false))
@@ -43,9 +46,11 @@ const query = ref(''),
   state = ref('')
 const rows = shallowRef<SchedulerNode[]>([])
 usePage(async () => {
+  health.value = await api<SchedulerHealth>('scheduler-health')
   rows.value = await api<SchedulerNode[]>('nodes')
 })
-useDashboardChange(({ nodes }) => {
+useDashboardChange(({ nodes, schedulerHealth }) => {
+  if (schedulerHealth) health.value = schedulerHealth
   if (!nodes) return
   const map = new Map(rows.value.map((n) => [n.id, n]))
   for (const id of nodes.removed) map.delete(id)
@@ -59,20 +64,10 @@ const nodeHint = computed(() =>
     ? '内存模式仅显示当前进程。主备接管需要共享 MySQL 存储。'
     : '名册由服务端每 20 秒核对变动。备机 10 秒未续报标为超时，保留 24 小时。只有取得独占锁才能接管。',
 )
-const tiles = computed(() => [
-  {
-    label: local.value ? '本地节点' : '主节点',
-    value: owner.value?.name || '未检测到',
-  },
-  {
-    label: '等待接管',
-    value: rows.value.filter((n) => n.state === 'Waiting').length,
-  },
-  {
-    label: '超时或离线',
-    value: rows.value.filter((n) => ['Stale', 'Offline'].includes(n.state)).length,
-  },
-])
+const waiting = computed(() => rows.value.filter((n) => n.state === 'Waiting').length)
+const unavailable = computed(
+  () => rows.value.filter((n) => ['Stale', 'Offline'].includes(n.state)).length,
+)
 function choices(labels: Record<string, string>, all: string) {
   return [
     { value: '', label: all },
@@ -114,15 +109,24 @@ const columns = [
       </template>
     </PageHeading>
     <WorkLogDrawer v-if="canReadLog && showLog" @close="showLog = false" />
-    <UiMetricGrid aria-label="节点状态">
-      <UiMetricCard
-        v-for="(tile, i) in tiles"
-        :key="tile.label"
-        v-bind="tile"
-        :tone="i === 2 && tile.value ? 'red' : undefined"
-      />
-    </UiMetricGrid>
-    <UiTablePanel fill layout="facets" title="节点名册" :count="filtered.length" @reset="reset">
+    <HostResourceCards
+      v-if="page === 'nodes' && access?.global"
+      :node="{
+        name: owner?.name,
+        local,
+        waiting,
+        unavailable,
+      }"
+    />
+    <SchedulerHealthStrip v-if="health" :value="health" />
+    <UiTablePanel
+      fill
+      collapse-on-mobile
+      layout="facets"
+      title="节点名册"
+      :count="filtered.length"
+      @reset="reset"
+    >
       <template #filters>
         <UiListFilters
           v-model:query="query"

@@ -117,7 +117,10 @@ public sealed partial class ConfigurationAndDashboardTests
         var inventory = (await client.GetFromJsonAsync<MaintenanceInventory>(url + "/tables"))!;
         Assert.Contains(inventory.Tables, t => t.Name == "management" && t.Rows > 0);
         Assert.Contains(inventory.Tables, t => t.Name == "executions" && t.Rows == 0);
-        var command = new MaintenanceCommand(state.Version, state.Policy with { Alerts = 2 });
+        var command = new MaintenanceCommand(state.Version, state.Policy with
+        {
+            Alerts = 2, Audit = 45, OperationLogs = 90, SpaceSamples = 30, ArchiveCopies = 120
+        });
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsJsonAsync(url + "/policy", command)).StatusCode);
         var response = await client.PostAsJsonAsync(url + "/preview", new MaintenanceRequest(HistoryCategory.Alerts, 2));
         var preview = (await response.Content.ReadFromJsonAsync<MaintenancePreview>())!;
@@ -126,6 +129,7 @@ public sealed partial class ConfigurationAndDashboardTests
         Assert.Equal(HttpStatusCode.OK, (await client.PostAsync(path, null)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync(path, null)).StatusCode);
         var updated = (await client.GetFromJsonAsync<MaintenanceStatus>(url))!;
+        Assert.Equal(command.Policy, updated.Policy);
         var run = Assert.Single(updated.Runs);
         Assert.Equal("test-admin", run.Actor);
         Assert.Equal(1, Assert.Single(run.Items).Count);
@@ -214,6 +218,12 @@ public sealed partial class ConfigurationAndDashboardTests
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/ops/scheduler/api/settings", new SettingsCommand(0, Reset: true))).StatusCode);
         await app.Services.GetRequiredService<SchedulerEngine>().RegisterAsync(new("readonly", "noop", PayloadJson: "{\"password\":\"test\"}"));
         var row = Assert.Single((await client.GetFromJsonAsync<JobRecord[]>("/ops/scheduler/api/jobs"))!);
+        var page = await client.GetFromJsonAsync<System.Text.Json.JsonElement>("/ops/scheduler/api/jobs/directory");
+        Assert.Equal(row.Id, page.GetProperty("items")[0].GetProperty("id").GetGuid());
+        Assert.DoesNotContain("password", page.ToString());
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/ops/scheduler/api/triggers/directory")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync("/ops/scheduler/api/scheduler-health")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/ops/scheduler/api/outbox")).StatusCode);
         Assert.Null(row.Definition.PayloadJson);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync("/ops/scheduler/api/jobs/" + row.Id + "/configuration")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync("/ops/scheduler/api/jobs", new { definition = new { key = "test", handlerKey = "noop" } })).StatusCode);
@@ -242,8 +252,12 @@ public sealed partial class ConfigurationAndDashboardTests
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "jobs/batch-run", new BatchRun(Guid.NewGuid(), [b.Id]))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.DeleteAsync(root + "jobs/" + a.Id)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "audit")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "audit?operations=true")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "outbox")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "outbox/receipts?jobKey=noop")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "work-log")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "nodes")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "host-resources")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "maintenance")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "maintenance/tables")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "maintenance/preview", new MaintenanceRequest(HistoryCategory.Alerts, 1))).StatusCode);
@@ -284,6 +298,12 @@ public sealed partial class ConfigurationAndDashboardTests
         var config = await client.GetFromJsonAsync<JobRecord>(root + "jobs/" + a.Id + "/configuration");
         Assert.Equal(a.Definition.PayloadJson, config!.Definition.PayloadJson);
         Assert.NotEmpty((await client.GetFromJsonAsync<JsonElement[]>(root + "audit"))!);
+        Assert.Empty((await client.GetFromJsonAsync<JsonElement[]>(root + "audit?operations=true"))!);
+        await engine.PruneHistoryAsync(7, false, category: HistoryCategory.OperationLogs);
+        var operations = (await client.GetFromJsonAsync<JsonElement[]>(root + "audit?operations=true"))!;
+        Assert.Equal(2, operations.Length);
+        Assert.Equal("完成", operations[0].GetProperty("operation").GetProperty("stage").GetString());
+        Assert.Equal("operation_logs", operations[0].GetProperty("operation").GetProperty("tables")[0].GetProperty("source").GetString());
         var edited = await engine.UpdateJobCheckedAsync(a.Id, a.Definition with { Name = "new" }, a.Version);
         await Assert.ThrowsAsync<SchedulerValidationException>(() => engine.UpdateJobCheckedAsync(a.Id, a.Definition, a.Version));
         var rule = await engine.AddTriggerAsync(a.Id, TriggerDefinition.Rate(60));
@@ -363,6 +383,48 @@ public sealed partial class ConfigurationAndDashboardTests
         using var cmd = new MySqlCommand("SELECT MAX(version) FROM es_schema_history", c);
         Assert.Equal(MySqlSchemaManager.CurrentVersion, Convert.ToInt32(await cmd.ExecuteScalarAsync()));
     }
+    /// <summary>模拟业务库回执，只允许核对一次，验证管理端不会自动重投或泄露业务输入。</summary>
+    private sealed class ReviewSource : IOutboxDirectory
+    {
+        private readonly Guid _request = Guid.NewGuid();
+        private bool _waiting = true;
+        /// <inheritdoc/>
+        public string JobKey => "billing";
+        /// <inheritdoc/>
+        public Task<IReadOnlyList<DeliveryReceipt>> FindAsync(string? businessKey, CancellationToken ct = default)
+            => Task.FromResult<IReadOnlyList<DeliveryReceipt>>(_waiting
+                ? [new(_request, new("order", "SO1"), DateTimeOffset.UtcNow, null, "Review", 8, "reserved", null)] : []);
+        /// <inheritdoc/>
+        public Task<bool> RetryAsync(Guid id, CancellationToken ct = default)
+        {
+            if (!_waiting || id != _request) return Task.FromResult(false);
+            _waiting = false;
+            return Task.FromResult(true);
+        }
+    }
+
+    /// <summary>发件箱必须显式暴露，收到确认后只处理一次原投递。</summary>
+    /// <returns>验证会话、目标匹配和状态冲突。</returns>
+    [Fact]
+    public async Task ExposesOnlyOptedInOutboxAndProtectsRetry()
+    {
+        await using var app = await Start(false, configure: services => services.AddSingleton<IOutboxDirectory>(new ReviewSource()));
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "yes");
+        using var session = await client.GetAsync("/ops/scheduler/session");
+        var token = await session.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(token.GetProperty("supportsOutbox").GetBoolean());
+        client.DefaultRequestHeaders.Add(token.GetProperty("headerName").GetString()!, token.GetProperty("token").GetString()!);
+        client.DefaultRequestHeaders.Add("Cookie", session.Headers.GetValues("Set-Cookie").First().Split(';')[0]);
+        const string root = "/ops/scheduler/api/outbox";
+        Assert.Equal("billing", Assert.Single((await client.GetFromJsonAsync<string[]>(root))!));
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.GetAsync(root + "/receipts?jobKey=unknown")).StatusCode);
+        var row = Assert.Single((await client.GetFromJsonAsync<DeliveryReceipt[]>(root + "/receipts?jobKey=billing"))!);
+        var url = $"{root}/{row.RequestId}/retry?jobKey=billing";
+        Assert.Equal(HttpStatusCode.OK, (await client.PostAsync(url, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsync(url, null)).StatusCode);
+    }
+
     private static async Task<WebApplication> Start(bool readOnly, bool enabled = true, Action<IServiceCollection>? configure = null)
     {
         var b = WebApplication.CreateBuilder(); b.WebHost.UseTestServer();

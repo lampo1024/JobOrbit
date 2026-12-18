@@ -133,8 +133,8 @@ public sealed partial class SchedulerEngine
             {
                 if (await s.ResolveAsync(slot.Key) is { } id) { ids.Add(id); continue; }
                 if (s.SkipBusy(job, pending.Count)) throw new SchedulerValidationException("当前任务已有未完成的执行，请稍后重试。");
-                if (s.IsFull(pending.Count) && !s._limits.SkipOnOverflow)
-                    throw new SchedulerValidationException("队列已满，批次未提交。");
+                if (s.AdmissionIssue(job, pending.Count) is { } issue && (!s._limits.SkipOnOverflow || issue == "memory_keys"))
+                    throw s.Refused(issue);
                 var record = s.NewExecution(job, plan.Range?.TriggerId, slot.Key, slot.At, reserved: pending.Count);
                 if (plan.Range != null || plan.FromDate.HasValue)
                     record = record with { BatchId = plan.RequestId, BatchLimit = plan.BatchLimit, BatchSize = slots.Count };

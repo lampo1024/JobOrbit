@@ -15,7 +15,7 @@ public sealed partial class MySqlSchedulerStore : IExecutionHistoryStore, IExecu
         await c.OpenAsync(ct);
         using var cmd = new MySqlCommand("""
           SELECT TABLE_NAME,TABLE_ROWS,DATA_LENGTH,INDEX_LENGTH FROM information_schema.TABLES
-          WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('es_jobs','es_triggers','es_executions','es_retired_keys','es_management','es_archive','es_workflows','es_owner','es_console','es_standby')
+          WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN ('es_jobs','es_triggers','es_executions','es_retired_keys','es_management','es_operation_logs','es_archive','es_archive_clock','es_workflows','es_owner','es_console','es_standby','es_commit_receipt','es_event_receipts','es_key_expiry')
           ORDER BY DATA_LENGTH DESC
           """, c);
         var list = new List<StorageFootprint>();
@@ -207,7 +207,10 @@ public sealed partial class MySqlSchedulerStore : IExecutionHistoryStore, IExecu
     }
 
     /// <inheritdoc/>
-    public async Task<Guid?> ResolveAsync(string key, CancellationToken ct)
+    public Task<Guid?> ResolveAsync(string key, CancellationToken ct) =>
+        ReadOwnedAsync(() => ResolveKeyAsync(key, ct), ct);
+
+    private async Task<Guid?> ResolveKeyAsync(string key, CancellationToken ct)
     {
         using var cmd = new MySqlCommand("""
             SELECT id FROM es_executions WHERE fire_key=@key
@@ -221,8 +224,8 @@ public sealed partial class MySqlSchedulerStore : IExecutionHistoryStore, IExecu
     public Task<long> PruneAsync(DateTimeOffset before, int batch, CancellationToken ct) =>
         MaintainAsync(before, batch, HistoryCategory.All, false, ct);
 
-    /// <inheritdoc/>
-    public async Task<long> MaintainAsync(DateTimeOffset before, int batch, HistoryCategory category, bool archive, CancellationToken ct)
+    private async Task<long> MaintainCoreAsync(MySqlConnection db, long epoch, DateTimeOffset before,
+        int batch, HistoryCategory category, bool archive, CancellationToken ct)
     {
         // 执行完成时间由引擎以 UTC 写入。向下取整到秒，保留边界秒内的记录。
         var filter = """
@@ -238,23 +241,63 @@ public sealed partial class MySqlSchedulerStore : IExecutionHistoryStore, IExecu
             // 未解决死信仍需要现场日志排查，即使日志的独立保留期限更短也不能删除。
             HistoryCategory.Logs => " AND (document->'$.Status'<>6 OR document->>'$.Review.State'='resolved')" +
                 " AND JSON_EXTRACT(document,'$.Attempts[*].Report.Logs[*]') IS NOT NULL",
-            HistoryCategory.All or HistoryCategory.Audit or HistoryCategory.Alerts => "",
+            HistoryCategory.All => " AND (document->'$.Status'<>6 OR document->>'$.Review.State'='resolved')",
+            HistoryCategory.Audit or HistoryCategory.Alerts or HistoryCategory.ArchiveCopies or
+                HistoryCategory.EventReceipts or HistoryCategory.WorkflowRuns or HistoryCategory.OperationLogs or HistoryCategory.SpaceSamples => "",
             _ => throw new SchedulerValidationException("未知清理分类。")
         };
+        if (category == HistoryCategory.SpaceSamples) filter = "FROM es_management WHERE at_ticks<@ticks AND action_name='空间基线' AND protected_config IS NULL";
         if (category == HistoryCategory.Audit) filter = "FROM es_management WHERE at_ticks<@ticks AND protected_config IS NULL AND action_name NOT IN ('告警','告警确认','渠道开关','空间基线')";
         if (category == HistoryCategory.Alerts) filter = "FROM es_management WHERE at_ticks<@ticks AND action_name='告警' AND protected_config IS NULL";
-        await using var tx = await Connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
-        await VerifyOwnerAsync(tx, ct);
-        using var cmd = Connection.CreateCommand();
+        if (category == HistoryCategory.ArchiveCopies) filter = "FROM es_archive_clock WHERE archived_at<@cold";
+        if (category == HistoryCategory.OperationLogs) filter = "FROM es_operation_logs WHERE at_ticks<@ticks";
+        if (category == HistoryCategory.EventReceipts) filter = "FROM es_event_receipts WHERE settled_ticks<@ticks";
+        if (category == HistoryCategory.WorkflowRuns) filter = """
+            FROM es_workflows WHERE finished=1 AND created_ticks<@ticks AND document->>'$.Status'='Succeeded'
+            AND LEFT(document->>'$.CompletedAtUtc',19)<@before AND document->>'$.DefinitionId' IS NOT NULL
+            """;
+        await using var tx = await db.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
+        await ConfirmMaintenanceOwnerAsync(tx, epoch, false, ct);
+        using var cmd = db.CreateCommand();
+        cmd.Parameters.AddWithValue("@cold", before.UtcDateTime);
         cmd.Transaction = tx;
         cmd.Parameters.AddWithValue("@ticks", before.UtcTicks);
         cmd.Parameters.AddWithValue("@before", before.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture));
         if (batch == 0)
         {
             cmd.CommandText = "SELECT COUNT(*) " + filter;
-            return Convert.ToInt64(await cmd.ExecuteScalarAsync(ct));
+            var matches = Convert.ToInt64(await cmd.ExecuteScalarAsync(ct));
+            await ConfirmMaintenanceOwnerAsync(tx, epoch, false, ct);
+            return matches;
         }
         cmd.Parameters.AddWithValue("@batch", batch);
+        if (category == HistoryCategory.ArchiveCopies)
+        {
+            // 升级前的归档没有写入时间。仅在空闲维护时为一小页旧记录补时钟，从今天起完整保留。
+            var cursor = await IndexOlderArchivesAsync(cmd, batch, ct);
+            cmd.CommandText = """
+                DELETE a, c FROM es_archive a JOIN es_archive_clock c ON c.id=a.id
+                JOIN (SELECT id FROM es_archive_clock WHERE archived_at<@cold
+                      ORDER BY archived_at,id LIMIT @batch) due ON due.id=c.id
+                """;
+            var deleted = await cmd.ExecuteNonQueryAsync(ct);
+            if ((deleted & 1) != 0) throw new InvalidOperationException("归档副本和时间索引不一致。");
+            await ConfirmMaintenanceOwnerAsync(tx, epoch, true, ct);
+            _archiveCursor = cursor;
+            return deleted / 2;
+        }
+        if (category is HistoryCategory.EventReceipts or HistoryCategory.WorkflowRuns or HistoryCategory.OperationLogs)
+        {
+            cmd.CommandText = "DELETE " + filter + (category switch
+            {
+                HistoryCategory.EventReceipts => " ORDER BY settled_ticks,id LIMIT @batch",
+                HistoryCategory.OperationLogs => " ORDER BY at_ticks,sequence_id LIMIT @batch",
+                _ => " ORDER BY created_ticks,id LIMIT @batch"
+            });
+            var removed = await cmd.ExecuteNonQueryAsync(ct);
+            await ConfirmMaintenanceOwnerAsync(tx, epoch, true, ct);
+            return removed;
+        }
         if (category == HistoryCategory.Alerts)
         {
             // 先锁定本批告警，再用同一份参数化主键集合移除确认及消息。预估和实删都只统计消息。
@@ -270,14 +313,14 @@ public sealed partial class MySqlSchedulerStore : IExecutionHistoryStore, IExecu
             cmd.CommandText = "DELETE FROM es_management WHERE action_name='告警' AND protected_config IS NULL AND entry_id IN (" + keys + ")";
             var removed = await cmd.ExecuteNonQueryAsync(ct);
             if (removed != ids.Count) throw new InvalidOperationException("告警清理批次不一致。");
-            await tx.CommitAsync(ct);
+            await ConfirmMaintenanceOwnerAsync(tx, epoch, true, ct);
             return removed;
         }
-        if (category == HistoryCategory.Audit)
+        if (category is HistoryCategory.Audit or HistoryCategory.SpaceSamples)
         {
-            cmd.CommandText = "DELETE " + filter + " ORDER BY sequence_id LIMIT @batch";
+            cmd.CommandText = "DELETE " + filter + " ORDER BY at_ticks,sequence_id LIMIT @batch";
             var removed = await cmd.ExecuteNonQueryAsync(ct);
-            await tx.CommitAsync(ct);
+            await ConfirmMaintenanceOwnerAsync(tx, epoch, true, ct);
             return removed;
         }
         if (category == HistoryCategory.Logs)
@@ -292,12 +335,25 @@ public sealed partial class MySqlSchedulerStore : IExecutionHistoryStore, IExecu
                 var row = e with { Version = e.Version + 1, Attempts = [.. e.Attempts.Select(a => a.Report == null ? a : a with { Report = a.Report with { Logs = [] } })] };
                 await UpsertAsync("es_executions", row.Id, row.Version, row, tx, ct, ("is_terminal", 1));
             }
-            await tx.CommitAsync(ct);
+            await ConfirmMaintenanceOwnerAsync(tx, epoch, true, ct);
             return rows.Count;
         }
+        // 固定同一批主键，避免并发完成的任务进入后续语句。按索引只锁定满足条件的终态记录。
+        cmd.CommandText = "SELECT id " + filter + " ORDER BY created_ticks,id LIMIT @batch FOR UPDATE";
+        var selected = new List<string>(batch);
+        await using (var reader = await cmd.ExecuteReaderAsync(ct))
+            while (await reader.ReadAsync(ct)) selected.Add(reader.GetString(0));
+        cmd.Parameters.AddWithValue("@selected", JsonSerializer.Serialize(selected));
+        filter = """
+            FROM es_executions WHERE id IN
+                (SELECT id FROM JSON_TABLE(@selected,'$[*]' COLUMNS(id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin PATH '$')) AS chosen)
+            """;
         var archived = 0;
         if (archive)
         {
+            cmd.CommandText = "INSERT INTO es_archive_clock(id,archived_at) SELECT id,UTC_TIMESTAMP(6) " + filter;
+            if (await cmd.ExecuteNonQueryAsync(ct) != selected.Count)
+                throw new InvalidOperationException("归档时钟写入数量不一致。");
             cmd.CommandText = "INSERT INTO es_archive(id,document) SELECT id,document " + filter + " ORDER BY created_ticks,id LIMIT @batch";
             archived = await cmd.ExecuteNonQueryAsync(ct);
             // 归档与删除在同一事务，读取新写入的副本并校验反序列化和主键。
@@ -312,17 +368,32 @@ public sealed partial class MySqlSchedulerStore : IExecutionHistoryStore, IExecu
             }
             if (checkedCount != archived) throw new InvalidOperationException("归档数量不一致。");
         }
+        if (_retiredKeyDays > 0)
+        {
+            // 同事务保留有限期承诺，无期限的已有记录不参与回收。每批只扫描期限索引的头部。
+            cmd.CommandText = """
+                DELETE retired, expiry FROM es_retired_keys retired
+                JOIN es_key_expiry expiry ON retired.fire_key=expiry.fire_key
+                JOIN (SELECT fire_key FROM es_key_expiry WHERE expires_at<=UTC_TIMESTAMP(6)
+                      ORDER BY expires_at,fire_key LIMIT @batch) due ON due.fire_key=expiry.fire_key
+                """;
+            await cmd.ExecuteNonQueryAsync(ct);
+            cmd.CommandText = "INSERT INTO es_key_expiry(fire_key,expires_at) SELECT fire_key,DATE_ADD(UTC_TIMESTAMP(6),INTERVAL @days DAY) " +
+                filter + " ORDER BY created_ticks,id LIMIT @batch";
+            cmd.Parameters.AddWithValue("@days", _retiredKeyDays);
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
         cmd.CommandText = "INSERT INTO es_retired_keys(fire_key,execution_id) SELECT fire_key,id " +
             filter + " ORDER BY created_ticks,id LIMIT @batch";
         int saved = await cmd.ExecuteNonQueryAsync(ct);
-        if (archive && archived != saved) throw new InvalidOperationException("归档和去重键数量不一致。");
+        if (saved != selected.Count || archive && archived != saved) throw new InvalidOperationException("归档和去重键数量不一致。");
         if (saved > 0)
         {
-            // 独占连接内的同一事务，两个语句使用相同的全序和边界。
+            // 只删除刚才已经校验副本和持久化去重键的这一批记录。
             cmd.CommandText = "DELETE " + filter + " ORDER BY created_ticks,id LIMIT @batch";
             if (await cmd.ExecuteNonQueryAsync(ct) != saved) throw new InvalidOperationException("历史清理批次不一致。");
         }
-        await tx.CommitAsync(ct);
+        await ConfirmMaintenanceOwnerAsync(tx, epoch, true, ct);
         return saved;
     }
 }

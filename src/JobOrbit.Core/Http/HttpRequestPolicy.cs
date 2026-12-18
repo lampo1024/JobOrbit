@@ -64,8 +64,10 @@ internal sealed record HttpRequestPolicy(string? Credential, string? AuthType, i
 }
 
 /// <summary>明确区分不可重试的 HTTP 业务失败和默认可重试异常。</summary>
-internal sealed class HttpAttemptException(string message, bool retry, int? code = null, bool timedOut = false) : HttpRequestException(message)
+internal sealed class HttpAttemptException(string message, bool retry, int? code = null, bool timedOut = false,
+    TimeSpan? retryAfter = null) : HttpRequestException(message)
 {
+    public TimeSpan? RetryAfter { get; } = retryAfter;
     public int? ResponseCode { get; } = code;
     public bool TimedOut { get; } = timedOut;
     public bool Retry { get; } = retry;

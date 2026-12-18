@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import UiEmpty from '../../shared/components/UiEmpty.vue'
-import { computed, onDeactivated, ref, shallowRef } from 'vue'
+import { computed, defineAsyncComponent, onDeactivated, ref, shallowRef } from 'vue'
 import {
   Archive,
   ArrowLeft,
@@ -38,6 +38,7 @@ import {
   changes,
   daysText,
   tableCategories,
+  tieredPolicy,
   total,
   totalRows,
   validate,
@@ -54,10 +55,13 @@ const base = shallowRef<MaintenanceStatus>()
 const draft = ref<RetentionPolicy>()
 const inventory = shallowRef<MaintenanceInventory>()
 const manual = shallowRef<{ choices: Category[]; source?: MaintenanceTable }>()
+const AuditDrawer = defineAsyncComponent(() => import('../history/AuditDrawer.vue'))
+const showOperations = ref(false)
 const history = ref(false)
 const automatic = ref(false)
 onDeactivated(() => {
   automatic.value = false
+  showOperations.value = false
 })
 const review = shallowRef<{
   version: number
@@ -69,6 +73,7 @@ const {
   busy,
   confirmDiscard,
   can,
+  allows,
   navigate,
   maintenancePolicy: showPolicy,
   maintenanceProgress,
@@ -83,7 +88,11 @@ const {
   inventory.value = await api<MaintenanceInventory | undefined>('maintenance/tables')
 })
 const rows = computed(() =>
-  categories.filter((c) => c.key !== 'alerts' || state.value?.supportsAlerts),
+  categories.filter(
+    (c) =>
+      (c.key !== 'alerts' || state.value?.supportsAlerts) &&
+      (c.value < 8 || state.value?.supportsTiering),
+  ),
 )
 const running = computed(() =>
   maintenanceProgress.value ? maintenanceProgress.value.success == null : !!state.value?.running,
@@ -91,8 +100,21 @@ const running = computed(() =>
 const editable = computed(() => state.value?.configurable && can('admin') && can('delete'))
 const manualAllowed = computed(() => state.value?.classified && can('delete'))
 // 保留分类对象本身，手动清理需要用它匹配底层的数据表。
-const policyRows = computed(() => rows.value.map((category) => ({ id: category.key, category })))
+const policyRows = computed(() => {
+  const items = rows.value.map((category) => ({
+    id: category.key,
+    category,
+    source: inventory.value?.tables.find((t) =>
+      tableCategories(t.name, rows.value).includes(category),
+    )?.name,
+  }))
+  // 同一张表的分类放在一起，便于同时核对审计、告警与采样的不同保留期。
+  return items.sort((a, b) => (a.source ?? '').localeCompare(b.source ?? ''))
+})
 const policyColumns = computed(() => [
+  ...(inventory.value
+    ? [{ key: 'source', label: state.value?.inMemory ? '集合名称' : '数据表', width: 194 }]
+    : []),
   { key: 'category', label: '数据分类', minWidth: 260 },
   { key: 'days', label: '保留天数 · 0 停用', width: 190 },
   ...(manualAllowed.value ? [{ key: 'actions', label: '操作', width: 90 }] : []),
@@ -153,7 +175,8 @@ function openCleanup(choices: Category[], source?: MaintenanceTable) {
   }
 }
 function completed(row: MaintenanceRun) {
-  if (state.value) state.value = { ...state.value, runs: [row, ...state.value.runs].slice(0, 10) }
+  if (state.value && !state.value.runs.some((x) => x.runId && x.runId === row.runId))
+    state.value = { ...state.value, runs: [row, ...state.value.runs].slice(0, 10) }
 }
 </script>
 <template>
@@ -162,6 +185,14 @@ function completed(row: MaintenanceRun) {
       <template #status>
         <span v-if="state" class="es-tag">{{ state.inMemory ? '内存模式' : '持久化存储' }}</span>
       </template>
+      <UiButton
+        v-if="allows('audit')"
+        label="操作日志"
+        :icon="Archive"
+        @click="showOperations = true"
+      >
+        <span class="optional">操作日志</span>
+      </UiButton>
       <UiButton label="清理记录" :icon="History" @click="history = true">
         <span class="optional">清理记录</span>
       </UiButton>
@@ -189,6 +220,7 @@ function completed(row: MaintenanceRun) {
         保存策略{{ dirty ? ' (' + dirty + ')' : '' }}
       </UiButton>
     </PageHeading>
+    <AuditDrawer v-if="showOperations" operations-only @close="showOperations = false" />
     <template v-if="state && draft">
       <UiMetricGrid aria-label="维护概况">
         <UiMetricCard
@@ -198,11 +230,11 @@ function completed(row: MaintenanceRun) {
         />
         <UiMetricCard
           label="自动清理"
-          :value="state.policy.enabled ? '已开启' : '已关闭'"
+          :value="state.deferredReason ? '等待空闲' : state.policy.enabled ? '已开启' : '已关闭'"
           :tone="state.policy.enabled ? 'green' : 'muted'"
         />
         <UiMetricCard
-          label="下次清理"
+          label="下次维护检查"
           :value="state.nextAtUtc ? dateTime(state.nextAtUtc) : state.running ? '清理中' : '未安排'"
         />
         <UiMetricCard
@@ -215,11 +247,16 @@ function completed(row: MaintenanceRun) {
         其他管理员已更新策略，未保存的内容已保留。
         <UiButton @click="discardDraft">放弃草稿并载入</UiButton>
       </div>
+      <div v-if="state.deferredReason" class="note" role="status">
+        {{ state.deferredReason }}。本轮已让位，下一次检查会重新判断。
+      </div>
       <CleanupProgress v-if="maintenanceProgress" :progress="maintenanceProgress" />
       <MaintenanceTables
         v-if="inventory && !showPolicy"
         :inventory="inventory"
         :categories="rows"
+        :policy="state.policy"
+        @operations="showOperations = true"
         :in-memory="state.inMemory"
         :manual-allowed="!!manualAllowed"
         :running="running"
@@ -233,7 +270,7 @@ function completed(row: MaintenanceRun) {
               variant="text"
               :icon="WandSparkles"
               label="填入建议值"
-              :disabled="busy || rows.every((c) => draft?.[c.key])"
+              :disabled="busy || rows.every((c) => !c.suggest || draft?.[c.key])"
               @click="suggest"
             >
               <span class="optional">填入建议值</span>
@@ -254,7 +291,15 @@ function completed(row: MaintenanceRun) {
               <span class="optional">自动清理设置</span>
             </UiButton>
           </template>
-          <UiTable paginate :columns="policyColumns" :rows="policyRows" :min-width="550">
+          <UiTable
+            paginate
+            :columns="policyColumns"
+            :rows="policyRows"
+            :min-width="inventory ? 750 : 550"
+          >
+            <template #source="{ row }">
+              <code>{{ row.source || '—' }}</code>
+            </template>
             <template #category="{ row }">
               <div class="identity" :class="{ changed: draft![row.id] !== base?.policy[row.id] }">
                 <span class="badge" :class="row.id">
@@ -332,11 +377,31 @@ function completed(row: MaintenanceRun) {
                     :disabled="!editable || busy"
                   />
                 </div>
-                <small>归档副本保留在当前数据库。告警、日志与审计单独清理时不归档。</small>
+                <small>
+                  执行明细移入同库冷表。冷数据保留期从实际归档时间开始计算，填 0 则永久保留。
+                </small>
+                <UiButton
+                  v-if="state.supportsTiering"
+                  :disabled="busy"
+                  @click="draft = tieredPolicy(draft!)"
+                >
+                  填入冷热分层方案
+                </UiButton>
+                <small v-if="state.supportsTiering">
+                  仅填入草稿，保留已有正数。默认成功、取消和跳过保留 7 天，失败及已解决死信保留 30
+                  天，归档副本和操作日志各保留 90 天。保存确认后生效。
+                </small>
+                <small>
+                  实时执行日志按系统参数中的条数保留。启动工作日志每次最多 512
+                  条，启用本地文件时保留最近 10 次启动。两者均不占用数据库表。
+                </small>
                 <div class="info">
                   <Clock3 :size="16" />
                   <span>
-                    启用或修改已启用的策略后，首次清理将在 1 分钟后执行。之后按设定间隔重复。
+                    启用后 1 分钟开始检查。空闲
+                    {{ state.idleSeconds ?? 5 }} 秒后才能维护，任务即将到期时暂停。{{
+                      state.window ? '低峰窗口 ' + state.window : ''
+                    }}
                   </span>
                 </div>
                 <div class="note" role="alert" v-if="problem">{{ problem }}</div>
@@ -361,7 +426,16 @@ function completed(row: MaintenanceRun) {
               <template v-if="latest">
                 <p>
                   {{ latest.automatic ? '自动清理' : '手动清理' }} ·
-                  {{ latest.success ? '已完成' : '已中断' }} · {{ total(latest) }} 条
+                  {{
+                    latest.paused
+                      ? '已让位'
+                      : latest.hasMore
+                        ? '分批继续'
+                        : latest.success
+                          ? '已完成'
+                          : '已中断'
+                  }}
+                  · {{ total(latest) }} 条
                 </p>
                 <small>{{ dateTime(latest.finishedAtUtc) }} · {{ latest.actor }}</small>
               </template>
@@ -394,13 +468,19 @@ function completed(row: MaintenanceRun) {
             <b>{{ change.before }} → {{ change.after }}</b>
           </div>
           <p v-if="review.to.enabled" class="note">
-            1 分钟后开始清理，随后每
-            {{ review.to.intervalHours }} 小时运行一次。以下数据超过保留期限将被移除，无法直接撤销。
+            约 1 分钟后首次检查，调度空闲时执行，之后每
+            {{ review.to.intervalHours }} 小时检查一次。以下数据超过保留期限将被移除，无法直接撤销。
           </p>
           <div v-if="review.to.enabled" class="summary">
             <small v-for="c in activeRules(review.to)" :key="c.key">
               {{ c.label }} · {{ review.to[c.key] }} 天 ·
-              {{ c.archive && review.to.archive ? '先归档' : '直接清理' }}
+              {{
+                c.archive && review.to.archive
+                  ? '移入冷表'
+                  : c.key === 'archiveCopies'
+                    ? '从归档日起到期删除'
+                    : '直接清理'
+              }}
             </small>
           </div>
           <p class="info" v-else>保存后自动清理将关闭，保留天数仍可用于手动清理。</p>
@@ -412,9 +492,15 @@ function completed(row: MaintenanceRun) {
         <div v-for="(run, index) in state.runs" :key="index" class="record">
           <div class="line">
             <b>{{ run.automatic ? '自动清理' : '手动清理' }} · {{ total(run) }} 条</b>
-            <span class="es-tag">{{ run.success ? '已完成' : '已中断' }}</span>
+            <span class="es-tag">
+              {{
+                run.paused ? '已让位' : run.hasMore ? '分批继续' : run.success ? '已完成' : '已中断'
+              }}
+            </span>
           </div>
-          <small>{{ dateTime(run.finishedAtUtc) }} · {{ run.actor }}</small>
+          <small>
+            {{ dateTime(run.startedAtUtc) }} 至 {{ dateTime(run.finishedAtUtc) }} · {{ run.actor }}
+          </small>
           <div v-for="item in run.items" :key="item.category" class="line">
             <div>
               {{ categoryName(item.category) }} · {{ item.days }} 天{{

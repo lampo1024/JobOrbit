@@ -3,14 +3,19 @@ namespace JobOrbit;
 public sealed partial class SchedulerEngine
 {
     // 每个未结束实例占一个名额，运行时保留重试名额，避免重试重新入队撑破上限。
-    private bool IsFull(int reserved = 0) => _limits.PendingLimit > 0 && _active.Count + reserved >= _limits.PendingLimit;
+    private bool IsFull(JobRecord job, int reserved = 0) => AdmissionIssue(job, reserved) != null;
     private readonly Dictionary<Guid, int> _failureStreaks = new();
 
     private ExecutionRecord NewExecution(JobRecord job, Guid? triggerId, string key, DateTimeOffset at,
         bool skip = false, string? reason = null, int reserved = 0)
     {
         // 时间与依赖事件必须推进游标，容量不足时记录跳过原因，避免在主循环空转。
-        if (!skip && IsFull(reserved)) { skip = true; reason = "队列容量不足，已跳过"; }
+        if (!skip && AdmissionIssue(job, reserved) is { } problem)
+        {
+            CountRejection(problem);
+            skip = true;
+            reason = "队列容量不足，已跳过";
+        }
         var id = Guid.NewGuid();
         var snapshot = _httpPayload?.Protect(id, job.Definition) ?? job.Definition;
         var created = Now;
@@ -60,6 +65,12 @@ public sealed partial class SchedulerEngine
         foreach (var at in occurrences)
         {
             if (accepted >= capacity) break;
+            if (KeyLimitHit(executions.Count))
+            {
+                // 下一轮保留首个未消费的计划点，预算释放后再按错过策略继续。
+                next = at;
+                break;
+            }
             var skip = policy == MisfirePolicy.Skip || SkipBusy(job, accepted);
             var e = NewExecution(job, t.Id, $"time:{t.Id:N}:{t.Generation}:{at.UtcTicks}", at, skip,
                 policy == MisfirePolicy.Skip ? "Misfire skipped (one summary record)" : skip ? "Job already has unfinished execution" : null, accepted);
@@ -80,7 +91,7 @@ public sealed partial class SchedulerEngine
             Fired = t.Fired + accepted,
             NextAtUtc = next,
             WaitingExecutionId = waitingId,
-            PreviousAtUtc = occurrences[^1]
+            PreviousAtUtc = executions[^1].ScheduledAtUtc
         };
         // 单事务：唯一触发键、执行实例、下一次触发时间。崩溃时不会只推进时间而丢失本次执行。
         await CommitAsync(new(Triggers: [updated], Executions: executions));
@@ -98,8 +109,8 @@ public sealed partial class SchedulerEngine
     {
         // 手动/事件重投以调用方提供的 ID 去重；时间触发由版本 + 唯一 FireKey 保证。
         if (await ResolveAsync(fireKey) is { } existing) return existing;
-        if (IsFull() && !_limits.SkipOnOverflow && triggerId == null)
-            throw new SchedulerValidationException("队列容量不足。");
+        if (AdmissionIssue(job) is { } issue && (issue == "memory_keys" || !_limits.SkipOnOverflow && triggerId == null))
+            throw Refused(issue);
         var skip = SkipBusy(job);
         var execution = NewExecution(job, triggerId, fireKey, at, skip, skip ? "Job already has unfinished execution" : null);
         var origin = triggerId is { } tid ? _triggers[tid] : null;
@@ -156,18 +167,29 @@ public sealed partial class SchedulerEngine
         var advanced = new List<TriggerRecord>();
         if (next != null) advanced.Add(next);
         var acceptedByJob = new Dictionary<Guid, int>();
+        var acceptedDependencies = 0;
         // 成功依赖触发与父执行完成同事务提交，避免父成功后、子任务入队前宕机丢失。
         if (e.Status == ExecutionStatus.Succeeded)
         {
-            foreach (var target in _triggers.Values.Where(t => t.Definition.Kind == TriggerKind.AfterSuccess &&
-                         t.Definition.EventKey == e.Snapshot.Key && Eligible(t) && CanFire(t, finishedAt)))
+            foreach (var target in MatchingRules(TriggerKind.AfterSuccess, e.Snapshot.Key, finishedAt))
             {
+                if (KeyLimitHit(executions.Count - 1))
+                {
+                    // 成功依赖与父执行同事务。不能为了记录跳过而突破预算，也不能重跑已完成的父任务。
+                    CountRejection("memory_keys");
+                    _alerts.Notify(_jobs[e.JobId], e.Id, "去重键预算已满，部分成功依赖未入队，请核对补跑", 1, Now);
+                    break;
+                }
                 var job = _jobs[target.JobId];
                 var skip = SkipBusy(job, acceptedByJob.GetValueOrDefault(job.Id));
                 executions.Add(NewExecution(job, target.Id, $"dependency:{target.Id:N}:{e.Id:N}", finishedAt,
-                    skip, skip ? "Job already has unfinished execution" : null, executions.Count - 2));
+                    skip, skip ? "Job already has unfinished execution" : null, acceptedDependencies - 1));
                 if (!executions[^1].IsTerminal && target.Definition.MaxFires > 0) advanced.Add(CountFire(target, 1));
-                if (!executions[^1].IsTerminal) ChangeCount(acceptedByJob, job.Id, 1);
+                if (!executions[^1].IsTerminal)
+                {
+                    acceptedDependencies++;
+                    ChangeCount(acceptedByJob, job.Id, 1);
+                }
             }
         }
         JobRecord? pause = null;

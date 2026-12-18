@@ -11,7 +11,8 @@ namespace JobOrbit.AdminApi;
 /// 管理面板的单向事件流。复用 AdminSecurity 的授权范围和查询接口的字段裁剪。
 /// 每次重连都重新订阅，浏览器收到 ready 后按当前页面和筛选条件补读。
 /// </summary>
-internal sealed class SchedulerChangeStream(SchedulerEngine engine, SchedulerAccess access, bool readOnly) : IResult
+internal sealed class SchedulerChangeStream(SchedulerEngine engine, SchedulerAccess access, bool readOnly,
+    HostResourceMonitor resources) : IResult
 {
     // 游标跟随单条 SSE 连接，避免列表合并、网络重连或切页时丢失快速任务的中间阶段。
     private long _logCursor = -1;
@@ -43,7 +44,10 @@ internal sealed class SchedulerChangeStream(SchedulerEngine engine, SchedulerAcc
             WriteIndented = false
         };
         using var subscription = engine.Changes.Subscribe(access);
-        using var heartbeat = new PeriodicTimer(TimeSpan.FromSeconds(20));
+        // 与保活共用一个计时器。资源帧不进入业务变更队列，名册核对和概览计算仍按 20 秒节奏。
+        var interval = access.Global ? HostResourceMonitor.IntervalSeconds : 20;
+        var elapsed = 0;
+        using var heartbeat = new PeriodicTimer(TimeSpan.FromSeconds(interval));
         var clock = httpContext.RequestServices.GetRequiredService<TimeProvider>();
         var minute = clock.GetUtcNow().ToUnixTimeSeconds() / 60;
         try
@@ -68,16 +72,35 @@ internal sealed class SchedulerChangeStream(SchedulerEngine engine, SchedulerAcc
             var pending = subscription.ReadAsync(ct);
             while (!ct.IsCancellationRequested)
             {
-                var idle = await Task.WhenAny(pending, tick) == tick;
+                var idle = await Task.WhenAny(tick, pending) == tick;
                 if (idle)
                 {
                     if (!await tick) break;
+                    tick = heartbeat.WaitForNextTickAsync(ct).AsTask();
+                    if (access.Global && subscription.HostResources)
+                    {
+                        if (!await AdminSecurity.IsCurrentAsync(httpContext, access, readOnly))
+                        {
+                            await WriteAsync(response, "event: revoked\ndata: {}\n\n", ct);
+                            return;
+                        }
+                        var frame = JsonSerializer.Serialize(resources.Read(), json);
+                        if (!await AdminSecurity.IsCurrentAsync(httpContext, access, readOnly))
+                        {
+                            await WriteAsync(response, "event: revoked\ndata: {}\n\n", ct);
+                            return;
+                        }
+                        if (subscription.HostResources)
+                            await WriteAsync(response, $"event: host-resource\ndata: {frame}\n\n", ct);
+                    }
+                    elapsed += interval;
+                    if (elapsed < 20) continue;
+                    elapsed = 0;
                     // 空闲期间依托现有心跳推进空时间段，不触发历史查询或数据刷新。
                     var current = clock.GetUtcNow().ToUnixTimeSeconds() / 60;
                     await WriteAsync(response, current == minute ? ": keep-alive\n\n"
                         : $"event: minute\ndata: {current * 60000}\n\n", ct);
                     minute = current;
-                    tick = heartbeat.WaitForNextTickAsync(ct).AsTask();
                     if (httpContext.Features.Get<ISchedulerAccessProvider>() == null &&
                         subscription.Analysis == null && subscription.Page?.IsBacklog != true &&
                         Volatile.Read(ref subscription.Nodes) == null) continue;
@@ -178,6 +201,7 @@ internal sealed class SchedulerChangeStream(SchedulerEngine engine, SchedulerAcc
             ? await engine.GetSnapshotAsync(ct) : null;
         return new
         {
+            schedulerHealth = access.Global && (snapshot != null || batch.HealthChanged) ? engine.ReadHealth() : null,
             snapshot, analysis, batch.Groups, batch.Settings, batch.Operations, batch.Maintenance, nodes, plans,
             delayedCounts = snapshot == null ? null : batch.Executions.Values
                 .Where(e => e.Before == ExecutionStatus.Delayed || e.Row.Status == ExecutionStatus.Delayed)

@@ -59,7 +59,14 @@ const target = computed(() =>
 const origins = session.value?.httpJobOrigins ?? []
 // 两种预约草稿隔离。已有任务的临时请求头、参数不能被带到直接预约中发送。
 const httpName = ref('')
-const requestDraft = ref({ ...createHttpDraft(origins), saveResponse: false })
+const requestDraft = ref({
+  ...createHttpDraft(origins),
+  saveResponse: false,
+  retryStatuses: '408,429,500,502,503,504',
+  retryBusiness: false,
+})
+const autoRetry = ref(false)
+const retry = ref({ maxAttempts: 3, initialDelaySeconds: 5, maxDelaySeconds: 300 })
 const http = computed(() => target.value?.handlerKey === 'http' && origins.length > 0)
 function initialDraft() {
   const saved = http.value ? target.value?.payloadJson : null
@@ -141,7 +148,7 @@ async function submit() {
   )
     throw new Error('请选择连续 1 至 31 天的业务日期')
   const payloadJson = directHttp.value
-    ? httpPayload(requestDraft.value, origins)
+    ? httpPayload(requestDraft.value, origins, autoRetry.value ? retry.value : undefined)
     : override.value
       ? http.value
         ? httpPayload(draft.value, origins)
@@ -293,13 +300,45 @@ async function submit() {
           v-model="requestDraft"
           :origins="origins"
           job-key="joborbit.http.delayed"
-          single-attempt
+          :single-attempt="!autoRetry"
         />
+        <UiCheck v-model="autoRetry" label="失败后自动重试">失败后自动重试</UiCheck>
+        <template v-if="autoRetry">
+          <div class="retry-policy">
+            <UiField label="总尝试次数">
+              <UiNumber v-model="retry.maxAttempts" label="总尝试次数" :min="2" :max="100" />
+            </UiField>
+            <UiField label="初始延迟（秒）">
+              <UiNumber
+                v-model="retry.initialDelaySeconds"
+                label="初始延迟"
+                :min="1"
+                :max="86400"
+              />
+            </UiField>
+            <UiField label="最大延迟（秒）">
+              <UiNumber
+                v-model="retry.maxDelaySeconds"
+                label="最大延迟"
+                :min="retry.initialDelaySeconds"
+                :max="86400"
+              />
+            </UiField>
+          </div>
+          <p>按指数退避重试。可在高级配置中调整状态码、超时和网络异常等重试条件。</p>
+          <p v-if="!['GET', 'HEAD'].includes(requestDraft.method)" role="alert">
+            请确认接收方能按执行 ID 去重，避免重复写入。
+          </p>
+        </template>
         <div class="delay-note" aria-live="polite">
           <Clock3 :size="17" aria-hidden="true" />
           <div>
-            <strong>{{ delayText(delaySeconds) }}后发送一次 {{ requestDraft.method }} 请求</strong>
-            <p>到期前可取消，失败后不自动重试。请求结果可在「执行历史」查看。</p>
+            <strong>{{ delayText(delaySeconds) }}后发送 {{ requestDraft.method }} 请求</strong>
+            <p>
+              {{
+                autoRetry ? '含首次最多尝试 ' + retry.maxAttempts + ' 次' : '仅尝试一次'
+              }}。每次结果可在「执行历史」查看。
+            </p>
           </div>
         </div>
       </template>
@@ -361,6 +400,11 @@ async function submit() {
   </UiDialog>
 </template>
 <style scoped>
+.retry-policy {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 12px;
+}
 .plan {
   display: grid;
   gap: 14px;

@@ -4,6 +4,8 @@ namespace JobOrbit;
 public sealed partial class MemorySchedulerStore : IExecutionHistoryStore, IExecutionAnalysisStore, IExecutionVolumeStore, IJobStatisticsStore, IAlertMaintenance
 {
     private readonly Dictionary<Guid, ExecutionRecord> _archive = new();
+    // 使用实际迁入时间。补清多年前的历史时，仍应保留完整的冷数据查询窗口。
+    private readonly SortedSet<(long Archived, Guid Id)> _archiveClock = [];
     /// <inheritdoc/>
     public Task<StorageFootprint[]> SpaceAsync(CancellationToken ct) => Task.FromResult(Array.Empty<StorageFootprint>());
     /// <inheritdoc/>
@@ -94,6 +96,42 @@ public sealed partial class MemorySchedulerStore : IExecutionHistoryStore, IExec
         ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
+            if (category == HistoryCategory.ArchiveCopies)
+            {
+                var expired = _archiveClock.TakeWhile(x => x.Archived < before.UtcTicks);
+                if (batch == 0) return Task.FromResult(expired.LongCount());
+                var targets = expired.Take(batch).ToArray();
+                foreach (var item in targets)
+                {
+                    _archive.Remove(item.Id);
+                    _archiveClock.Remove(item);
+                }
+                return Task.FromResult((long)targets.Length);
+            }
+            if (category == HistoryCategory.EventReceipts)
+            {
+                var settled = _events.Values.Where(x => x.SettledAtUtc < before);
+                if (batch == 0) return Task.FromResult(settled.LongCount());
+                var targets = settled.Take(batch).Select(x => x.Receipt.Id).ToArray();
+                foreach (var id in targets) _events.Remove(id);
+                return Task.FromResult((long)targets.Length);
+            }
+            if (category == HistoryCategory.OperationLogs)
+            {
+                var expired = _operations.Where(x => x.AtUtc < before);
+                if (batch == 0) return Task.FromResult(expired.LongCount());
+                var operationIds = expired.Take(batch).Select(x => x.Id).ToHashSet();
+                return Task.FromResult((long)_operations.RemoveAll(x => operationIds.Contains(x.Id)));
+            }
+            if (category == HistoryCategory.WorkflowRuns)
+            {
+                var finished = _workflows.Values.Where(x => x.Status == "Succeeded" && x.DefinitionId != null &&
+                    x.CompletedAtUtc < before);
+                if (batch == 0) return Task.FromResult(finished.LongCount());
+                var targets = finished.Take(batch).Select(x => x.Id).ToArray();
+                foreach (var id in targets) _workflows.Remove(id);
+                return Task.FromResult((long)targets.Length);
+            }
             if (category == HistoryCategory.Alerts)
             {
                 // 一条告警可能被多人确认。按告警计数，避免确认行单独留下或重复计入预估。
@@ -104,16 +142,18 @@ public sealed partial class MemorySchedulerStore : IExecutionHistoryStore, IExec
                     e.Action == "告警确认" && e.Target is { } target && idsToRemove.Contains(target) && e.ProtectedConfig == null);
                 return Task.FromResult((long)idsToRemove.Count);
             }
-            if (category == HistoryCategory.Audit)
+            if (category is HistoryCategory.Audit or HistoryCategory.SpaceSamples)
             {
-                var old = _entries.Where(e => e.AtUtc < before && e.ProtectedConfig == null && e.Action is not ("告警" or "告警确认" or "渠道开关" or "空间基线"));
+                var old = _entries.Where(e => e.AtUtc < before && e.ProtectedConfig == null &&
+                    (category == HistoryCategory.SpaceSamples ? e.Action == "空间基线" :
+                    e.Action is not ("告警" or "告警确认" or "渠道开关" or "空间基线")));
                 if (batch == 0) return Task.FromResult(old.LongCount());
                 var remove = old.Take(batch).ToHashSet();
                 return Task.FromResult((long)_entries.RemoveAll(remove.Contains));
             }
             var rows = _executions.Values.Where(e => e.IsTerminal && e.CompletedAtUtc < before && (category switch
             {
-                HistoryCategory.All => true,
+                HistoryCategory.All => e.Status != ExecutionStatus.DeadLetter || e.Review?.State == "resolved",
                 HistoryCategory.Success => e.Status == ExecutionStatus.Succeeded,
                 HistoryCategory.Failure => e.Status == ExecutionStatus.Failed,
                 HistoryCategory.DeadLetter => e.Status == ExecutionStatus.DeadLetter && e.Review?.State == "resolved",
@@ -124,6 +164,14 @@ public sealed partial class MemorySchedulerStore : IExecutionHistoryStore, IExec
             }));
             if (batch == 0) return Task.FromResult(rows.LongCount());
             var ids = rows.Take(batch).Select(e => e.Id).ToArray();
+            if (RetiredKeyDays > 0 && category != HistoryCategory.Logs)
+            {
+                // 只释放此实例在显式配置下退休的键，既存永久键和活动执行不受影响。
+                var now = Clock.GetUtcNow().UtcTicks;
+                for (var i = 0; i < batch && _keyExpirations.TryPeek(out _, out var expiry) && expiry <= now; i++)
+                    _fireKeys.Remove(_keyExpirations.Dequeue());
+                _keyCount = _fireKeys.Count;
+            }
             // 去重索引独立保留，仅移除体积较大的执行快照。
             foreach (var id in ids)
             {
@@ -132,8 +180,13 @@ public sealed partial class MemorySchedulerStore : IExecutionHistoryStore, IExec
                     _executions[id] = row with { Version = row.Version + 1, Attempts = [.. row.Attempts.Select(a => a.Report == null ? a : a with { Report = a.Report with { Logs = [] } })] };
                 else
                 {
-                    if (archive) _archive[id] = row;
+                    if (archive)
+                    {
+                        _archive[id] = row;
+                        _archiveClock.Add((Clock.GetUtcNow().UtcTicks, id));
+                    }
                     _executions.Remove(id);
+                    if (RetiredKeyDays > 0) _keyExpirations.Enqueue(row.FireKey, Clock.GetUtcNow().AddDays(RetiredKeyDays).UtcTicks);
                 }
             }
             return Task.FromResult((long)ids.Length);

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, type Component } from 'vue'
+import { computed, shallowRef, watch, type Component } from 'vue'
 import {
   Archive,
   BellRing,
@@ -25,6 +25,8 @@ import UiTablePanel from '../../shared/components/UiTablePanel.vue'
 import UiTable from '../../shared/components/UiTable.vue'
 import {
   tableCategories,
+  retentionSummary,
+  type RetentionPolicy,
   tableKey,
   totalRows,
   type Category,
@@ -35,11 +37,12 @@ import {
 const props = defineProps<{
   inventory: MaintenanceInventory
   categories: readonly Category[]
+  policy: RetentionPolicy
   inMemory: boolean
   manualAllowed: boolean
   running: boolean
 }>()
-defineEmits<{ preview: [choices: Category[], source: MaintenanceTable] }>()
+defineEmits<{ operations: []; preview: [choices: Category[], source: MaintenanceTable] }>()
 const { busy, navigate, allows } = useDashboard()
 
 /** 表说明与查看入口仅用于展示，清理请求始终使用服务端定义的分类。 */
@@ -60,10 +63,15 @@ const descriptions: Record<string, Description> = {
   },
   management: {
     label: '告警与审计',
-    hint: '告警消息、确认记录、审计及配置版本',
+    hint: '告警及确认记录、审计、空间采样和配置版本',
     icon: BellRing,
     page: 'history',
     action: '查看告警',
+  },
+  operation_logs: {
+    label: '操作日志',
+    hint: '归档与清理的批次、表名、条数、耗时及结果',
+    icon: History,
   },
   jobs: {
     label: '任务定义',
@@ -116,15 +124,48 @@ const descriptions: Record<string, Description> = {
     page: 'nodes',
     action: '查看节点',
   },
+  archive_clock: {
+    label: '归档时间索引',
+    hint: '记录实际归档时刻，与冷数据同步清理',
+    icon: Archive,
+  },
+  commit_receipt: { label: '提交凭据', hint: '重连后核对最后一次调度写入', icon: Database },
+  event_receipts: { label: '事件投递', hint: '首次匹配的目标与逐项回执', icon: Network },
+  key_expiry: { label: '去重期限', hint: '显式启用有限保留的历史键', icon: KeyRound },
   schema_history: { label: '结构版本', hint: '数据库迁移版本与校验信息', icon: Database },
 }
 const columns = computed(() => [
   { key: 'table', label: props.inMemory ? '集合名称' : '数据表', minWidth: 198 },
   { key: 'rows', align: 'right' as const, label: '数据量（条）', minWidth: 125 },
   { key: 'hint', label: '存储内容', minWidth: 240 },
+  { key: 'retention', label: '自动保留期限', minWidth: 190 },
   { key: 'actions', label: '操作', width: 117 },
 ])
 const count = computed(() => totalRows(props.inventory.tables))
+// 两次手工刷新之间的净变化，复用现有采样，避免后台扫描或写入额外统计表。
+const rates = shallowRef(new Map<string, string>())
+watch(
+  () => props.inventory,
+  (sample, prior) => {
+    const elapsed = Date.parse(sample.sampledAtUtc) - Date.parse(prior.sampledAtUtc)
+    const next = new Map<string, string>()
+    if (elapsed >= 1000) {
+      const before = new Map(prior.tables.map((table) => [table.name, table.rows]))
+      for (const table of sample.tables) {
+        const previous = before.get(table.name)
+        if (previous == null || previous === table.rows) continue
+        const rate = ((table.rows - previous) * 60000) / elapsed
+        next.set(
+          table.name,
+          (rate > 0 ? '+' : '−') +
+            Math.abs(rate).toLocaleString(undefined, { maximumFractionDigits: 2 }) +
+            '/分',
+        )
+      }
+    }
+    rates.value = next
+  },
+)
 const tables = computed(() =>
   props.inventory.tables.map((table) => {
     const kind = tableKey(table.name)
@@ -141,6 +182,8 @@ const tables = computed(() =>
       page: viewAllowed ? info.page : undefined,
       id: table.name,
       kind,
+      viewOperations: kind === 'operation_logs' && allows('audit'),
+      retention: retentionSummary(table.name, props.categories, props.policy),
       cleanups: props.manualAllowed ? tableCategories(table.name, props.categories) : [],
     }
   }),
@@ -156,7 +199,7 @@ const tables = computed(() =>
     <template #filterActions>
       <span class="timestamp">统计于 {{ dateTime(inventory.sampledAtUtc) }}</span>
     </template>
-    <UiTable paginate :rows="tables" :columns="columns" :min-width="680">
+    <UiTable paginate :rows="tables" :columns="columns" :min-width="900">
       <template #table="{ row }">
         <div class="es-identity">
           <span class="es-job-icon"><component :is="row.icon" :size="16" /></span>
@@ -169,14 +212,28 @@ const tables = computed(() =>
       <template #rows="{ row }">
         <div class="quantity">
           <strong>{{ row.rows.toLocaleString() }}</strong>
+          <small v-if="rates.has(row.name)" data-es-tooltip="两次采样之间每分钟净增减条数">
+            {{ rates.get(row.name) }}
+          </small>
           <UiMeter :value="row.rows" :total="count" />
         </div>
       </template>
       <template #hint="{ row }">
         <span class="hint">{{ row.hint }}</span>
       </template>
+      <template #retention="{ row }">
+        <span class="hint">{{ row.retention }}</span>
+      </template>
       <template #actions="{ row }">
         <div class="actions">
+          <UiButton
+            v-if="row.viewOperations"
+            variant="text"
+            :icon="Eye"
+            label="查看操作日志"
+            :disabled="busy"
+            @click="$emit('operations')"
+          />
           <UiButton
             v-if="row.page"
             variant="text"
@@ -201,7 +258,7 @@ const tables = computed(() =>
             @click="$emit('preview', row.cleanups, row)"
           />
           <span
-            v-else-if="!row.page"
+            v-else-if="!row.page && !row.viewOperations"
             class="protected"
             role="img"
             tabindex="0"
@@ -239,6 +296,10 @@ const tables = computed(() =>
   margin-left: auto;
   min-width: 72px;
   max-width: 106px;
+}
+.quantity small {
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
 }
 .quantity strong {
   font-size: 15px;

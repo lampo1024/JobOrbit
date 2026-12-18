@@ -15,10 +15,12 @@ public sealed partial class MemorySchedulerStore : IMaintenanceInventory
             [
                 new("executions", _executions.Count),
                 new("management", _entries.Count),
+                new("operation_logs", _operations.Count),
                 new("jobs", _jobs.Count),
                 new("triggers", _triggers.Count),
                 new("workflows", _workflows.Count),
                 new("archive", _archive.Count),
+                new("event_receipts", _events.Count),
                 new("fire_keys", _fireKeys.Count),
                 new("console", 1)
             ]));

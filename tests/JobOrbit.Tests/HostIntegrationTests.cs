@@ -229,6 +229,43 @@ public sealed class HostIntegrationTests
         Assert.Empty(snapshot.Triggers);
     }
 
+    /// <summary>读取宿主 JSON 中各类独立的保留天数，验证控制台覆盖与恢复默认都不会误删其他分类。</summary>
+    /// <returns>核对预设、显式关闭、跨日时段以及面板回退。</returns>
+    [Fact]
+    public async Task MaintenanceConfigurationUsesPerTableOverrides()
+    {
+        var builder = Worker("""
+            { "JobOrbit": {
+                "Scan": { "Enabled": false }, "Storage": { "Provider": "Memory" },
+                "AutomaticTiering": true, "MaintenanceTimeZone": "UTC",
+                "MaintenanceWindowStart": "23:00:00", "MaintenanceWindowEnd": "02:00:00",
+                "Retention": { "Audit": 180, "Alerts": 15, "Logs": 3, "OperationLogs": 21,
+                    "SpaceSamples": 60, "ArchiveCopies": 120, "Failure": 0 }
+            } }
+            """);
+        builder.AddJobOrbit().AddJob<Ignored>("manual");
+        using var host = builder.Build();
+        await host.StartAsync();
+        var engine = host.Services.GetRequiredService<SchedulerEngine>();
+        var initial = await engine.MaintenanceAsync();
+        Assert.True(initial.Policy.Enabled && initial.Policy.Archive);
+        Assert.Equal("23:00:00 – 02:00:00 · UTC", initial.Window);
+        Assert.Equal(7, initial.Policy.Success);
+        Assert.Equal(0, initial.Policy.Failure);
+        Assert.Equal(180, initial.Policy.Audit);
+        Assert.Equal(15, initial.Policy.Alerts);
+        Assert.Equal(3, initial.Policy.Logs);
+        Assert.Equal(21, initial.Policy.OperationLogs);
+        Assert.Equal(60, initial.Policy.SpaceSamples);
+        Assert.Equal(120, initial.Policy.ArchiveCopies);
+        var changed = await engine.ChangeMaintenanceAsync(new(initial.Version, initial.Policy with { OperationLogs = 0 }));
+        Assert.Equal(0, changed.Policy.OperationLogs);
+        Assert.Equal(180, changed.Policy.Audit);
+        var reset = await engine.ChangeMaintenanceAsync(new(changed.Version, Reset: true));
+        Assert.Equal(initial.Policy, reset.Policy);
+        await host.StopAsync();
+    }
+
     /// <summary>关闭扫描时保留手工入口，验证默认连接名和独立模块扫描开关。</summary>
     [Fact]
     public void ExplicitRegistrationsAndExternalModulesCanBeSelected()

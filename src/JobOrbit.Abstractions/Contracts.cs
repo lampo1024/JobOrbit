@@ -42,6 +42,33 @@ public interface ICustomTriggerRule
 
 public interface IScheduler
 {
+    /// <summary>可靠发布业务参数。首次匹配后冻结目标，拥堵时只重投未受理的目标。</summary>
+    /// <param name="eventKey">主题。</param><param name="eventId">全局唯一事件 ID。</param>
+    /// <param name="payload">业务参数。</param><param name="ct">取消等待。</param><returns>逐目标回执。</returns>
+    Task<EventDelivery> PublishReliableEventAsync(string eventKey, Guid eventId, object payload, CancellationToken ct = default)
+        => throw new NotSupportedException("当前调度器不支持可靠事件。");
+
+    /// <summary>根据稳定事件 ID 查询投递状态与执行 ID。</summary>
+    /// <param name="eventId">原事件 ID。</param><param name="ct">取消等待。</param><returns>不存在时返回空。</returns>
+    Task<EventDelivery?> GetEventDeliveryAsync(Guid eventId, CancellationToken ct = default)
+        => throw new NotSupportedException("当前调度器不支持可靠事件。");
+
+    /// <summary>用稳定业务引用和请求标识预约一次检查，适合事务发件箱重投。</summary>
+    /// <typeparam name="TJob">已注册的业务处理器。</typeparam>
+    /// <param name="business">可检索的非敏感标识。</param><param name="dueAt">业务原截止时间。</param>
+    /// <param name="payload">业务输入。</param><param name="requestId">同一业务操作重投时保持不变。</param>
+    /// <param name="jobKey">共享任务键。</param><param name="ct">取消等待令牌。</param>
+    /// <returns>已受理的执行 ID。</returns>
+    Task<Guid> ScheduleBusinessAsync<TJob>(BusinessReference business, DateTimeOffset dueAt, object? payload,
+        Guid requestId, string? jobKey = null, CancellationToken ct = default) where TJob : class, IScheduledJob
+        => throw new NotSupportedException("当前调度器不支持业务预约。");
+
+    /// <summary>按预期版本原子改期或撤销，已进入派发阶段的预约拒绝变更。</summary>
+    /// <param name="executionId">预约执行标识。</param><param name="command">幂等变更请求。</param>
+    /// <param name="ct">取消等待。</param><returns>持久化的变更凭据。</returns>
+    Task<ReservationReceipt> ChangeReservationAsync(Guid executionId, ReservationCommand command, CancellationToken ct = default)
+        => throw new NotSupportedException("当前调度器不支持改期。");
+
     Task<JobRecord> RegisterAsync(JobDefinition definition, TriggerDefinition? trigger = null, CancellationToken ct = default);
     Task<JobRecord> UpdateJobAsync(Guid jobId, JobDefinition definition, CancellationToken ct = default);
     Task<JobRecord> SetJobStatusAsync(Guid jobId, JobStatus status, CancellationToken ct = default);
@@ -113,6 +140,7 @@ public sealed record StoreChange(IReadOnlyList<JobRecord>? Jobs = null,
 {
     /// <summary>有变更时与任务版本一并落库，避免重命名后目录和成员不一致。</summary>
     public ConsoleState? Console { get; init; }
+    internal EventEnvelope? Delivery { get; init; }
 }
 
 /// <summary>单调度所有者。提交结果不确定时必须抛异常，调度器停止派发并等待从持久化恢复。</summary>

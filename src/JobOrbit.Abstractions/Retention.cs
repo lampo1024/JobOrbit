@@ -1,7 +1,7 @@
 namespace JobOrbit;
 
 /// <summary>分类保留以完成时间计算。死信只有人工标记完成后才能按分类清理。</summary>
-public enum HistoryCategory { All, Success, Failure, DeadLetter, Other, Logs, Audit, Alerts }
+public enum HistoryCategory { All, Success, Failure, DeadLetter, Other, Logs, Audit, Alerts, ArchiveCopies, EventReceipts, WorkflowRuns, OperationLogs, SpaceSamples }
 
 /// <summary>支持按告警产生时间移除过期消息及关联确认记录的分类存储。旧版第三方实现不自动启用该能力。</summary>
 public interface IAlertMaintenance : IHistoryMaintenance { }

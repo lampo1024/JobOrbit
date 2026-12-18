@@ -2,7 +2,7 @@
 import UiTimestamp from '../../shared/components/UiTimestamp.vue'
 import { computed, onDeactivated, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { useDisplayClock } from '../../shared/useDisplayClock'
-import { Plus, Eye, AlarmClock, History, Clock3 } from '@lucide/vue'
+import { Plus, Eye, AlarmClock, History, Clock3, CalendarClock, Ban } from '@lucide/vue'
 import { useDashboardChange, usePage } from '../../shared/dashboard'
 import { api } from '../../shared/api'
 import { useFilterSearch } from '../../shared/useFilterSearch'
@@ -19,7 +19,9 @@ import PageHeading from '../../shared/components/PageHeading.vue'
 import ExecutionDetails from '../history/ExecutionDetails.vue'
 import RunDialog from '../jobs/RunDialog.vue'
 import PlanCountdown from './PlanCountdown.vue'
-import { applyPlans, sourceNames, type PlanPage } from './plans'
+import OutboxDialog from './OutboxDialog.vue'
+import ChangePlanDialog from './ChangePlanDialog.vue'
+import { applyPlans, sourceNames, type Plan, type PlanPage } from './plans'
 
 const result = shallowRef<PlanPage>({ page: 1, pageSize: 15, items: [], total: 0, nowUtc: '' })
 const page = ref(1),
@@ -31,6 +33,7 @@ const creating = ref(false),
   selected = ref(''),
   lastCreated = ref('')
 const details = shallowRef<Execution>()
+const changing = shallowRef<{ plan: Plan; cancel: boolean }>()
 const sources = [
   { label: '全部来源', value: '' },
   ...Object.entries(sourceNames).map(([value, label]) => ({ value, label })),
@@ -41,7 +44,7 @@ const columns = [
   { key: 'due', label: '计划执行时间', minWidth: 165 },
   { key: 'left', label: '剩余时间', minWidth: 158 },
   { key: 'status', label: '状态', minWidth: 110 },
-  { key: 'actions', label: '操作', width: 100, fixed: 'right' as const },
+  { key: 'actions', label: '操作', width: 152, fixed: 'right' as const },
 ]
 const offset = ref(0)
 const now = useDisplayClock(
@@ -54,7 +57,10 @@ const {
   activeJobs,
   busy,
   canRunNow,
+  can,
   canReserveHttp,
+  session,
+  access,
   navigate,
   refreshTable,
   error,
@@ -80,6 +86,7 @@ useDashboardChange(({ plans }) => {
   result.value = applyPlans(result.value, plans)
   page.value = result.value.page
 })
+const outboxOpen = ref(false)
 const byId = computed(() => new Map(jobs.value.map((job) => [job.id, job])))
 const choices = computed(() => [
   { label: '全部任务', value: '' },
@@ -140,6 +147,7 @@ async function open(id: string) {
 function stop() {
   version++
   creating.value = false
+  changing.value = undefined
   details.value = undefined
 }
 onDeactivated(stop)
@@ -148,6 +156,13 @@ onBeforeUnmount(stop)
 <template>
   <div class="es-page es-fill-page">
     <PageHeading title="延迟计划">
+      <UiButton
+        v-if="session?.supportsOutbox && access?.global && can('admin')"
+        :icon="CalendarClock"
+        @click="outboxOpen = true"
+      >
+        投递对账
+      </UiButton>
       <UiButton v-if="lastCreated" variant="text" :icon="Eye" @click="open(lastCreated)">
         最近创建
       </UiButton>
@@ -179,7 +194,7 @@ onBeforeUnmount(stop)
           v-model:query="query"
           v-model:filter="source"
           search-label="搜索计划"
-          placeholder="执行、请求或触发器 ID"
+          placeholder="业务标识、类型或计划 ID"
           filter-label="计划来源"
           :max-length="64"
           :options="sources"
@@ -213,8 +228,12 @@ onBeforeUnmount(stop)
           <span v-else>{{ row.jobId }}</span>
         </template>
         <template #source="{ row }">
-          <div>{{ sourceNames[row.source] }}</div>
+          <div>{{ row.business?.kind || sourceNames[row.source] }}</div>
+          <small v-if="row.business" :data-es-tooltip="row.business.key">
+            {{ row.business.key }}
+          </small>
           <small
+            v-else
             :data-es-tooltip="
               (row.requestId ? '请求 ID ' : '触发器 ID ') + (row.requestId || row.id)
             "
@@ -224,7 +243,11 @@ onBeforeUnmount(stop)
         </template>
         <template #due="{ row }">
           <div class="due"><UiTimestamp :value="row.scheduledAtUtc" /></div>
-          <small v-if="row.createdAtUtc" :data-es-tooltip="'创建于 ' + dateTime(row.createdAtUtc)">
+          <small v-if="row.originalDueAtUtc">原定 {{ dateTime(row.originalDueAtUtc) }}</small>
+          <small
+            v-else-if="row.createdAtUtc"
+            :data-es-tooltip="'创建于 ' + dateTime(row.createdAtUtc)"
+          >
             创建于 {{ dateTime(row.createdAtUtc).slice(5) }}
           </small>
         </template>
@@ -258,6 +281,26 @@ onBeforeUnmount(stop)
               variant="quiet"
               @click.stop="open(row.id)"
             />
+            <template
+              v-if="
+                row.source !== 'once' &&
+                can('execute') &&
+                (!row.job?.httpReservationsOnly || access?.global)
+              "
+            >
+              <UiButton
+                :icon="CalendarClock"
+                label="调整执行时间"
+                variant="quiet"
+                @click.stop="changing = { plan: row, cancel: false }"
+              />
+              <UiButton
+                :icon="Ban"
+                label="撤销预约"
+                variant="quiet"
+                @click.stop="changing = { plan: row, cancel: true }"
+              />
+            </template>
             <UiButton
               :icon="History"
               label="查看任务执行历史"
@@ -282,6 +325,8 @@ onBeforeUnmount(stop)
       @close="creating = false"
       @reserved="lastCreated = selected = $event"
     />
+    <OutboxDialog v-if="outboxOpen" @close="outboxOpen = false" />
+    <ChangePlanDialog v-if="changing" v-bind="changing" @close="changing = undefined" />
     <ExecutionDetails v-if="details" :record="details" @close="details = undefined" />
   </div>
 </template>

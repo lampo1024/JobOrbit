@@ -6,6 +6,9 @@ namespace JobOrbit;
 public sealed record DelayedPlan(Guid Id, Guid JobId, long Version, DateTimeOffset ScheduledAtUtc,
     string Source, DateTimeOffset? CreatedAtUtc = null, Guid? RequestId = null, bool Paused = false)
 {
+    /// <summary>调用方显式传入的业务引用，供授权范围内定位预约。</summary>
+    public BusinessReference? Business { get; init; }
+    public DateTimeOffset? OriginalDueAtUtc { get; init; }
     // 只用于权限判断，不向客户端发送快照参数或分组。
     internal string? SnapshotGroup { get; init; }
     // 仅显示用户填写的业务名称，不能从请求 URL、参数或请求头推导摘要。
@@ -72,7 +75,8 @@ public sealed partial class SchedulerEngine
             _plans.Add(new(row.Id, row.JobId, row.Version, row.ScheduledAtUtc, source, row.CreatedAtUtc,
                 Guid.TryParseExact(key, "N", out var requestId) ? requestId : null)
             {
-                SnapshotGroup = row.Snapshot.Group,
+                SnapshotGroup = row.Snapshot.Group, Business = row.Business,
+                OriginalDueAtUtc = row.ReservationChanges.FirstOrDefault()?.OldDueAtUtc,
                 HttpName = _jobs[row.JobId].HttpReservationsOnly ? row.Snapshot.Name : null
             });
         }
@@ -93,13 +97,14 @@ public sealed partial class SchedulerEngine
         var (plans, groups, revision, now) = await SendAsync(s =>
             ValueTask.FromResult((s._plans.ToImmutable(), s._planGroups.ToImmutable(), s.PlanRevision, s.Now)), ct);
         var size = query.PageSize;
-        var search = query.Search?.Trim().Replace("-", "");
+        var term = query.Search?.Trim();
+        var search = term?.Replace("-", "");
         var total = plans.Count;
         var page = Math.Min(query.Page, Math.Max(1, (total - 1) / size + 1));
         var offset = (page - 1) * size;
         var items = new List<DelayedPlan>(size);
         if (access is not { Global: false } && !query.JobId.HasValue && string.IsNullOrEmpty(query.Source) &&
-            string.IsNullOrEmpty(search))
+            string.IsNullOrEmpty(term))
         {
             for (var i = offset; i < total && items.Count < size; i++) items.Add(plans[i]);
         }
@@ -114,8 +119,9 @@ public sealed partial class SchedulerEngine
                     !string.IsNullOrEmpty(query.Source) && query.Source != plan.Source ||
                     allowed != null && (!allowed.Contains(groups[plan.JobId]) ||
                         plan.SnapshotGroup != null && !allowed.Contains(plan.SnapshotGroup)) ||
-                    !string.IsNullOrEmpty(search) && !MatchesId(plan.Id, search) &&
-                        !(plan.RequestId is { } id && MatchesId(id, search))) continue;
+                    !string.IsNullOrEmpty(term) && plan.Business?.Key.Contains(term, StringComparison.OrdinalIgnoreCase) != true &&
+                        plan.Business?.Kind.Contains(term, StringComparison.OrdinalIgnoreCase) != true &&
+                        !(search!.Length > 0 && (MatchesId(plan.Id, search) || plan.RequestId is { } id && MatchesId(id, search)))) continue;
                 // 页数收缩时保留最后一个有效页，内存消耗只与页大小有关。
                 if (total <= offset && total % size == 0) items.Clear();
                 if (total / size <= page - 1) items.Add(plan);

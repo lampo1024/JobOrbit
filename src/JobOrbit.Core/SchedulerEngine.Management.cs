@@ -200,15 +200,14 @@ public sealed partial class SchedulerEngine
             TriggerCalculator.ValidateKey(eventKey, "EventKey");
             if (eventId == Guid.Empty) throw new SchedulerValidationException("Event ID cannot be empty.");
             var ids = new List<Guid>();
-            foreach (var t in s._triggers.Values.Where(t => t.Definition.Kind == TriggerKind.Event &&
-                         t.Definition.EventKey == eventKey && s.Eligible(t) && s.CanFire(t, s.Now)).ToArray())
+            foreach (var t in s.MatchingRules(TriggerKind.Event, eventKey, s.Now).ToArray())
                 ids.Add(await s.AcceptAsync(s._jobs[t.JobId], t.Id, $"event:{t.Id:N}:{eventId:N}", s.Now));
             return ids;
         }, ct);
     public Task<ExecutionRecord> CancelExecutionAsync(Guid executionId, CancellationToken ct = default)
         => SendAsync<ExecutionRecord>(async s =>
         {
-            if (s._active.TryGetValue(executionId, out var e)) { s.CheckExecution(e); return await s.CancelActiveAsync(e); }
+            if (s._active.TryGetValue(executionId, out var e)) { s.CheckExecution(e); return await s.CancelActiveAsync(await s.FullRecordAsync(e)); }
             return s.CheckExecution(await s._store.FindExecutionAsync(executionId, s._stop)) ?? throw new SchedulerValidationException("Execution not found.");
         }, ct);
     public Task<IReadOnlyList<JobRecord>> ListJobsAsync(CancellationToken ct = default)
@@ -221,7 +220,7 @@ public sealed partial class SchedulerEngine
         }, ct);
     public Task<ExecutionRecord?> GetExecutionAsync(Guid executionId, CancellationToken ct = default)
         => SendAsync<ExecutionRecord?>(async s => s.CheckExecution(s._active.TryGetValue(executionId, out var e)
-            ? e with { LiveReport = s._running.GetValueOrDefault(executionId)?.Journal.Snapshot() }
+            ? (await s.FullRecordAsync(e)) with { LiveReport = s._running.GetValueOrDefault(executionId)?.Journal.Snapshot() }
             : await s._store.FindExecutionAsync(executionId, s._stop)), ct);
     public Task<IReadOnlyList<ExecutionRecord>> GetHistoryAsync(Guid? jobId = null, int limit = 100, CancellationToken ct = default)
         => SendAsync<IReadOnlyList<ExecutionRecord>>(async s =>
@@ -246,6 +245,7 @@ public sealed partial class SchedulerEngine
         if (row.Status == ExecutionStatus.RetryWaiting) _retryCount += delta;
         if (row.Status != ExecutionStatus.Delayed) return;
         _delayedCount += delta;
+        if (CompactReservations) _coldCount += delta;
         var next = _delayedByJob.GetValueOrDefault(row.JobId) + delta;
         _delayedByJob = next == 0 ? _delayedByJob.Remove(row.JobId) : _delayedByJob.SetItem(row.JobId, next);
     }
@@ -287,7 +287,7 @@ public sealed partial class SchedulerEngine
             }
             return ValueTask.FromResult(new SchedulerSnapshot(
                 s._jobCount, s._triggerCount, s._pendingNodes.Count, s._running.Count,
-                s._retryCount, s._heap.Count,
+                s._retryCount, s._heap.Count + s._reservationTimers.Count,
                 s.TryPeek(out _, out var at) ? at : null, s._policy.ConcurrencyLimit, s._limits.PendingLimit)
             {
                 Delayed = s._delayedCount, DelayedByJob = s._delayedByJob,

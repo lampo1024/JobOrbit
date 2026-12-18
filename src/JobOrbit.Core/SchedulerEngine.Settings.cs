@@ -67,10 +67,12 @@ public sealed partial class SchedulerEngine
     }
 
     // 存储恢复与在线保存共用边界。非法设置不能进入持久化事务。
-    private static void ValidateSettings(RuntimeLimits limits, RuntimePolicy policy)
+    private void ValidateSettings(RuntimeLimits limits, RuntimePolicy policy)
     {
         if (policy.ExecutionLogCapacity is < 1 or > 5000)
             throw new SchedulerValidationException("实时执行日志保留条数应为 1 至 5000。");
+        if (_options.ReservedPending > 0 && limits.PendingLimit <= _options.ReservedPending)
+            throw new SchedulerValidationException("队列上限必须大于关键分组的预留名额。");
         if (limits.PendingLimit < 0 || limits.PauseAfterFailures < 0 ||
             limits.DispatchesPerSecond is < 0 or > 100000 || limits.DrainTimeoutSeconds is < 0 or > 3600)
             throw new SchedulerValidationException("队列和失败次数不能为负数，每秒派发上限为 100000，停机宽限期最多 3600 秒。");
@@ -114,7 +116,7 @@ public sealed partial class SchedulerEngine
     /// <summary>为运维摘要提供运行值，避免从启动配置读取已经过期的阈值。</summary>
     /// <param name="ct">取消等待令牌。</param><returns>同一时刻的暂停规则和告警参数，不包含操作人及历史。</returns>
     internal Task<(OperationsPolicy Alerts, RetentionPolicy? Maintenance)> OperationsPolicyAsync(CancellationToken ct) =>
-        SendAsync<(OperationsPolicy, RetentionPolicy?)>(s => ValueTask.FromResult((s.OperationsView(), s._console.Maintenance)), ct);
+        SendAsync<(OperationsPolicy, RetentionPolicy?)>(s => ValueTask.FromResult((s.OperationsView(), s._console.Maintenance ?? (s._options.AutomaticTiering ? s._maintenanceDefaults : null))), ct);
 
     // 初次加载和后续推送共享同一组安全字段，避免把管理员专属配置混入运维摘要。
     private OperationsPolicy OperationsView() => new(_console.SettingsVersion, _limits.PauseAfterFailures,
@@ -136,7 +138,7 @@ public sealed partial class SchedulerEngine
             var limits = command.Limits ?? s._defaults;
             var policy = command.Reset ? s._policyDefaults : command.Policy ?? s._policy;
             if (!policy.ExecutionLogCapacity.HasValue) policy = policy with { ExecutionLogCapacity = s._policy.ExecutionLogCapacity };
-            ValidateSettings(limits, policy);
+            s.ValidateSettings(limits, policy);
             if (policy.ConcurrencyLimit <= s.ReservedWorkers || policy.ConcurrencyLimit > s._options.MaxWorkers)
                 throw new SchedulerValidationException($"并发上限应为 {s.ReservedWorkers + 1} 至 {s._options.MaxWorkers}，需保留共享槽位。");
 

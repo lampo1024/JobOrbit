@@ -8,6 +8,8 @@ export interface Plan {
   createdAtUtc?: string | null
   requestId?: string | null
   httpName?: string | null
+  business?: { kind: string; key: string } | null
+  originalDueAtUtc?: string | null
   paused?: boolean
 }
 export interface PlanPage {

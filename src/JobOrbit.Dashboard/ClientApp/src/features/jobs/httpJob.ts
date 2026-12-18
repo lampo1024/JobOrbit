@@ -82,9 +82,26 @@ export function requestUrl(draft: HttpDraft) {
  * 生成调度器执行快照所需的 HTTP 参数。
  * @param draft 当前编辑中的 HTTP 请求。
  * @param origins 宿主公布的源地址，仅用于表单提示，最终由服务端复核。
+ * @param reservationRetry 独立预约的重试预算，未开启时不写入快照。
  * @returns 可直接写入任务 PayloadJson 的请求配置。
  */
-export function httpPayload(draft: HttpDraft, origins: string[]): string {
+export function httpPayload(
+  draft: HttpDraft,
+  origins: string[],
+  reservationRetry?: { maxAttempts: number; initialDelaySeconds: number; maxDelaySeconds: number },
+): string {
+  if (reservationRetry) {
+    const { maxAttempts, initialDelaySeconds, maxDelaySeconds } = reservationRetry
+    if (
+      ![maxAttempts, initialDelaySeconds, maxDelaySeconds].every(Number.isInteger) ||
+      maxAttempts < 2 ||
+      maxAttempts > 100 ||
+      initialDelaySeconds < 1 ||
+      maxDelaySeconds < initialDelaySeconds ||
+      maxDelaySeconds > 86400
+    )
+      throw new Error('请检查尝试次数与退避时间，最大延迟应不小于初始延迟')
+  }
   const url = requestUrl(draft)
   if (draft.successStatus && !/^2\d{2}$/.test(draft.successStatus))
     throw new Error('成功状态码请填写 200 到 299')
@@ -125,6 +142,7 @@ export function httpPayload(draft: HttpDraft, origins: string[]): string {
   if (!path && draft.successValue) throw new Error('请填写响应字段路径')
   if (!draft.timeZoneId.trim()) throw new Error('请指定变量时区')
   return JSON.stringify({
+    reservationRetry,
     ...(draft.authType ? { authType: draft.authType, credential: draft.credential } : {}),
     ...(draft.successStatus ? { successStatus: Number(draft.successStatus) } : {}),
     ...(draft.requestTimeoutSeconds ? { requestTimeoutSeconds: draft.requestTimeoutSeconds } : {}),

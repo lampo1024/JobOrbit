@@ -5,7 +5,7 @@ import { dateTime, errorMessage } from '../../shared/display'
 import { downloadJson } from '../../shared/download'
 import { ArrowLeft, BellRing, Download, ListFilter, X } from '@lucide/vue'
 import { useFilterSearch } from '../../shared/useFilterSearch'
-import { api, loadExecutionWindow } from '../../shared/api'
+import { api, directory, loadExecutionWindow } from '../../shared/api'
 import { compact, mergeRows } from '../../shared/liveUpdates'
 import { usePage, useDashboardChange } from '../../shared/dashboard'
 import {
@@ -160,7 +160,7 @@ const {
   }
   if (invalid.value || durationError.value) return
   if (live) snapshot.value = await api('snapshot')
-  else rules.value = await api<Trigger[]>('triggers')
+  else rules.value = await directory<Trigger>('triggers')
   await loadPage()
 })
 // 列表与导出共享构造函数，保持概览下钻、日期和组合筛选完全一致。

@@ -533,6 +533,76 @@ public sealed class HttpJobTests
         await host.StopAsync();
     }
 
+    /// <summary>验证单次 HTTP 预约遵守限流冷却时间且释放执行槽，每次重试复用执行标识。</summary>
+    /// <returns>断言退避、取消、次数和成功响应。</returns>
+    [Fact]
+    public async Task ReservationHonorsRetryAfterAndDoesNotBlockWorkers()
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var calls = new ConcurrentQueue<string>();
+        await using var server = Receiver();
+        server.MapGet("/retry", (HttpContext ctx) =>
+        {
+            calls.Enqueue(ctx.Request.Headers["X-EventScheduler-Execution-Id"].ToString());
+            if (calls.Count > 1) return Results.Ok();
+            ctx.Response.Headers.RetryAfter = "12";
+            return Results.StatusCode(429);
+        });
+        await server.StartAsync();
+        var origin = server.Urls.Single();
+        using var host = await StartScheduler(origin, clock: clock);
+        var s = host.Services.GetRequiredService<SchedulerEngine>();
+        var id = await s.ScheduleAfterAsync<HttpJob>(TimeSpan.FromSeconds(1),
+            new { url = origin + "/retry", retryStatuses = new[] { 429 }, reservationRetry = new RetryPolicy(2, 1, 30, 0) });
+        clock.Advance(TimeSpan.FromSeconds(1));
+        using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        while ((await s.GetSnapshotAsync(wait.Token)).RetryWaiting != 1) await Task.Delay(10, wait.Token);
+        var row = await s.GetExecutionAsync(id);
+        Assert.Equal(clock.GetUtcNow().AddSeconds(12), row!.NextRetryAtUtc);
+        Assert.Equal(0, (await s.GetSnapshotAsync()).Running);
+        clock.Advance(TimeSpan.FromSeconds(11));
+        Assert.Single(calls);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var result = await WaitForCompletion(s, id);
+        Assert.Equal(ExecutionStatus.Succeeded, result.Status);
+        Assert.Equal(2, result.Attempts.Length);
+        Assert.Equal(2, calls.Count);
+        Assert.All(calls, key => Assert.Equal(id.ToString(), key));
+        await host.StopAsync();
+    }
+
+    /// <summary>请求方不能早于服务端给出的时间重试，也不能把未允许的客户端错误重发。</summary>
+    /// <param name="status">模拟的返回状态码。</param><param name="wait">下游要求的最小等待秒数。</param>
+    /// <returns>确认只发出一次，且不占用重试队列。</returns>
+    [Theory]
+    [InlineData(429, 61)]
+    [InlineData(400, 1)]
+    public async Task ReservationRefusesUnsafeRetry(int status, int wait)
+    {
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var server = Receiver();
+        var calls = 0;
+        server.MapGet("/reject", (HttpContext ctx) =>
+        {
+            Interlocked.Increment(ref calls);
+            ctx.Response.Headers.RetryAfter = wait.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return Results.StatusCode(status);
+        });
+        await server.StartAsync();
+        var origin = server.Urls.Single();
+        using var host = await StartScheduler(origin, clock: clock);
+        var s = host.Services.GetRequiredService<SchedulerEngine>();
+        var id = await s.ScheduleAfterAsync<HttpJob>(TimeSpan.FromSeconds(1),
+            new { url = origin + "/reject", retryStatuses = new[] { 429 }, reservationRetry = new RetryPolicy(3, 1, 60, 0) });
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var result = await WaitForCompletion(s, id);
+        Assert.Equal(ExecutionStatus.Failed, result.Status);
+        Assert.Single(result.Attempts);
+        Assert.Equal(1, calls);
+        Assert.Equal(0, (await s.GetSnapshotAsync()).RetryWaiting);
+        await host.StopAsync();
+    }
+
     // 由操作系统分配测试端口，避免占用开发者正在使用的示例地址。
     private static WebApplication Receiver()
     {

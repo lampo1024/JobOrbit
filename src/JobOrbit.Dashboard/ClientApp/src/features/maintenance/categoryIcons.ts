@@ -1,4 +1,7 @@
 import {
+  Archive,
+  Workflow,
+  Network,
   BellRing,
   FileText,
   CheckCircle2,
@@ -17,4 +20,9 @@ export const categoryIcons = {
   deadLetter: TriangleAlert,
   other: SkipForward,
   audit: ListChecks,
+  archiveCopies: Archive,
+  eventReceipts: Network,
+  workflowRuns: Workflow,
+  operationLogs: FileText,
+  spaceSamples: ListChecks,
 }

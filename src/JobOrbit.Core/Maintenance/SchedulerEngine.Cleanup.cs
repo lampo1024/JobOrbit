@@ -2,7 +2,7 @@ using Microsoft.Extensions.Logging;
 
 namespace JobOrbit;
 
-/// <summary>后台和手动清理通过相同的调度邮箱按批执行，批次之间让出调度机会。</summary>
+/// <summary>后台和手动清理共用调度邮箱核对空闲状态，内置 MySQL 在独立连接上执行有限批次。</summary>
 public sealed partial class SchedulerEngine
 {
     private void ValidatePrune(MaintenanceRequest request)
@@ -10,14 +10,32 @@ public sealed partial class SchedulerEngine
         if (request.Days is < 1 or > 36500)
             throw new SchedulerValidationException("保留天数必须为 1 至 36500。");
         if (!Enum.IsDefined(request.Category) || request.Archive &&
-            request.Category is HistoryCategory.Logs or HistoryCategory.Audit or HistoryCategory.Alerts)
+            request.Category >= HistoryCategory.Logs || request.Category >= HistoryCategory.ArchiveCopies && !SupportsTiering)
             throw new SchedulerValidationException("分类或归档参数无效。");
         if (request.Category == HistoryCategory.Alerts && _store is not IAlertMaintenance ||
             (request.Archive || request.Category != HistoryCategory.All) && _store is not IHistoryMaintenance)
             throw new SchedulerValidationException("当前存储不支持该清理分类。");
     }
 
-    // 只从调度线程调用，沿用存储的所有权校验和单批事务。零表示只计数。
+    // 独立连接上的大表计数不占用调度邮箱，避免管理端一次预览拖慢派发。
+    private async Task<long> PreviewCountAsync(MaintenanceItem item, CancellationToken ct)
+    {
+        if (_store is not IIsolatedMaintenance isolated)
+            return await SendAsync<long>(s => new(s.PruneBatchAsync(item, 0)), ct);
+        var epoch = await SendAsync(_ => ValueTask.FromResult(isolated.MaintenanceEpoch), ct);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct, _stop);
+        long count;
+        try { count = await isolated.MaintainAsync(item.BeforeUtc, 0, item.Category, item.Archive, deadline.Token); }
+        catch (System.Data.Common.DbException ex) when (!deadline.IsCancellationRequested)
+        {
+            _log.LogError(ex, "维护预览失败，分类 {Category}。", item.Category);
+            throw new SchedulerValidationException("无法预览清理范围，请检查存储权限和宿主日志。");
+        }
+        if (epoch != isolated.MaintenanceEpoch) throw new SchedulerValidationException("预览期间节点已切换，请重试。");
+        return count;
+    }
+
+    // 内存存储在调度邮箱内执行。MySQL 使用独立连接并在事务提交前重新核验节点身份。
     private async Task<long> PruneBatchAsync(MaintenanceItem item, int batch)
     {
         try
@@ -26,7 +44,7 @@ public sealed partial class SchedulerEngine
                 ? await store.MaintainAsync(item.BeforeUtc, batch, item.Category, item.Archive, _stop)
                 : await HistoryStore.PruneAsync(item.BeforeUtc, batch, _stop);
         }
-        catch (System.Data.Common.DbException ex) when (!_stop.IsCancellationRequested)
+        catch (Exception ex) when (!_stop.IsCancellationRequested && ex is not SchedulerValidationException)
         {
             // 清理事务不更改调度中的任务。可选的清理权限不足时，报告失败而不终止调度循环。
             _log.LogError(ex, "数据维护存储操作失败，分类 {Category}。", item.Category);
@@ -44,7 +62,7 @@ public sealed partial class SchedulerEngine
         CheckMaintenance(delete: true);
         ValidatePrune(new(category, days, archive));
         var item = new MaintenanceItem(category, days, Now.AddDays(-days), archive, 0);
-        if (preview) return await SendAsync<long>(s => new(s.PruneBatchAsync(item, 0)), ct);
+        if (preview) return await PreviewCountAsync(item, ct);
         var result = await ExecuteCleanupAsync(null, item, null, ct);
         return result.Items.Single().Count;
     }
@@ -62,6 +80,7 @@ public sealed partial class SchedulerEngine
         var automatic = automaticVersion.HasValue;
         var actor = SchedulerAccess.Current?.Actor ?? "system";
         var started = Now;
+        var runId = Guid.NewGuid();
         var items = await SendAsync<MaintenanceItem[]>(s =>
         {
             CheckMaintenance(delete: true);
@@ -85,78 +104,163 @@ public sealed partial class SchedulerEngine
                 if (previewId is not { } id || !s._previews.TryGetValue(id, out var ticket) ||
                     ticket.Actor != actor || ticket.Preview.ExpiresAtUtc <= s.Now)
                     throw new SchedulerValidationException("预览已失效或已使用，请重新预览。");
+                if (ticket.Preview.Item.Archive && s.MaintenanceBlock() is { } reason)
+                    throw new SchedulerValidationException(reason + "，请在空闲时归档。");
                 s._previews.Remove(id);
                 targets = [ticket.Preview.Item];
             }
             if (targets.Length == 0) throw new SchedulerValidationException("请先配置清理分类。");
-            s.ReportProgress(new(Guid.NewGuid(), automatic, targets[0].Category, 1, targets.Length,
+            s.ReportProgress(new(runId, automatic, targets[0].Category, 1, targets.Length,
                 0, previewId.HasValue ? targets[0].Count : null, 0, null));
             s.PublishMaintenance();
             return ValueTask.FromResult(targets);
         }, CancellationToken.None);
 
+        var action = items.Any(x => x.Archive || x.Category == HistoryCategory.ArchiveCopies) ? "数据归档" : "数据清理";
+        var startRecorded = false;
+        string? failure = null;
+        var clockStart = System.Diagnostics.Stopwatch.GetTimestamp();
         var processed = new List<MaintenanceItem>();
         var success = false;
+        var backlog = false;
+        var deferred = false;
         MaintenanceRun result;
         try
         {
+            var startText = "开始 · " + DescribeArchive(items, automatic, true);
+            WorkLog.Write(action, $"{runId:N} · {startText}");
+            if (_store is IManagementHistory)
+            {
+                // 首条写入成功才会处理数据。即便进程异常退出，也能从独立日志追查未结算的批次。
+                var begin = new ManagementEntry(Guid.NewGuid(), started, actor, action, runId, true, startText)
+                {
+                    Operation = OperationSummary("开始", automatic, started, null, 0, items)
+                };
+                await SendAsync<bool>(async s =>
+                {
+                    await s.CommitAsync(new(Entries: [begin]));
+                    return true;
+                }, CancellationToken.None);
+                startRecorded = true;
+            }
             foreach (var item in items)
             {
+                if (deferred) break;
                 long total = 0;
+                var batches = 0;
                 processed.Add(item with { Count = 0 });
                 while (true)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var take = previewId.HasValue ? (int)Math.Min(500, item.Count - total) : 500;
+                    var take = previewId.HasValue ? (int)Math.Min(_options.MaintenanceBatchSize, item.Count - total)
+                        : _options.MaintenanceBatchSize;
                     if (take == 0) break;
                     // 已入邮箱的批次必须等待真实结果，取消或修改策略只影响后续批次。
+                    var isolated = _store is IIsolatedMaintenance;
                     var affected = await SendAsync<long>(async s =>
                     {
                         if (automatic && s._console.MaintenanceVersion != automaticVersion)
                             throw new SchedulerValidationException("自动清理策略已变更，后续批次已停止。");
+                        if ((automatic || item.Archive) && s.MaintenanceBlock() is { } reason)
+                        {
+                            if (!automatic) throw new SchedulerValidationException(reason + "，已停止归档，请稍后重新预览。");
+                            s._deferredReason = reason;
+                            return -1;
+                        }
                         var progress = s._maintenanceProgress!;
                         if (progress.Step != processed.Count)
                         {
                             progress = progress with { Step = processed.Count, Category = item.Category };
                             s.ReportProgress(progress);
                         }
-                        // 事务失败时不能把尚未提交的条数显示为已完成。
-                        var committed = await s.PruneBatchAsync(item, take);
-                        if (committed > 0)
-                            s.ReportProgress(progress with
-                            {
-                                Processed = progress.Processed + committed, Batches = progress.Batches + 1
-                            });
-                        return committed;
+                        return isolated ? 0 : await s.PruneBatchAsync(item, take);
                     }, CancellationToken.None);
+                    if (affected < 0)
+                    {
+                        deferred = true;
+                        backlog = true;
+                        break;
+                    }
+                    if (isolated) affected = await PruneBatchAsync(item, take);
                     total += affected;
                     processed[^1] = item with { Count = total };
+                    // 只有事务提交后才更新进度，单轮预算按分类独立计算，避免积压最多的一类饿死其他分类。
+                    if (affected > 0)
+                        await SendAsync(s =>
+                        {
+                            var progress = s._maintenanceProgress!;
+                            s.ReportProgress(progress with
+                            {
+                                Processed = progress.Processed + affected, Batches = progress.Batches + 1
+                            });
+                            return ValueTask.FromResult(true);
+                        }, CancellationToken.None);
                     if (affected < take || previewId.HasValue && total == item.Count) break;
+                    if (automatic && ++batches >= _options.MaintenanceMaxBatches)
+                    {
+                        backlog = true;
+                        break;
+                    }
                     await Task.Delay(100, ct);
                 }
             }
             success = true;
         }
+        catch (SchedulerValidationException ex)
+        {
+            // 只记录内置维护校验给出的安全原因，原始数据库异常仅进入宿主日志。
+            failure = SupportsTiering ? ex.Message : "维护条件未满足，请查看宿主日志";
+            throw;
+        }
         finally
         {
-            result = new MaintenanceRun(started, Now, actor, automatic, success, processed.ToArray());
+            result = new MaintenanceRun(started, Now, actor, automatic, success, processed.ToArray())
+            {
+                RunId = runId,
+                Paused = deferred,
+                HasMore = backlog
+            };
             await SendAsync<bool>(async s =>
             {
                 var final = s._maintenanceProgress!;
                 try
                 {
-                    if (success && processed.FirstOrDefault(x => x.Category == HistoryCategory.Alerts) is { } alerts)
+                    if (success && !backlog && processed.FirstOrDefault(x => x.Category == HistoryCategory.Alerts) is { } alerts)
                         s._alerts.ExpireBefore(alerts.BeforeUtc);
                     if (automatic && s._console.MaintenanceVersion == automaticVersion)
-                        s._nextMaintenance = s.Now.AddHours(s.Retention.IntervalHours);
+                        s._nextMaintenance = backlog ? s.Now.AddMinutes(1) : s.Now.AddHours(s.Retention.IntervalHours);
+                    // 缓存只含最近 100 个已结束的流程。失效后如有未清掉的记录，查询仍可从存储加载。
+                    if (processed.FirstOrDefault(x => x.Category == HistoryCategory.WorkflowRuns && x.Count > 0) is { } flows)
+                    {
+                        for (var n = s._recentFlows.Count; n > 0; n--)
+                        {
+                            var id = s._recentFlows.Dequeue();
+                            if (s._flows.TryGetValue(id, out var row) && row.DefinitionId != null &&
+                                row.Status == "Succeeded" && row.CompletedAtUtc < flows.BeforeUtc) s._flows.Remove(id);
+                            else s._recentFlows.Enqueue(id);
+                        }
+                    }
+                    var status = !success ? ct.IsCancellationRequested ? "已取消" : "中断" :
+                        deferred ? "已让位给调度" : backlog ? "本轮达到批次上限" : "完成";
+                    var elapsed = (long)System.Diagnostics.Stopwatch.GetElapsedTime(clockStart).TotalMilliseconds;
+                    var text = $"{status} · {s.DescribeArchive(processed, automatic, false)} · {final.Batches} 批 · 耗时 {elapsed} ms";
+                    if (failure != null) text += " · " + failure;
+                    s.WorkLog.Write(action, $"{runId:N} · {text}", clockStart,
+                        success ? LogLevel.Information : LogLevel.Warning);
+                    ManagementEntry[]? entries = startRecorded ?
+                        [new(Guid.NewGuid(), result.FinishedAtUtc, actor, action, runId, success, text)
+                        {
+                            Operation = s.OperationSummary(status, automatic, started, elapsed, final.Batches, processed)
+                        }] : null;
                     if (s._store is IConsoleStore)
                     {
                         var runs = s._console.MaintenanceRuns.Insert(0, result);
-                        await s.CommitAsync(new StoreChange { Console = s._console with
+                        await s.CommitAsync(new StoreChange(Entries: entries) { Console = s._console with
                         {
                             MaintenanceRuns = runs.Count > 10 ? runs.RemoveAt(10) : runs
                         } });
                     }
+                    else if (entries != null) await s.CommitAsync(new(Entries: entries));
                 }
                 catch
                 {
@@ -173,7 +277,7 @@ public sealed partial class SchedulerEngine
                 }
                 s.PublishMaintenance();
                 return true;
-            }, CancellationToken.None);
+            }, CancellationToken.None, settleMaintenance: true);
         }
         return result;
     }
@@ -214,6 +318,7 @@ public sealed partial class SchedulerEngine
             }
             try
             {
+                if (!await SendAsync(s => ValueTask.FromResult(s.CanStartMaintenance(plan.Version)), ct)) continue;
                 var result = await ExecuteCleanupAsync(null, null, plan.Version, ct);
                 _log.LogInformation("自动清理完成，共处理 {Count} 条。", result.Items.Sum(x => x.Count));
             }

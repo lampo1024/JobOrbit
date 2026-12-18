@@ -23,6 +23,19 @@ public sealed class SchedulerOptions
     public bool NotificationsEnabled { get; set; } = true;
     // 零保留既有不设限行为。容量包括等待重试的记录，避免重试重新入队突破上限。
     public int PendingLimit { get; set; }
+    /// <summary>休眠预约上限，0 沿用总容量。</summary>
+    public int ReservationLimit { get; set; }
+    /// <summary>仅供指定组即时任务使用的共享预留名额，休眠预约不能使用。</summary>
+    public int ReservedPending { get; set; }
+    public string[] CriticalGroups { get; set; } = [];
+    /// <summary>阻止过多已到期的预约同时占用就绪队列。0 沿用原策略。</summary>
+    public int ReservationReadyLimit { get; set; }
+    /// <summary>内存去重凭据数量预算，达到后拒绝新请求，保留原凭据。</summary>
+    public int MemoryKeyLimit { get; set; }
+    /// <summary>内存模式可靠事件最多保留的目标快照数，超限后拒绝新的事件 ID。</summary>
+    public int MemoryEventLimit { get; set; } = 1000;
+    /// <summary>清理执行正文后的去重保留天数，默认永久保留。只影响此后清理的记录。</summary>
+    public int RetiredKeyDays { get; set; }
     public int PauseAfterFailures { get; set; }
     public bool SkipOnOverflow { get; set; }
     public int MaxWorkers { get; set; } = 8;
@@ -40,9 +53,21 @@ public sealed class SchedulerOptions
     // 配置分类保留后，未指定的执行类型沿用全局值。显式零表示不清理该类型。
     public Dictionary<HistoryCategory, int> Retention { get; set; } = new();
     public bool ArchiveHistory { get; set; }
+    /// <summary>显式启用冷热分层预设。旧安装默认维持原有保留承诺，面板配置优先。</summary>
+    public bool AutomaticTiering { get; set; }
+    /// <summary>最后一个处理器退出后等待的安静时间。即使设置为零仍会检查就绪任务与即将到期的计划。</summary>
+    public int MaintenanceIdleSeconds { get; set; } = 5;
+    /// <summary>可选低峰窗口的当地起点，需和终点同时配置，允许跨午夜。</summary>
+    public TimeOnly? MaintenanceWindowStart { get; set; }
+    public TimeOnly? MaintenanceWindowEnd { get; set; }
+    public string MaintenanceTimeZone { get; set; } = TimeZoneInfo.Local.Id;
     public int HistoryRetentionDays { get; set; }
     // 启用后首次等待一分钟，之后从上轮结束时起按此间隔调度。
     public int MaintenanceIntervalHours { get; set; } = 24;
+    /// <summary>单个维护事务的最大行数。大请求体场景可调小。</summary>
+    public int MaintenanceBatchSize { get; set; } = 500;
+    /// <summary>每类自动清理单轮最多处理的批数，仍有积压时短暂退让再继续。</summary>
+    public int MaintenanceMaxBatches { get; set; } = 64;
     public int AlertAfterFailures { get; set; } = 1;
     public int AlertCooldownMinutes { get; set; } = 15;
     public int SlowExecutionSeconds { get; set; }
@@ -58,6 +83,10 @@ public sealed class SchedulerOptions
     public string? AlertWebhook { get; set; }
     internal void Validate()
     {
+        if (MemoryEventLimit < 1 || RetiredKeyDays is < 0 or > 36500 || ReservationLimit < 0 || ReservationReadyLimit < 0 || MemoryKeyLimit < 0 ||
+            CriticalGroups == null || ReservedPending < 0 || ReservedPending > 0 && (PendingLimit <= ReservedPending || CriticalGroups.Length == 0) ||
+            CriticalGroups.Any(string.IsNullOrWhiteSpace))
+            throw new ArgumentException("请检查预约配额、关键分组与预留名额，预留量必须小于总容量。");
         if (ExecutionLogCapacity is < 1 or > 5000)
             throw new ArgumentException("实时执行日志保留条数应为 1 至 5000。");
         if (WorkLogDirectory != null && !Path.IsPathFullyQualified(WorkLogDirectory))
@@ -76,6 +105,13 @@ public sealed class SchedulerOptions
         if (Channels.Select(c => c.Name).Distinct().Count() != Channels.Length || AlertQueueThreshold < 0 || AlertDelaySeconds < 0 ||
             AlertNoSuccessMinutes < 0 || QuietStart.HasValue != QuietEnd.HasValue ||
             !TimeZoneInfo.TryFindSystemTimeZoneById(AlertTimeZone, out _)) throw new ArgumentException("告警渠道、阈值或静默时段无效。");
+        if (MaintenanceIdleSeconds is < 0 or > 3600 ||
+            MaintenanceWindowStart.HasValue != MaintenanceWindowEnd.HasValue ||
+            MaintenanceWindowStart.HasValue && MaintenanceWindowStart == MaintenanceWindowEnd ||
+            !TimeZoneInfo.TryFindSystemTimeZoneById(MaintenanceTimeZone, out _))
+            throw new ArgumentException("请检查维护空闲秒数、时区和低峰时间窗。");
+        if (MaintenanceBatchSize is < 1 or > 500 || MaintenanceMaxBatches is < 1 or > 10000)
+            throw new ArgumentException("单批维护行数应为 1 至 500，每类每轮清理批数应为 1 至 10000。");
         if (MaintenanceIntervalHours is < 1 or > 168)
             throw new ArgumentException("自动清理间隔应为 1 至 168 小时。");
         if (Retention.Any(p => !Enum.IsDefined(p.Key) || p.Key == HistoryCategory.All || p.Value is < 0 or > 36500))

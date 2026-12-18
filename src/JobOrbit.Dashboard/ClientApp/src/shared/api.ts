@@ -1,4 +1,4 @@
-import type { Session, ExecutionPage } from './models'
+import type { Session, ExecutionPage, Job, Trigger } from './models'
 let session: Session | undefined
 let streamId = ''
 /** 只在当前标签页内关联分页窗口，连接标识不参与认证。 @param id 服务端生成的随机连接标识。 */
@@ -65,8 +65,26 @@ export const api = <T>(path: string, method = 'GET', body?: unknown) =>
     body,
     path.startsWith('executions/overview?') ||
       path === 'nodes' ||
+      path === 'host-resources' ||
       path.startsWith('delayed-plans?'),
   )
+/** 仅读取目录基线。页面加载中的实时变更继续由 dashboard 缓冲并在加载后按主键合并。 */
+export async function directory<T extends Job | Trigger>(path: 'jobs' | 'triggers') {
+  const rows: T[] = []
+  let cursor = ''
+  do {
+    const page: { items: T[]; next?: string } = await api(
+      path + '/directory' + (cursor ? '?after=' + cursor : ''),
+    )
+    rows.push(...page.items)
+    if (page.next && page.next === cursor) throw new Error('目录游标未更新，请刷新重试')
+    cursor = page.next || ''
+  } while (cursor)
+  if (path === 'jobs')
+    rows.sort((a, b) => (a as Job).definition.key.localeCompare((b as Job).definition.key))
+  return rows
+}
+
 /** 仅主表订阅分页窗口，抽屉中的最近执行不能覆盖主表订阅。 @param params 当前筛选和页码。 @returns 含窗口标识的分页基线。 */
 export function loadExecutionWindow(params: URLSearchParams) {
   return request<ExecutionPage>('api/executions/page?' + params, 'GET', undefined, true)
