@@ -19,7 +19,7 @@ const keys = Object.keys(fields) as Column[]
 /**
  * 统一任务列表的搜索、列筛选与窄屏筛选，选项来自未过滤的全集，避免切换条件时丢失可选项。
  * @param jobs 当前宿主返回的任务集合。
- * @returns 表头列、查询条件、可见任务及重置方法。
+ * @returns 表头列、查询条件、全部匹配任务及重置方法。
  */
 export function useJobFilters(jobs: Ref<Job[]>) {
   const query = ref('')
@@ -90,7 +90,6 @@ export function useJobFilters(jobs: Ref<Job[]>) {
       filters: choices,
       filterMultiple: key !== 'status',
       filterSearch: choices.length > 6,
-      filterMethod: (value, row) => fields[key](row) === value,
     }
   }
   const filterColumns = computed(() => [
@@ -110,7 +109,6 @@ export function useJobFilters(jobs: Ref<Job[]>) {
     tags,
     filters,
     filtered,
-    searched,
     options,
     state,
     group,

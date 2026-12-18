@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { ChevronRight, CircleCheck, ChevronsUpDown } from '@lucide/vue'
+import { computed, ref } from 'vue'
+import { ChevronRight, CircleCheck } from '@lucide/vue'
 import UiPanel from '../../shared/components/UiPanel.vue'
+import UiTable from '../../shared/components/UiTable.vue'
+import UiMeter from '../../shared/components/UiMeter.vue'
 import UiButton from '../../shared/components/UiButton.vue'
 import UiSelect from '../../shared/components/UiSelect.vue'
 import UiAnimatedNumber from '../../shared/components/UiAnimatedNumber.vue'
@@ -11,7 +13,6 @@ import { workTime, type AnalysisSummary } from './analysis'
 const props = defineProps<{ summary: AnalysisSummary }>()
 const { jobs, navigate } = useDashboard()
 const limit = ref(30)
-const expanded = ref(false)
 const names = computed(
   () => new Map(jobs.value.map((job) => [job.id, job.definition.name || job.definition.key])),
 )
@@ -28,7 +29,15 @@ const ranked = computed(() => {
       const hits = job.hits[index] ?? 0
       // 频率高的任务即使平均耗时很短也会累积很多工作量。持续慢只看单次达阈值的占比。
       if (!job.count || hits * 5 < job.count * 4) return []
-      return [{ ...job, hits, confirmed: job.days >= 3 && job.count >= 5, ratio: hits / job.count }]
+      return [
+        {
+          ...job,
+          id: job.jobId,
+          hits,
+          confirmed: job.days >= 3 && job.count >= 5,
+          ratio: hits / job.count,
+        },
+      ]
     })
     .sort(
       (a, b) =>
@@ -39,9 +48,15 @@ const ranked = computed(() => {
     )
 })
 const confirmed = computed(() => ranked.value.filter((row) => row.confirmed).length)
-watch(limit, () => {
-  expanded.value = false
-})
+const columns = computed(() => [
+  { key: 'job', label: '任务名称', minWidth: 172 },
+  { key: 'status', label: '识别结果 · ' + confirmed.value + ' 个持续慢', width: 157 },
+  { key: 'ratio', label: '慢执行占比', minWidth: 190 },
+  { key: 'days', label: '执行天数', width: 92 },
+  { key: 'mean', label: '平均耗时', width: 110 },
+  { key: 'peak', label: '最长耗时', width: 110 },
+  { key: 'actions', label: '操作', width: 78 },
+])
 function inspect(jobId: string) {
   navigate('history', {
     jobId,
@@ -71,28 +86,22 @@ function inspect(jobId: string) {
       <CircleCheck :size="17" />
       {{ summary.slow.executions ? '当前阈值下暂无持续慢任务' : '近 7 天暂无有效耗时样本' }}
     </div>
-    <template v-else>
-      <div class="table-head">
-        <span>任务名称</span>
-        <span>识别结果 · {{ confirmed }} 个持续慢</span>
-        <span>慢执行占比</span>
-        <span>执行天数</span>
-        <span>平均耗时</span>
-        <span>最长耗时</span>
-      </div>
-      <UiButton
-        v-for="row in expanded ? ranked : ranked.slice(0, 5)"
-        :key="row.jobId"
-        variant="quiet"
-        class="slow-action"
-        @click="inspect(row.jobId)"
+    <div v-else class="slow-list" :style="{ '--rows': Math.min(5, ranked.length) }">
+      <UiTable
+        paginate
+        :rows="ranked"
+        :columns="columns"
+        :filter-search="String(limit)"
+        :min-width="910"
+        @select="inspect($event.id)"
       >
-        <span class="entry" :class="{ confirmed: row.confirmed }">
-          <strong :data-es-tooltip="names.get(row.jobId)">
-            {{ names.get(row.jobId) ?? row.jobId }}
-          </strong>
+        <template #job="{ row }">
+          <strong>{{ names.get(row.id) ?? row.id }}</strong>
+        </template>
+        <template #status="{ row }">
           <span
             class="status"
+            :class="{ confirmed: row.confirmed }"
             :data-es-tooltip="
               row.confirmed
                 ? '已满足持续慢任务的样本和占比要求'
@@ -101,35 +110,33 @@ function inspect(jobId: string) {
           >
             {{ row.confirmed ? '持续慢' : '观察中' }}
           </span>
+        </template>
+        <template #ratio="{ row }">
           <span class="ratio">
-            <span class="track"><i :style="{ width: row.ratio * 100 + '%' }" /></span>
+            <UiMeter :value="row.hits" :total="row.count" :class="{ confirmed: row.confirmed }" />
             <b>{{ Number((row.ratio * 100).toFixed(1)) }}%</b>
             {{ row.hits }} / {{ row.count }} 次
           </span>
-          <span>{{ row.days }} 天</span>
-          <span>
-            <small>平均</small>
-            {{ workTime(Math.round(row.meanMs)) }}
-          </span>
-          <span>
-            <small>最长</small>
-            {{ workTime(row.peakMs) }}
-          </span>
-          <ChevronRight :size="15" />
-        </span>
-      </UiButton>
-      <div v-if="ranked.length > 5" class="more">
-        <UiButton :icon="ChevronsUpDown" variant="text" @click="expanded = !expanded">
-          {{ expanded ? '收起' : '查看全部 ' + ranked.length + ' 个任务' }}
-        </UiButton>
-      </div>
-    </template>
+        </template>
+        <template #days="{ row }">{{ row.days }} 天</template>
+        <template #mean="{ row }">{{ workTime(Math.round(row.meanMs)) }}</template>
+        <template #peak="{ row }">{{ workTime(row.peakMs) }}</template>
+        <template #actions="{ row }">
+          <UiButton
+            :icon="ChevronRight"
+            variant="quiet"
+            label="查看慢执行记录"
+            @click.stop="inspect(row.id)"
+          />
+        </template>
+      </UiTable>
+    </div>
   </UiPanel>
 </template>
 <style scoped>
 .slow {
   container: slow / inline-size;
-  padding-bottom: 12px;
+  overflow: hidden;
 }
 .slow :deep(.es-panel-head) {
   padding-block: 13px;
@@ -155,48 +162,17 @@ function inspect(jobId: string) {
   color: var(--secondary);
   font-size: 13px;
   min-height: 58px;
-  margin: 0 var(--pad) 6px;
+  margin: 0 var(--pad) 18px;
   border-radius: 10px;
 }
 .healthy svg {
   color: var(--green);
 }
-.table-head,
-.entry {
-  display: grid;
-  align-items: center;
-  gap: 14px;
-  grid-template-columns: minmax(120px, 1.35fr) 115px minmax(200px, 1.5fr) 0.6fr 0.8fr 0.8fr 16px;
-  line-height: 1.55;
+.slow-list {
+  height: min(calc(110px + var(--rows) * 64px), max(240px, 52dvh));
 }
-.table-head {
-  padding: 9px var(--pad);
-  background: var(--subtle);
-  color: var(--muted);
-  font-size: 12px;
-}
-.slow-action.es-button {
-  display: block;
-  width: 100%;
-  height: auto;
-  text-align: left;
-  font-weight: 400;
-  padding: 13px calc(var(--pad) - 1px);
-  color: var(--secondary);
-}
-.entry {
-  width: 100%;
-  --accent: #7191c7;
-}
-.entry.confirmed {
-  --accent: #ea8739;
-}
-.entry strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-weight: 600;
-  color: var(--text);
-  white-space: nowrap;
+.slow-list :deep(tbody tr) {
+  cursor: pointer;
 }
 .status {
   font-size: 12px;
@@ -204,9 +180,8 @@ function inspect(jobId: string) {
   padding: 2px 9px;
   border-radius: 6px;
   background: var(--canvas);
-  justify-self: start;
 }
-.confirmed .status {
+.status.confirmed {
   background: var(--warning-soft);
   color: var(--warning);
 }
@@ -221,82 +196,17 @@ function inspect(jobId: string) {
   font-size: 13px;
   color: var(--text);
 }
-.track {
+.meter {
   flex: 1;
-  background: var(--canvas);
-  height: 6px;
   min-width: 28px;
-  overflow: hidden;
-  border-radius: 10px;
+  --meter-ink: var(--muted);
 }
-.track i {
-  display: block;
-  height: 100%;
-  background: var(--accent);
-  border-radius: inherit;
-  transition: width 0.42s;
+.meter.confirmed {
+  --meter-ink: var(--warning);
 }
-.entry small {
-  display: none;
-  font-size: 12px;
-  color: var(--muted);
-}
-.more {
-  text-align: center;
-}
-@container slow (max-width:860px) {
-  .table-head {
-    display: none;
-  }
-  .entry {
-    grid-template-columns: 1fr auto auto auto 16px;
-    gap: 7px 12px;
-    font-size: 12px;
-  }
-  .entry strong {
-    grid-column: 1/4;
-    font-size: 14px;
-  }
-  .entry svg {
-    grid-area: 1/5;
-  }
-  .entry small {
-    display: inline;
-  }
-  .ratio {
-    grid-column: 1;
-  }
-  .slow-action.es-button {
-    border-top: 1px solid var(--line);
-    border-radius: 0;
-  }
-}
-@container slow (max-width:570px) {
-  .entry {
-    grid-template-columns: repeat(2, minmax(0, 1fr)) auto 14px;
-    gap: 7px;
-  }
-  .entry strong {
-    grid-column: 1/3;
-  }
-  .entry svg {
-    grid-area: 1/4;
-  }
-  .ratio {
-    grid-column: 1/-1;
-  }
-  .entry > span:nth-child(4) {
-    grid-column: 3/5;
-    grid-row: 3;
-    text-align: right;
-  }
-  .entry > span:nth-child(5) {
-    grid-column: 1;
-    grid-row: 3;
-  }
-  .entry > span:nth-child(6) {
-    grid-column: 2;
-    grid-row: 3;
+@media (max-width: 800px) {
+  .slow-list {
+    height: clamp(300px, 55dvh, 500px);
   }
 }
 </style>

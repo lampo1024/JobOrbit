@@ -2,6 +2,7 @@
 import { computed, ref, onMounted, onUnmounted, type Component } from 'vue'
 import { PanelLeft, ChevronRight, Menu, CirclePause, AlertCircle, CircleCheck } from '@lucide/vue'
 import { useDashboard, type Page } from '../shared/dashboard'
+import UiLoading from '../shared/components/UiLoading.vue'
 import UiButton from '../shared/components/UiButton.vue'
 import Sidebar from './Sidebar.vue'
 import { destinations } from './navigation'
@@ -10,7 +11,18 @@ import BrandMark from './BrandMark.vue'
 import WorkspaceToolbar from './WorkspaceToolbar.vue'
 import ExecutionStatusBar from '../features/history/ExecutionStatusBar.vue'
 defineProps<{ view: Component }>()
-const { page, snapshot, navigate, access, allows, session, error, notice } = useDashboard()
+const {
+  page,
+  snapshot,
+  navigate,
+  access,
+  allows,
+  session,
+  error,
+  notice,
+  reading,
+  loadingIndicator,
+} = useDashboard()
 const current = computed(() => destinations.find((item) => item.key === page.value))
 const compact = ref(false),
   mobileOpen = ref(false)
@@ -37,6 +49,13 @@ onUnmounted(() => window.removeEventListener('keydown', closeMobile))
     <Sidebar :compact="compact" @navigate="mobileOpen = false" />
     <div class="es-workspace">
       <header class="es-top">
+        <div
+          v-if="loadingIndicator && loadingIndicator !== 'initial'"
+          class="progress"
+          role="status"
+        >
+          <span>{{ loadingIndicator === 'table' ? '正在刷新列表' : '正在更新页面数据' }}</span>
+        </div>
         <div class="es-tools es-crumb">
           <UiButton
             class="es-collapse"
@@ -89,7 +108,17 @@ onUnmounted(() => window.removeEventListener('keydown', closeMobile))
         </UiButton>
       </div>
       <main ref="viewport" class="es-viewport">
-        <div class="es-content" :data-page="page">
+        <!-- 保持页面挂载，确保初次加载、滚动位置恢复和组件尺寸测量照常进行。 -->
+        <div v-if="loadingIndicator === 'initial'" class="es-content pending">
+          <UiLoading :label="'正在加载' + (current?.label ?? '页面')" skeleton immediate />
+        </div>
+        <div
+          class="es-content"
+          :data-page="page"
+          :aria-busy="!!reading"
+          :inert="reading === 'initial'"
+          :class="{ 'initial-load': reading === 'initial' }"
+        >
           <div v-if="error" class="es-alert" role="alert">
             <AlertCircle :size="17" />
             {{ error }}
@@ -101,7 +130,15 @@ onUnmounted(() => window.removeEventListener('keydown', closeMobile))
             @enter="restoreScroll"
           >
             <KeepAlive>
-              <component :is="view" :key="page" />
+              <component
+                :is="view"
+                :key="page"
+                v-bind="
+                  page === 'history' || page === 'active' || page === 'failures'
+                    ? { section: page }
+                    : {}
+                "
+              />
             </KeepAlive>
           </Transition>
         </div>
@@ -117,6 +154,53 @@ onUnmounted(() => window.removeEventListener('keydown', closeMobile))
   </div>
 </template>
 <style scoped>
+.es-viewport {
+  position: relative;
+}
+.pending {
+  position: absolute;
+  inset: 0 0 auto;
+}
+.initial-load {
+  visibility: hidden;
+}
+.progress {
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  overflow: hidden;
+  background: var(--tint);
+  pointer-events: none;
+}
+.progress span {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+}
+.progress::after {
+  content: '';
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--primary);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .progress::after {
+    width: 32%;
+    animation: query 1.2s ease-in-out infinite;
+  }
+}
+@keyframes query {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(320%);
+  }
+}
+
 .policy-status {
   display: flex;
   align-items: center;

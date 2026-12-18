@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiLoading from '../../shared/components/UiLoading.vue'
 import { ref, computed, onMounted, onBeforeUnmount, shallowRef } from 'vue'
 import RunDialog from '../jobs/RunDialog.vue'
 import { delayText } from '../jobs/delay'
@@ -260,7 +261,8 @@ function cancel() {
       执行尝试
       <span class="es-count">{{ record.attempts.length }}</span>
     </h2>
-    <p v-if="!record.attempts.length" class="empty">暂无已完成的尝试</p>
+    <UiLoading v-if="loading && !record.attempts.length" label="正在加载执行详情" />
+    <p v-else-if="!record.attempts.length" class="empty">暂无已完成的尝试</p>
     <section v-for="attempt of record.attempts" :key="attempt.number" class="attempt">
       <header>
         <strong>第 {{ attempt.number }} 次尝试</strong>

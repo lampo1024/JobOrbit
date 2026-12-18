@@ -13,6 +13,14 @@ JobOrbit 可直接运行在 .NET 宿主中，支持内存和 MySQL 存储。管�
 | JobOrbit.AdminApi | ASP.NET Core 管理接口 |
 | JobOrbit.Dashboard | 含管理接口的可嵌入控制台，支持实时更新、版本回滚和运行统计 |
 
+## 1.5.0 更新
+
+六个包继续支持 .NET 10 和 .NET 11。请将直接引用的 JobOrbit 包一起升级到 1.5.0。
+
+- **管理路径变更**　默认入口从 `/scheduler/` 改为 `/job-orbit/`。如需保留旧入口，请在升级前将 `JobOrbit:Dashboard:Path` 设为 `/scheduler`。使用新入口时，请同步更新反向代理、书签和管理 API 调用地址。
+- **示例任务**　使用内置登录时，首次手动初始化可按需勾选示例，默认不创建。安装后可在「任务管理 → 添加示例任务」补选，已有任务和回收站中的任务不会被覆盖。
+- **管理面板**　运行概览显示下次调度唤醒倒计时。支持快速跳转，列表加载时显示进度提示，长表格滚动时保留表头和分页。发布业务事件的入口移至「触发器」。
+
 ## 1.4.0 更新
 
 六个包均提供 `net10.0` 和 `net11.0`。请将直接引用的 JobOrbit 包更新到同一版本。MySQL 沿用第 8 版表结构。原有 `IServiceCollection` 手工注册方式仍可使用。
@@ -44,7 +52,7 @@ var executionId = await scheduler.ScheduleAfterAsync<CheckPaymentJob>(
 安装一个包即可接入。只运行调度器时可以省略 `app.MapJobOrbit()`，此时无需登录服务。
 
 ```shell
-dotnet add package JobOrbit.AspNetCore --version 1.4.0
+dotnet add package JobOrbit.AspNetCore --version 1.5.0
 ```
 
 ```csharp
@@ -76,7 +84,7 @@ app.Run();
 
 ## Worker 项目
 
-已有 Generic Host 的项目安装 `JobOrbit.Persistence.MySql` 1.4.0 即可。新建控制台项目还需安装与目标框架对应的 `Microsoft.Extensions.Hosting`。默认使用内存，启动时无需 MySQL。
+已有 Generic Host 的项目安装 `JobOrbit.Persistence.MySql` 1.5.0 即可。新建控制台项目还需安装与目标框架对应的 `Microsoft.Extensions.Hosting`。默认使用内存，启动时无需 MySQL。
 
 ```csharp
 using JobOrbit;

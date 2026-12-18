@@ -1,18 +1,12 @@
 <script setup lang="ts">
+import UiTimestamp from '../../shared/components/UiTimestamp.vue'
 import { ref, shallowRef, computed } from 'vue'
 import { CalendarPlus, ChevronDown, Eye } from '@lucide/vue'
 import { api } from '../../shared/api'
 import { usePage, useDashboardChange } from '../../shared/dashboard'
 import { mergeRows } from '../../shared/liveUpdates'
 import type { Execution, Job } from '../../shared/models'
-import {
-  dateTime,
-  errorMessage,
-  jobState,
-  executionState,
-  elapsed,
-  contains,
-} from '../../shared/display'
+import { errorMessage, jobState, executionState, elapsed, contains } from '../../shared/display'
 import { groupBatches, type BackfillItem } from './batches'
 import PageHeading from '../../shared/components/PageHeading.vue'
 import UiListFilters from '../../shared/components/UiListFilters.vue'
@@ -129,7 +123,7 @@ const detailColumns = [
 ]
 </script>
 <template>
-  <div class="es-page">
+  <div class="es-page es-fill-page">
     <PageHeading title="补跑管理">
       <template v-if="can('backfill')">
         <UiSelect
@@ -150,7 +144,7 @@ const detailColumns = [
         </UiButton>
       </template>
     </PageHeading>
-    <UiTablePanel title="补跑批次" :count="filtered.length" @reset="reset">
+    <UiTablePanel fill title="补跑批次" :count="filtered.length" @reset="reset">
       <template #filters>
         <UiListFilters
           v-model:query="query"
@@ -171,7 +165,7 @@ const detailColumns = [
         "
         :columns="columns"
         :rows="filtered"
-        :filter-search="query + filter + range"
+        :filter-search="JSON.stringify([query, filter, range])"
         paginate
       >
         <template #job="{ row }">
@@ -196,38 +190,42 @@ const detailColumns = [
             取消或跳过 {{ row.done - row.passed - row.failed }}
           </small>
         </template>
-        <template #time="{ row }">{{ dateTime(row.first.createdAtUtc) }}</template>
+        <template #time="{ row }"><UiTimestamp :value="row.first.createdAtUtc" /></template>
         <template #actions="{ row }">
           <UiButton variant="text" :icon="Eye" label="批次明细" @click="showBatch(row.id)" />
         </template>
+        <template #beforePager>
+          <div v-if="before" class="more">
+            筛选范围为已加载的 {{ batches.length }} 个批次
+            <UiButton
+              variant="text"
+              :icon="ChevronDown"
+              :loading="loading"
+              :disabled="busy"
+              @click="older"
+            >
+              加载更早批次
+            </UiButton>
+          </div>
+        </template>
       </UiTable>
-      <div v-if="before" class="more">
-        筛选范围为已加载的 {{ batches.length }} 个批次
-        <UiButton
-          variant="text"
-          :icon="ChevronDown"
-          :loading="loading"
-          :disabled="busy"
-          @click="older"
-        >
-          加载更早批次
-        </UiButton>
-      </div>
     </UiTablePanel>
     <UiDrawer v-if="detail" title="补跑批次明细" :width="690" @close="selected = ''">
-      <strong>{{ detail.first.name || detail.first.key }} · {{ labels[detail.status] }}</strong>
-      <small>批次号 {{ detail.first.batchId }}</small>
-      <p>
-        已结束 {{ detail.done }} / {{ detail.total }} · 成功 {{ detail.passed }} · 失败
-        {{ detail.failed }}
-      </p>
-      <p v-if="detail.missing" class="failure">
-        另有 {{ detail.missing }} 条执行明细已清理或不可见。
-      </p>
-      <p v-else-if="!detail.first.size">旧批次未保存计划总数，统计仅包含现存记录。</p>
-      <p v-if="detailError" class="failure" role="alert">{{ detailError }}</p>
+      <template #summary>
+        <strong>{{ detail.first.name || detail.first.key }} · {{ labels[detail.status] }}</strong>
+        <small>批次号 {{ detail.first.batchId }}</small>
+        <p>
+          已结束 {{ detail.done }} / {{ detail.total }} · 成功 {{ detail.passed }} · 失败
+          {{ detail.failed }}
+        </p>
+        <p v-if="detail.missing" class="failure">
+          另有 {{ detail.missing }} 条执行明细已清理或不可见。
+        </p>
+        <p v-else-if="!detail.first.size">旧批次未保存计划总数，统计仅包含现存记录。</p>
+        <p v-if="detailError" class="failure" role="alert">{{ detailError }}</p>
+      </template>
       <UiTable :columns="detailColumns" :rows="detail.rows" paginate :min-width="520">
-        <template #planned="{ row }">{{ dateTime(row.scheduledAtUtc) }}</template>
+        <template #planned="{ row }"><UiTimestamp :value="row.scheduledAtUtc" /></template>
         <template #state="{ row }"><StatusBadge :state="executionState(row.status)" /></template>
         <template #attempt="{ row }">{{ row.attempt }}</template>
         <template #cost="{ row }">{{ elapsed(row.durationMs ?? null) }}</template>

@@ -83,6 +83,7 @@ onMounted(() => {
   document.addEventListener('focusout', leave, true)
   document.addEventListener('pointerdown', close, true)
   document.addEventListener('scroll', close, true)
+  window.addEventListener('hashchange', close)
 })
 onBeforeUnmount(() => {
   close()
@@ -93,6 +94,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('focusout', leave, true)
   document.removeEventListener('pointerdown', close, true)
   document.removeEventListener('scroll', close, true)
+  window.removeEventListener('hashchange', close)
 })
 </script>
 <template>

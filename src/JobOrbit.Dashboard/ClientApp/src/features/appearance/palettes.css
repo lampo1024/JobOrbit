@@ -1,68 +1,24 @@
-/* 所有浮层随文档根使用同一主题，成功、危险、警告仍保持固定含义。 */
-:root[data-palette] {
-  --tint: color-mix(in srgb, var(--primary) 9%, white);
-  --line: color-mix(in srgb, var(--primary) 6%, #ebedf0);
-  --text: color-mix(in srgb, var(--primary) 10%, #151d2c);
-  --secondary: color-mix(in srgb, var(--primary) 10%, #535e70);
-  --muted: color-mix(in srgb, var(--primary) 9%, #687486);
-  --hys-ui-border: color-mix(in srgb, var(--primary) 6%, #e0e4e9);
-}
-:root[data-palette] .es-brand img,
-:root[data-palette] .es-brand-mobile img {
-  filter: var(--brand-tone, none);
-}
-:root[data-palette='iris'] {
-  --brand-tone: hue-rotate(38deg);
-}
-:root[data-palette='rose'] {
-  --brand-tone: hue-rotate(120deg);
-}
-:root[data-palette='lagoon'] {
-  --brand-tone: hue-rotate(-56deg);
-}
-:root[data-palette='amber'] {
-  --brand-tone: hue-rotate(166deg);
-}
-:root[data-palette='midnight'] {
-  --brand-tone: brightness(1.25) saturate(0.82);
-}
-:root[data-palette='pine'] {
-  --brand-tone: hue-rotate(-62deg) brightness(1.35);
-}
-/* 全局明暗与侧栏配色分离，浮层即使挂载在 body 下也能继承语义色。 */
+/* 浮层会挂载到 body，明暗层级必须由根元素统一提供。 */
 :root[data-palette-mode='dark'] {
   color-scheme: dark;
-  --text: color-mix(in srgb, var(--primary) 9%, white);
-  --secondary: color-mix(in srgb, var(--primary) 10%, #c4cfdc);
-  --muted: color-mix(in srgb, var(--primary) 14%, #9aa9bb);
-  --line: color-mix(in srgb, var(--primary) 16%, var(--surface));
-  --tint: color-mix(in srgb, var(--primary) 14%, var(--surface));
-  --subtle: color-mix(in srgb, var(--primary) 5%, var(--surface));
-  --track: color-mix(in srgb, var(--primary) 11%, var(--surface));
-  --scroll-thumb: color-mix(in srgb, var(--muted) 44%, var(--surface));
-  --empty-icon: var(--muted);
-  --log-surface: color-mix(in srgb, var(--canvas) 80%, var(--rail));
-  --log-head: color-mix(in srgb, var(--primary) 10%, var(--surface));
-  --log-line: var(--line);
-  --log-action: var(--primary);
-  --log-hint: var(--muted);
-  --log-text: var(--text);
-  --log-secondary: var(--secondary);
-  --log-hover: var(--tint);
-  --log-glint: var(--primary);
-  --green: #63dfb6;
-  --danger: #ff8e9d;
-  --warning: #f8c27b;
-  --violet: #bda6ff;
-  --cyan: #6ad6ec;
-  --success-soft: color-mix(in srgb, var(--green) 11%, var(--surface));
-  --danger-soft: color-mix(in srgb, var(--danger) 12%, var(--surface));
-  --warning-soft: color-mix(in srgb, var(--warning) 11%, var(--surface));
-  --violet-soft: color-mix(in srgb, var(--violet) 13%, var(--surface));
-  --cyan-soft: color-mix(in srgb, var(--cyan) 12%, var(--surface));
-  --hys-ui-border: color-mix(in srgb, var(--primary) 23%, var(--surface));
+  --text: #f2f3f5;
+  --secondary: #c0c4ca;
+  --muted: #9ca3ad;
+  --line: color-mix(in srgb, white 9%, var(--surface));
+  --tint: color-mix(in srgb, var(--primary) 12%, var(--surface));
+  --subtle: color-mix(in srgb, white 3%, var(--surface));
+  --track: color-mix(in srgb, white 7%, var(--surface));
+  --scroll-thumb: #525860;
+  --panel-shadow: none;
+  --floating-shadow: 0 8px 24px #0003;
+  --green: #71d4ad;
+  --danger: #ff9093;
+  --warning: #edbc75;
+  --violet: #bfabf7;
+  --cyan: #85cedf;
+  --hys-ui-border: color-mix(in srgb, white 17%, var(--surface));
 }
-:root[data-palette-mode='dark'] [data-hys-ui] {
+:root[data-palette] [data-hys-ui] {
   --hys-ui-theme-bg: var(--canvas);
   --hys-ui-theme-surface: var(--surface);
   --hys-ui-theme-surface-alt: var(--subtle);
@@ -71,28 +27,9 @@
   --hys-ui-theme-border: var(--hys-ui-border);
   --hys-ui-theme-primary: var(--primary);
   --hys-ui-theme-primary-soft: var(--tint);
-  --hys-ui-theme-primary-hover: color-mix(in srgb, var(--primary) 78%, white);
+  --hys-ui-theme-primary-hover: color-mix(in srgb, var(--primary) 90%, var(--text));
   --hys-ui-theme-green: var(--green);
   --hys-ui-theme-red: var(--danger);
   --hys-ui-theme-orange: var(--warning);
   --hys-ui-theme-purple: var(--violet);
-}
-:root[data-palette-mode='dark'] .es-panel {
-  box-shadow: 0 4px 14px #00000012;
-}
-
-/* 七套配色都为左侧导航保留独立的深色底，菜单对比度不依赖正文模式。 */
-:root[data-palette] .es-side {
-  --text: #f5f8ff;
-  --secondary: #c3cde3;
-  --muted: #95a5c5;
-  --line: #ffffff15;
-  --nav-selected: color-mix(in srgb, var(--primary) 78%, #22397b);
-  --nav-ink: white;
-  --nav-symbol: white;
-  color: var(--text);
-}
-:root[data-palette-mode='dark'] .es-side {
-  --nav-selected: color-mix(in srgb, var(--primary) 19%, var(--rail));
-  --nav-symbol: var(--primary);
 }

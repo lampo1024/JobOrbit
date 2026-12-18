@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiLoading from '../../shared/components/UiLoading.vue'
 import { ref, shallowRef, onMounted, defineAsyncComponent } from 'vue'
 import { Plus, Pencil } from '@lucide/vue'
 import { api } from '../../shared/api'
@@ -51,7 +52,7 @@ onMounted(reload)
         添加触发器
       </UiButton>
     </div>
-    <p v-if="loading">正在读取调度规则…</p>
+    <UiLoading v-if="loading && !rules.length" label="正在读取调度规则" />
     <p v-else-if="error" role="alert">{{ error }}</p>
     <p v-else-if="!rules.length">还没有触发器{{ canRunNow ? '，可手动执行任务' : '' }}。</p>
     <div v-for="rule in rules" :key="rule.id" class="rule">

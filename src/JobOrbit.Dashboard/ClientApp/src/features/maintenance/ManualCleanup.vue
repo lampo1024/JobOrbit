@@ -215,7 +215,7 @@ async function clean() {
   font-weight: 600;
   background: var(--surface);
   border-color: var(--line);
-  box-shadow: 0 1px 4px #1b3a6510;
+  box-shadow: var(--panel-shadow);
 }
 .fields {
   display: grid;

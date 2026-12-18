@@ -330,10 +330,10 @@ onDeactivated(() => {
   min-height: 0;
   padding: clamp(12px, 1.3vw, 18px);
   --line-height: 32px;
-  --mobile-height: 54px;
+  --mobile-height: 56px;
 }
 .relaxed {
-  --line-height: 42px;
+  --line-height: 40px;
   --mobile-height: 68px;
 }
 .log-tools {
@@ -352,21 +352,20 @@ onDeactivated(() => {
   flex: 1;
   min-height: 0;
   overflow: hidden;
-  border-radius: 11px;
-  color: var(--log-text, #dfebff);
-  background: linear-gradient(110deg, #263f741c, transparent 56%), var(--log-surface, #0e192f);
-  border: 1px solid #839bd233;
+  border-radius: var(--radius);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
   font-size: 13px;
-  --mono: 'Cascadia Mono', Consolas, monospace;
 }
 .stream {
-  --heading-height: 38px;
+  --heading-height: 40px;
   --row-height: var(--line-height);
   flex: 1;
   min-width: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-color: #435373 transparent;
+  scrollbar-color: var(--scroll-thumb) transparent;
   scrollbar-width: thin;
   padding-bottom: 6px;
 }
@@ -378,16 +377,13 @@ onDeactivated(() => {
 }
 .empty {
   height: 100%;
-  --surface: #152441;
-  --secondary: #c5d6ec;
-  --primary: #a4cafe;
 }
 .stream .earlier {
-  color: var(--log-action, #93beff);
+  color: var(--primary);
   width: 100%;
 }
 .stream .earlier:not(:disabled):hover {
-  background: var(--log-hover, #1d304c);
+  background: var(--subtle);
 }
 .day,
 .line {
@@ -395,7 +391,7 @@ onDeactivated(() => {
   grid-template-columns: 124px 100px minmax(0, 1fr) 104px 76px 94px;
   gap: 12px;
   align-items: center;
-  padding-inline: 18px;
+  padding-inline: var(--pad);
   line-height: 18px;
 }
 .day {
@@ -403,10 +399,10 @@ onDeactivated(() => {
   z-index: 2;
   top: 0;
   height: var(--heading-height);
-  background: linear-gradient(115deg, #36588b33, transparent), var(--log-head, #192746);
-  color: var(--log-secondary, #acbfd9);
+  background: var(--subtle);
+  color: var(--secondary);
   font-size: 12px;
-  box-shadow: inset 0 -1px var(--log-line, #2d405e);
+  box-shadow: inset 0 -1px var(--line);
 }
 .day-label,
 .phase,
@@ -414,56 +410,41 @@ onDeactivated(() => {
   display: flex;
   align-items: center;
   min-width: 0;
-  gap: 7px;
+  gap: 8px;
 }
 .day-label {
-  color: var(--log-text, #d6e4fc);
+  color: var(--text);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 .line {
   min-height: var(--row-height);
   isolation: isolate;
-  --phase: #b2c3de;
+  --phase: var(--secondary);
 }
-/* 各列共用视口坐标，让同一道亮线连续扫过字形。背景、图标和分隔线保持静止。 */
-@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
-  @supports (background-clip: text) or (-webkit-background-clip: text) {
-    .line.arriving .ink {
-      -webkit-background-clip: text;
-      background-clip: text;
-      background-size: 240vw 100%;
-      background-attachment: fixed;
-      background-repeat: no-repeat;
-      animation: log-text-sweep 1100ms linear var(--arrival-delay);
-    }
-    @keyframes log-text-sweep {
-      from,
-      to {
-        -webkit-text-fill-color: transparent;
-        background-image: linear-gradient(
-          96deg,
-          currentColor 44%,
-          var(--log-glint, #65dfff) 48.5%,
-          #ffffff 50%,
-          #abf1ff 51%,
-          currentColor 54%
-        );
-      }
-      from {
-        background-position: -135vw center;
-      }
-      to {
-        background-position: -5vw center;
-      }
-    }
+/* 时间、状态和任务名按阅读顺序出现。避免整行扫光在高频日志中反复触发大面积重绘。 */
+@media (prefers-reduced-motion: no-preference) {
+  .arriving .ink {
+    animation: log-arrive 260ms var(--ease) var(--arrival-delay) backwards;
+  }
+  .arriving .phase .ink {
+    animation-delay: calc(var(--arrival-delay) + 40ms);
+  }
+  .arriving .job .ink {
+    animation-delay: calc(var(--arrival-delay) + 80ms);
+  }
+}
+@keyframes log-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
   }
 }
 .boundary {
-  box-shadow: inset 0 1px var(--log-line, #22314a);
+  box-shadow: inset 0 1px var(--line);
 }
 .line:is(:hover, :focus-within) {
-  background: var(--log-hover, #1b2c47);
+  background: var(--subtle);
 }
 time,
 .key,
@@ -473,36 +454,33 @@ time,
 }
 time {
   display: inline-flex;
-  color: var(--log-secondary, #bdcde6);
+  color: var(--secondary);
 }
 .millis,
 .key {
-  color: var(--log-hint, #889eba);
+  color: var(--muted);
 }
 .phase {
   justify-self: start;
   color: var(--phase);
-  background: color-mix(in srgb, var(--phase) 9%, transparent);
-  padding: 2px 7px;
-  border-radius: 6px;
   font-size: 12px;
   font-weight: 500;
   white-space: nowrap;
 }
 .Running {
-  --phase: #7ac7ff;
+  --phase: var(--primary);
 }
 .Succeeded {
-  --phase: #56dbb3;
+  --phase: var(--green);
 }
 .Failed,
 .TimedOut {
-  --phase: #ff949b;
-  background: #ff556809;
+  --phase: var(--danger);
+  background: var(--danger-soft);
 }
 .Cancelled,
 .Interrupted {
-  --phase: #ffd18b;
+  --phase: var(--warning);
 }
 .job {
   gap: 10px;
@@ -514,7 +492,7 @@ time {
   white-space: nowrap;
 }
 .name {
-  color: var(--log-text, #edf4ff);
+  color: var(--text);
 }
 .key {
   max-width: 45%;
@@ -522,7 +500,7 @@ time {
 }
 .retry {
   flex: none;
-  color: #ffd18b;
+  color: var(--warning);
   font-size: 12px;
 }
 .elapsed {
@@ -530,12 +508,12 @@ time {
   white-space: nowrap;
 }
 .line .elapsed {
-  color: var(--phase);
+  color: var(--secondary);
   font-variant-numeric: tabular-nums;
 }
 .attempt {
   text-align: center;
-  color: var(--log-hint, #a5b8d4);
+  color: var(--muted);
   font-size: 12px;
   white-space: nowrap;
 }
@@ -548,15 +526,15 @@ time {
 .line .identity {
   /* 仅放开行内操作的默认最小高度，避免按钮将紧凑行撑到 38px。 */
   min-height: 0;
-  height: 26px;
+  height: 28px;
   padding: 0 5px;
-  color: var(--log-action, #99b7e3);
-  border-radius: 5px;
+  color: var(--secondary);
+  border-radius: 4px;
 }
 .line .identity:not(:disabled):hover,
 .line .identity:focus-visible {
-  color: var(--log-text, #d6e8ff);
-  background: var(--log-hover, #2d4569);
+  color: var(--text);
+  background: var(--subtle);
 }
 .hint {
   display: flex;

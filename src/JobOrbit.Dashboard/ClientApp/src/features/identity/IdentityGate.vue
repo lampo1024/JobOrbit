@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiLoading from '../../shared/components/UiLoading.vue'
 import {
   defineAsyncComponent,
   computed,
@@ -14,7 +15,6 @@ import {
   LockKeyhole,
   ShieldCheck,
   ArrowRight,
-  Rocket,
   RotateCw,
   LogOut,
   Database,
@@ -25,11 +25,9 @@ import {
   TriangleAlert,
   ChevronDown,
   Radio,
-  Orbit,
 } from '@lucide/vue'
 import { HysInput } from 'hys-ui'
 import { version } from '../../../package.json'
-import OrbitSky from '../../shared/components/OrbitSky.vue'
 import BrandMark from '../../layout/BrandMark.vue'
 import UiButton from '../../shared/components/UiButton.vue'
 import UiDialog from '../../shared/components/UiDialog.vue'
@@ -38,7 +36,6 @@ import { clock } from '../../shared/display'
 import { authRequest, identityKey, type IdentityState, type Step } from './identity'
 import { createPlayback } from './playback'
 import OrbitDisplay from './OrbitDisplay.vue'
-import SpaceBackdrop from './SpaceBackdrop.vue'
 import SetupSamples from './SetupSamples.vue'
 
 // 验证身份并完成初始化后才加载工作区，登录页不提前解析表格与图表。
@@ -96,7 +93,7 @@ const title = computed(() =>
 )
 const subtitle = computed(() =>
   !setup.value
-    ? '使用 JobOrbit 独立管理员账号登录。'
+    ? '使用 JobOrbit 管理员账号登录。'
     : failed.value
       ? '已保留完成的步骤，可在下方查看详情。'
       : complete.value
@@ -219,12 +216,7 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <App v-if="view === 'dashboard'" />
-  <div
-    v-else
-    class="orbit-shell"
-    :class="{ install: setup, preparing: setup && phase === 'pending', light }"
-  >
-    <SpaceBackdrop :key="String(light)" :light="light" />
+  <div v-else class="orbit-shell" :class="{ install: setup, light }">
     <header class="orbit-nav">
       <div class="orbit-logo">
         <BrandMark />
@@ -236,12 +228,12 @@ onBeforeUnmount(() => {
           {{ username }}
         </span>
         <UiButton v-if="setup" variant="quiet" label="退出登录" :icon="LogOut" @click="logout" />
-        <span v-else class="product">JOBORBIT &nbsp; / &nbsp; {{ version }}</span>
+        <span v-else class="product">v{{ version }}</span>
       </div>
     </header>
     <main class="gate">
       <section class="orbit-stage">
-        <OrbitDisplay :percent="percent" :setup="setup" :failed="failed" :light="light" />
+        <OrbitDisplay :percent="percent" :setup="setup" :failed="failed" />
         <div class="orbit-title">
           <h1>
             {{
@@ -252,32 +244,20 @@ onBeforeUnmount(() => {
                     ? '等待恢复'
                     : phase === 'running'
                       ? '正在初始化'
-                      : '准备就绪'
-                : 'JobOrbit'
+                      : '等待初始化'
+                : '任务调度控制台'
             }}
           </h1>
-          <p>
-            {{
-              setup
-                ? phase === 'running'
-                  ? stages[stageIndex]?.label
-                  : latest?.message || '正在连接进度流'
-                : '任务调度管理中心'
-            }}
-          </p>
+          <p v-if="setup && phase === 'running'">{{ stages[stageIndex]?.label }}</p>
         </div>
       </section>
-      <section class="glass" :class="{ 'is-setup': setup }">
-        <div class="flight" aria-hidden="true"><OrbitSky /></div>
+      <section class="access-panel" :class="{ 'is-setup': setup }">
         <template v-if="view === 'loading'">
-          <p>{{ error || '正在连接 JobOrbit…' }}</p>
+          <p v-if="error" role="alert">{{ error }}</p>
+          <UiLoading v-else label="正在连接 JobOrbit" />
           <UiButton v-if="error" @click="run(synchronize)">重新连接</UiButton>
         </template>
         <template v-else>
-          <div class="eyebrow">
-            <span />
-            {{ setup ? '系统初始化' : '管理控制台' }}
-          </div>
           <h2>{{ title }}</h2>
           <p class="sub" :class="{ 'live-caption': phase === 'running' }" aria-live="polite">
             <span :key="latest?.id">{{ subtitle }}</span>
@@ -289,7 +269,7 @@ onBeforeUnmount(() => {
                 v-model="username"
                 class="auth-field"
                 aria-label="管理员账号"
-                placeholder="请输入管理员账号"
+                placeholder="输入账号"
                 autocomplete="username"
                 :maxlength="100"
               >
@@ -305,7 +285,7 @@ onBeforeUnmount(() => {
                 show-password
                 aria-label="登录密码"
                 autocomplete="current-password"
-                placeholder="请输入当前密码"
+                placeholder="输入登录密码"
                 :maxlength="256"
               >
                 <template #prefix><LockKeyhole :size="18" /></template>
@@ -334,7 +314,6 @@ onBeforeUnmount(() => {
               v-for="(s, i) in stages"
               :key="s.label"
               class="stage"
-              :style="{ '--n': i }"
               :class="{
                 done: percent >= s.to,
                 current: stageIndex === i,
@@ -394,7 +373,7 @@ onBeforeUnmount(() => {
             :disabled="busy"
             @click="signIn"
           >
-            登 录
+            登录
             <ArrowRight :size="18" />
           </UiButton>
           <UiButton
@@ -405,7 +384,7 @@ onBeforeUnmount(() => {
             :disabled="
               !online || busy || phase === 'running' || (choosingSamples && !sampleKeys.length)
             "
-            :icon="complete ? ArrowRight : failed ? RotateCw : Rocket"
+            :icon="failed ? RotateCw : ArrowRight"
             @click="begin"
           >
             {{
@@ -436,12 +415,8 @@ onBeforeUnmount(() => {
       </section>
     </main>
     <footer class="orbit-footer">
-      <span>
-        <Orbit :size="14" />
-        {{ setup ? '系统初始化' : '管理员入口' }}
-      </span>
-      <span class="footer-lines"></span>
-      <span>任务调度管理系统</span>
+      <span>{{ setup ? '系统初始化' : '管理员入口' }}</span>
+      <span>{{ setup ? 'JobOrbit v' + version : '任务调度管理系统' }}</span>
     </footer>
     <UiTooltipHost />
   </div>
@@ -471,4 +446,3 @@ onBeforeUnmount(() => {
 }
 </style>
 <style scoped src="./identity.css"></style>
-<style scoped src="./light.css"></style>

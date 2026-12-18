@@ -242,7 +242,7 @@ watch(target, () => {
   border-radius: 3px;
 }
 .plot-labels .hot {
-  background: #ec9c42;
+  background: var(--warning);
 }
 .plot-labels b {
   margin-left: auto;
@@ -266,7 +266,7 @@ watch(target, () => {
 .axis,
 .ticks {
   color: var(--muted);
-  font-size: 11px;
+  font: 12px/16px var(--mono);
 }
 .bars {
   position: absolute;
@@ -294,12 +294,11 @@ watch(target, () => {
   right: 11%;
   height: var(--h);
   min-height: 2px;
-  background: linear-gradient(var(--primary), color-mix(in srgb, var(--sky) 50%, var(--surface)));
+  background: var(--primary);
   border-radius: 4px 4px 1px 1px;
-  transition: height 0.25s ease;
 }
 .column.hot:after {
-  background: linear-gradient(#e99a39, #ffca84);
+  background: var(--warning);
 }
 .column.dim:after {
   opacity: 0.34;

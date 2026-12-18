@@ -167,8 +167,6 @@ small {
   color: var(--muted);
 }
 .setup {
-  --surface: transparent;
-  --secondary: var(--sub);
   max-height: clamp(210px, 34dvh, 340px);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -177,18 +175,18 @@ small {
   padding: 2px 6px 2px 2px;
 }
 .setup h3 {
-  margin-block: 7px;
-  color: var(--light);
+  margin-block: 8px;
+  color: var(--primary);
 }
 .setup .option {
   color: inherit;
   padding: 8px 10px;
 }
 .setup .option:focus-within {
-  outline: 2px solid var(--light);
+  outline: 2px solid var(--primary);
 }
 .setup :deep(.hys-ui-checkbox-box:not(.hys-ui-checkbox-checked)) {
-  border-color: var(--sub);
+  border-color: var(--secondary);
   background: transparent;
 }
 @container catalog (max-width:600px) {

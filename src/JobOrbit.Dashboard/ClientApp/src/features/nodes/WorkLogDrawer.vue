@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiLoading from '../../shared/components/UiLoading.vue'
 import { computed, onMounted, ref, shallowRef } from 'vue'
 import { CircleCheck, TriangleAlert, CircleX, Clock3 } from '@lucide/vue'
 import { api } from '../../shared/api'
@@ -141,7 +142,7 @@ onMounted(load)
         </ol>
         <p v-else>没有匹配的工作日志</p>
       </template>
-      <p v-else-if="loading" role="status">正在读取工作日志…</p>
+      <UiLoading v-else-if="loading" label="正在读取工作日志" />
     </div>
   </UiDrawer>
 </template>

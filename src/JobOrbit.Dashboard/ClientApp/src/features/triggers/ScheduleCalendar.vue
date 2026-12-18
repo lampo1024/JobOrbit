@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiLoading from '../../shared/components/UiLoading.vue'
 import { ref, computed, onMounted } from 'vue'
 import { api } from '../../shared/api'
 import { useDashboard } from '../../shared/dashboard'
@@ -81,7 +82,8 @@ onMounted(load)
     <p>默认未来 7 天，按浏览器时区显示。固定延迟与自定义规则仅展示已确定的下一次。</p>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="plan.truncated">仅展示每条规则前 500 次、合计最多 5000 次。请缩小范围查看其余计划。</p>
-    <p v-if="!loading && !days.size">暂无可预览的触发计划</p>
+    <UiLoading v-if="loading && !days.size" label="正在加载调度日历" />
+    <p v-else-if="!error && !days.size">暂无可预览的触发计划</p>
     <div class="days">
       <section v-for="[date, slots] in days" :key="date">
         <strong>{{ date }} · {{ slots.length }} 次</strong>

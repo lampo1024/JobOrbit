@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiTimestamp from '../../shared/components/UiTimestamp.vue'
 import { computed, ref, shallowRef, onDeactivated, watch } from 'vue'
 import {
   ListFilter,
@@ -18,7 +19,6 @@ import { downloadJson } from '../../shared/download'
 import { usePage } from '../../shared/dashboard'
 import { api } from '../../shared/api'
 import { concurrencyPolicies, jobStatuses, type Job } from '../../shared/models'
-import UiAnimatedNumber from '../../shared/components/UiAnimatedNumber.vue'
 import { useJobStatistics } from './jobStatistics'
 import ExecutionDetails from '../history/ExecutionDetails.vue'
 import BatchRunButton from '../../shared/components/BatchRunButton.vue'
@@ -26,7 +26,6 @@ import type { Execution } from '../../shared/models'
 import {
   executionState,
   errorMessage,
-  dateTime,
   jobState,
   policyLabel,
   statusOptions,
@@ -45,13 +44,11 @@ import JobDetails from './JobDetails.vue'
 import JobVersions from './JobVersions.vue'
 import RunDialog from './RunDialog.vue'
 import JobEditor from './JobEditor.vue'
-import EventPublisher from './EventPublisher.vue'
 import { concurrencyLabels } from './policies'
 import { useJobFilters } from './jobFilters'
 import { groupLabel } from '../groups/groupLabels'
 const selected = ref('')
 const moreOpen = ref(false)
-const extraCount = computed(() => [group.value, handler.value, policy.value].filter(Boolean).length)
 const running = shallowRef<Job>(),
   source = shallowRef<Job>()
 const details = ref(''),
@@ -60,7 +57,8 @@ const editing = shallowRef<Job | null>()
 const { load, stats, schedules, period, range, delayed } = useJobStatistics()
 function successRate(id: string) {
   const row = stats.value.get(id)
-  return row?.total ? (row.succeeded / row.total) * 100 : null
+  // 列表直接显示统计值，避免用户在滚动或切换分页时读到动画过程中的虚假成功率。
+  return row?.total ? Number(((row.succeeded / row.total) * 100).toFixed(2)) + '%' : '—'
 }
 const last = shallowRef<Execution>()
 const batchItems = computed(() =>
@@ -87,7 +85,6 @@ const {
   error,
   can,
   canRunNow,
-  access,
 } = usePage(async (target) => {
   await load()
   if (target?.create && can('edit')) editing.value = null
@@ -99,7 +96,6 @@ const {
   tags,
   filters,
   filtered,
-  searched,
   options,
   state,
   group,
@@ -108,6 +104,18 @@ const {
   filterColumns,
   resetFilters,
 } = useJobFilters(jobs)
+const filterCount = computed(
+  () =>
+    [
+      query.value.trim(),
+      tag.value,
+      range.value,
+      state.value,
+      group.value,
+      handler.value,
+      policy.value,
+    ].filter(Boolean).length,
+)
 const current = computed(() => jobs.value.find((j) => j.id === details.value))
 const versionId = ref('')
 const versionJob = computed(() => jobs.value.find((j) => j.id === versionId.value))
@@ -154,7 +162,7 @@ const columns = computed(() => [
   ...filterColumns.value,
   { key: 'schedule', label: '触发器 / 下次执行', minWidth: 132 },
   { key: 'last', label: '最近结果', minWidth: 131 },
-  { key: 'rate', label: '成功率', width: 72 },
+  { key: 'rate', align: 'right' as const, label: '成功率', width: 72 },
   { key: 'actions', label: '操作', width: readOnly.value ? 82 : 112, fixed: 'right' as const },
 ])
 function batch(status: number) {
@@ -209,7 +217,7 @@ function copy(job: Job) {
 }
 </script>
 <template>
-  <div class="es-page">
+  <div class="es-page es-fill-page">
     <PageHeading title="任务管理" :selected="checked.length" :limit="100" @clear="checked = []">
       <UiButton
         :variant="state === 'Deleted' ? 'text' : 'default'"
@@ -295,20 +303,22 @@ function copy(job: Job) {
     <JobSamplesDialog v-if="choosingSamples" @close="choosingSamples = false" />
     <UiTablePanel
       layout="tags"
+      :filters-open="moreOpen"
       :title="state === 'Deleted' ? '回收站' : '任务列表'"
       :count="filtered.length"
+      fill
       @reset="resetList"
     >
       <template #filterActions>
         <UiButton
           class="more-filters"
-          :variant="extraCount || moreOpen ? 'text' : 'quiet'"
+          :variant="filterCount || moreOpen ? 'text' : 'quiet'"
           :icon="ListFilter"
-          :label="moreOpen ? '收起列筛选' : '展开列筛选'"
+          :label="moreOpen ? '收起筛选' : '展开筛选'"
           :aria-expanded="moreOpen"
           @click="moreOpen = !moreOpen"
         >
-          <span v-if="extraCount">{{ extraCount }}</span>
+          <span v-if="filterCount">{{ filterCount }}</span>
         </UiButton>
       </template>
       <template #filters>
@@ -354,11 +364,12 @@ function copy(job: Job) {
       </template>
       <UiTable
         v-model:filters="filters"
-        :rows="searched"
+        :rows="filtered"
         :filter-search="JSON.stringify([query, tag])"
         :columns="columns"
         :selected="selected"
         paginate
+        manual-filtering
         :min-width="readOnly ? 976 : 1052"
         empty="没有符合条件的任务"
         @select="selected = $event.id"
@@ -413,15 +424,11 @@ function copy(job: Job) {
           </UiButton>
           <div v-if="schedules.has(row.id)" class="pair">
             <span>{{ schedules.get(row.id)?.count }} 个触发器</span>
-            <small>
-              {{
-                jobState(row.status) !== 'Active'
-                  ? '调度已停止'
-                  : schedules.get(row.id)?.next
-                    ? dateTime(schedules.get(row.id)?.next)
-                    : schedules.get(row.id)?.note
-              }}
+            <small v-if="jobState(row.status) !== 'Active'">调度已停止</small>
+            <small v-else-if="schedules.get(row.id)?.next">
+              <UiTimestamp :value="schedules.get(row.id)?.next" />
             </small>
+            <small v-else>{{ schedules.get(row.id)?.note }}</small>
           </div>
           <small v-else-if="!delayed.has(row.id)">
             {{ row.httpReservationsOnly ? '暂无预约' : '未配置' }}
@@ -436,17 +443,17 @@ function copy(job: Job) {
             >
               <StatusBadge :state="executionState(stats.get(row.id)!.lastStatus)" />
             </UiButton>
-            <small>{{ dateTime(stats.get(row.id)?.lastCompletedAtUtc) }}</small>
+            <small><UiTimestamp :value="stats.get(row.id)?.lastCompletedAtUtc" /></small>
           </div>
           <small v-else>暂无执行</small>
         </template>
         <template #rate="{ row }">
-          <div class="pair">
+          <div class="pair rate">
             <strong>
-              <UiAnimatedNumber :value="successRate(row.id)" :precision="2" suffix="%" />
+              {{ successRate(row.id) }}
             </strong>
             <small :data-es-tooltip="period + ' · ' + (stats.get(row.id)?.total ?? 0) + ' 次终态'">
-              <UiAnimatedNumber :value="stats.get(row.id)?.total ?? 0" />
+              {{ stats.get(row.id)?.total ?? 0 }}
               次
             </small>
           </div>
@@ -481,7 +488,6 @@ function copy(job: Job) {
         </template>
       </UiTable>
     </UiTablePanel>
-    <EventPublisher v-if="can('execute') && access?.global" />
     <ExecutionDetails v-if="last" :record="last" @close="last = undefined" />
     <JobVersions v-if="versionJob" :job="versionJob" @close="versionId = ''" />
     <JobDetails
@@ -521,15 +527,10 @@ function copy(job: Job) {
     padding-left: 12px;
   }
   .filter-panel :deep(.es-identity) {
-    gap: 5px;
+    gap: 4px;
   }
-  .filter-panel :deep(.es-job-icon) {
-    width: 24px;
-    height: 24px;
-    flex-shrink: 0;
-  }
-  .filter-panel .pair small {
-    font-size: 11px;
+  .filter-panel :deep(.es-job-icon:not(.job-running)) {
+    display: none;
   }
 }
 .job-version {
@@ -539,21 +540,30 @@ function copy(job: Job) {
   gap: 6px;
 }
 .job-version :deep(.es-button) {
-  height: 23px;
+  height: 28px;
   min-height: 0;
-  padding: 0 6px;
-  background: var(--tint);
+  padding: 0 4px;
+  color: var(--muted);
+  font-family: var(--mono);
   font-size: 12px;
   border-radius: 6px;
+}
+.job-version :deep(.es-button:is(:hover, :focus-visible)) {
+  color: var(--primary);
+  background: var(--tint);
 }
 .pair {
   display: grid;
   gap: 2px;
   justify-items: start;
 }
+.rate {
+  justify-items: end;
+}
 .delayed-link.es-button {
   padding: 0;
-  height: auto;
+  min-height: 0;
+  height: 20px;
   font-size: 13px;
 }
 small {
@@ -562,7 +572,8 @@ small {
 }
 .pair :deep(.es-button) {
   padding: 0;
-  height: auto;
+  min-height: 0;
+  height: 20px;
 }
 .handler {
   display: block;
@@ -575,12 +586,15 @@ small {
 .more-filters.es-button {
   display: none;
 }
-@media (max-width: 800px) {
+@media (max-width: 800px), (max-height: 540px) {
   .more-filters.es-button {
     display: inline-flex;
     gap: 3px;
   }
+}
+@media (max-width: 800px) {
   .small-filters.expanded {
+    order: 1;
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 8px;

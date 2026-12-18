@@ -94,7 +94,7 @@ h2 svg {
 }
 .risk.warning {
   border-color: color-mix(in srgb, var(--warning) 28%, var(--surface));
-  background: linear-gradient(100deg, var(--warning-soft), var(--surface) 50%);
+  background: var(--warning-soft);
 }
 .warning h2 svg,
 .late strong {

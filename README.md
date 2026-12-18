@@ -2,7 +2,7 @@
 
 JobOrbit 是运行在 .NET 10 / .NET 11 宿主中的任务调度器。它把时间计划、业务事件、工作流和执行记录放在一起管理。任务可调用 C# 处理器或 HTTP 接口。内嵌管理面板提供中文 Cron 编辑器、执行详情、版本回滚、负载巡检和实时进度。
 
-**JobOrbit 1.4.0** 支持在 C# 中创建定时任务和延迟预约，可在面板中直接预约 HTTP 请求、查看倒计时和取消计划。[NuGet 独立示例](samples/JobOrbit.Sample.NuGet/README.md) 使用同版本的已发布包，演示如何接入宿主认证。
+**JobOrbit 1.5.0** 支持在 C# 中创建定时任务和延迟预约，也可以在管理面板预约 HTTP 请求、查看倒计时和取消计划。本版支持按需添加示例任务，默认管理入口改为 `/job-orbit/`。已有项目请先阅读[升级说明](#升级到-150)。
 
 [快速运行](#快速运行) · [Web 接入](#web-接入) · [Worker 接入](#worker-接入) · [扫描与注册](#扫描与注册) · [C# 调度入门](#代码调度入门) · [定时任务](#定时任务示例) · [延迟任务](#延迟任务示例) · [调度场景](#调度场景) · [HTTP 任务](#http-任务) · [配置参考](#配置参考) · [工作日志](#工作日志) · [实时执行日志](#实时执行日志) · [运维与排障](#运维与排障) · [构建与升级](#构建与升级)
 
@@ -12,7 +12,7 @@ JobOrbit 是运行在 .NET 10 / .NET 11 宿主中的任务调度器。它把时�
 | --- | --- | --- |
 | 先在本机体验控制台 | [WebApi 源码示例](samples/JobOrbit.Sample.WebApi) | .NET SDK、Node.js 22.12+、自设管理员密码 |
 | 首次安装时体验部分任务 | [选择示例任务](#首次安装时选择示例任务) | 使用当前源码的内置登录，默认不选 |
-| 用 C# 写一个定时计划和一次延迟提醒 | [可直接运行的 Worker](#代码调度入门) | .NET SDK 和 NuGet.org 上的 1.4.0 包 |
+| 用 C# 写一个定时计划和一次延迟提醒 | [可直接运行的 Worker](#代码调度入门) | .NET SDK 和 NuGet.org 上的 1.5.0 包 |
 | 在已有 ASP.NET Core 应用中调度 | `JobOrbit.AspNetCore` | 引用一个整合包，注册服务并映射面板 |
 | 在后台进程或容器中调度 | `JobOrbit.Persistence.MySql` | Generic Host，可选 MySQL，无需浏览器 |
 | 只需内存队列、手工注册 | `JobOrbit.Core` | 已有 .NET 宿主 |
@@ -62,10 +62,10 @@ dotnet run --project samples/JobOrbit.Sample.WebApi -f net10.0 -- --demo
 
 ### 从 NuGet.org 安装
 
-ASP.NET Core 项目只需直接引用 [JobOrbit.AspNetCore](https://www.nuget.org/packages/JobOrbit.AspNetCore/1.4.0)。已有 Generic Host 的 Worker 项目可直接引用 [JobOrbit.Persistence.MySql](https://www.nuget.org/packages/JobOrbit.Persistence.MySql/1.4.0)。请将直接引用的 JobOrbit 包保持在同一版本。
+ASP.NET Core 项目只需直接引用 [JobOrbit.AspNetCore](https://www.nuget.org/packages/JobOrbit.AspNetCore/1.5.0)。已有 Generic Host 的 Worker 项目可直接引用 [JobOrbit.Persistence.MySql](https://www.nuget.org/packages/JobOrbit.Persistence.MySql/1.5.0)。请将直接引用的 JobOrbit 包保持在同一版本。
 
 ```shell
-dotnet add package JobOrbit.AspNetCore --version 1.4.0
+dotnet add package JobOrbit.AspNetCore --version 1.5.0
 ```
 
 ### 安装本地包
@@ -74,7 +74,7 @@ dotnet add package JobOrbit.AspNetCore --version 1.4.0
 
 ```powershell
 $feed = 'D:\packages\joborbit'
-dotnet add package JobOrbit.AspNetCore --version 1.4.0 --no-restore
+dotnet add package JobOrbit.AspNetCore --version 1.5.0 --no-restore
 dotnet restore -p:RestoreAdditionalProjectSources="$feed"
 ```
 
@@ -180,7 +180,7 @@ NuGet.org 已发布的 1.4.0 默认仍是 `/scheduler/`，使用该版本时请�
 
 ### 首次安装时选择示例任务
 
-此功能已加入当前源码，NuGet.org 上的 1.4.0 尚未包含这个选择界面。使用内置登录且首次手动初始化时，管理员可以在「开始初始化」前打开 **初始化示例任务**。默认关闭，直接开始只会加载宿主声明的任务和原有数据。
+从 1.5.0 起，使用内置登录且首次手动初始化时，管理员可以在「开始初始化」前打开 **初始化示例任务**。默认关闭，直接开始只会加载宿主声明的任务和原有数据。
 
 打开后按需勾选，也可全选。确认按钮会显示选中数量。关闭开关会清空本次选择。初始化记录实时显示创建和保留的数量，同名已有任务及回收站中的任务均保留原状。
 
@@ -355,7 +355,7 @@ await scheduler.AddTriggerAsync(manual.Id, TriggerDefinition.OnEvent("support.re
 
 ### 代码调度入门
 
-下面的示例使用 JobOrbit 1.4.0。先看业务需要保存哪个标识，再选择调用方式。
+下面的示例使用 JobOrbit 1.5.0。先看业务需要保存哪个标识，再选择调用方式。
 
 | 业务需求 | 调用方式 | 返回值与后续操作 |
 | --- | --- | --- |
@@ -373,7 +373,7 @@ await scheduler.AddTriggerAsync(manual.Id, TriggerDefinition.OnEvent("support.re
 ```shell
 dotnet new worker -n OrbitDemo
 cd OrbitDemo
-dotnet add package JobOrbit.Persistence.MySql --version 1.4.0
+dotnet add package JobOrbit.Persistence.MySql --version 1.5.0
 ```
 
 用下面的完整代码替换 `Program.cs`，再执行 `dotnet run`。一个处理器可以同时服务周期计划和单笔预约，每次执行都从自己的快照中读取参数。
@@ -973,6 +973,12 @@ MySQL 使用恢复索引读取未完成记录，保留原计划时间。停机�
 更多示例和故障处理见[任务管理与运维](docs/任务管理与运维.md)、[接入与运维](docs/接入与运维.md)、[技术方案](docs/技术方案.md)。
 
 ## 构建与升级
+
+### 升级到 1.5.0
+
+将直接引用的 JobOrbit 包一并更新到 1.5.0。默认管理路径从 `/scheduler/` 改为 `/job-orbit/`。若要保持原地址不变，升级前将 `JobOrbit:Dashboard:Path` 设为 `/scheduler`。若采用新入口，请同步更新反向代理规则、书签和管理 API 的调用地址。已显式配置的路径仍然生效。
+
+首次安装默认不创建示例任务，已安装的实例可以在「任务管理 → 添加示例任务」补选。运行概览新增调度唤醒倒计时。使用「快速跳转」可以切换页面，发布业务事件请前往「触发器」。
 
 ### 升级到 1.4.0
 

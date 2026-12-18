@@ -7,7 +7,7 @@ import { ArrowLeft, BellRing, Download, ListFilter, X } from '@lucide/vue'
 import { useFilterSearch } from '../../shared/useFilterSearch'
 import { api, loadExecutionWindow } from '../../shared/api'
 import { compact, mergeRows } from '../../shared/liveUpdates'
-import { usePage, useDashboard, useDashboardChange } from '../../shared/dashboard'
+import { usePage, useDashboardChange } from '../../shared/dashboard'
 import {
   executionStatuses,
   type ExecutionPage,
@@ -30,7 +30,8 @@ import BatchRunButton from '../../shared/components/BatchRunButton.vue'
 import { kinds, triggerRule } from '../triggers/rules'
 import AuditDrawer from './AuditDrawer.vue'
 const audit = ref(false)
-const section = useDashboard().page.value
+// 分页窗口随路由实例固定，避免异步挂载或热更新时读取到另一个缓存页的类型。
+const { section } = defineProps<{ section: 'history' | 'active' | 'failures' }>()
 const live = section === 'active',
   failures = section === 'failures'
 const label = live ? '运行中任务' : failures ? '失败与死信' : '执行历史'
@@ -281,6 +282,7 @@ onDeactivated(() => {
     </PageHeading>
     <UiTablePanel
       :pagination="result"
+      :filters-open="filtersOpen"
       @change="changePage"
       @resize="resize"
       :title="live ? '活跃执行' : failures ? '失败记录' : '执行记录'"
@@ -526,7 +528,7 @@ onDeactivated(() => {
 }
 .capacity strong {
   color: var(--text);
-  font-weight: 650;
+  font-weight: 600;
   font-size: 13px;
 }
 .capacity {
@@ -565,6 +567,11 @@ onDeactivated(() => {
 }
 @container list-panel (max-width: 330px) {
   .toggle-caption {
+    display: none;
+  }
+}
+@media (max-height: 540px) {
+  .history-panel:not(.filters-open) .capacity {
     display: none;
   }
 }

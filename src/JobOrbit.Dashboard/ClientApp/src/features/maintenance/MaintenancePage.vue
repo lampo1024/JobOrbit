@@ -1,15 +1,12 @@
 <script setup lang="ts">
 import UiEmpty from '../../shared/components/UiEmpty.vue'
-import { computed, ref, shallowRef } from 'vue'
+import { computed, onDeactivated, ref, shallowRef } from 'vue'
 import {
   Archive,
   ArrowLeft,
-  CalendarClock,
   Clock3,
-  Database,
   Eraser,
   History,
-  RefreshCw,
   RotateCcw,
   Save,
   ShieldCheck,
@@ -19,6 +16,7 @@ import {
 import PageHeading from '../../shared/components/PageHeading.vue'
 import UiButton from '../../shared/components/UiButton.vue'
 import UiPanel from '../../shared/components/UiPanel.vue'
+import UiTable from '../../shared/components/UiTable.vue'
 import UiTablePanel from '../../shared/components/UiTablePanel.vue'
 import UiMetricGrid from '../../shared/components/UiMetricGrid.vue'
 import UiMetricCard from '../../shared/components/UiMetricCard.vue'
@@ -57,6 +55,10 @@ const draft = ref<RetentionPolicy>()
 const inventory = shallowRef<MaintenanceInventory>()
 const manual = shallowRef<{ choices: Category[]; source?: MaintenanceTable }>()
 const history = ref(false)
+const automatic = ref(false)
+onDeactivated(() => {
+  automatic.value = false
+})
 const review = shallowRef<{
   version: number
   from: RetentionPolicy
@@ -88,6 +90,13 @@ const running = computed(() =>
 )
 const editable = computed(() => state.value?.configurable && can('admin') && can('delete'))
 const manualAllowed = computed(() => state.value?.classified && can('delete'))
+// 保留分类对象本身，手动清理需要用它匹配底层的数据表。
+const policyRows = computed(() => rows.value.map((category) => ({ id: category.key, category })))
+const policyColumns = computed(() => [
+  { key: 'category', label: '数据分类', minWidth: 260 },
+  { key: 'days', label: '保留天数 · 0 停用', width: 190 },
+  ...(manualAllowed.value ? [{ key: 'actions', label: '操作', width: 90 }] : []),
+])
 const dirty = computed(() =>
   base.value && draft.value ? changes(base.value.policy, draft.value).length : 0,
 )
@@ -148,12 +157,14 @@ function completed(row: MaintenanceRun) {
 }
 </script>
 <template>
-  <div class="es-page maintenance">
+  <div class="es-page es-fill-page maintenance">
     <PageHeading title="数据维护">
       <template #status>
         <span v-if="state" class="es-tag">{{ state.inMemory ? '内存模式' : '持久化存储' }}</span>
       </template>
-      <UiButton :icon="History" @click="history = true">清理记录</UiButton>
+      <UiButton label="清理记录" :icon="History" @click="history = true">
+        <span class="optional">清理记录</span>
+      </UiButton>
       <UiButton
         v-if="inventory"
         :variant="showPolicy ? 'default' : 'primary'"
@@ -168,6 +179,15 @@ function completed(row: MaintenanceRun) {
             : '保留策略' + (dirty ? ' (' + dirty + ')' : '')
         }}
       </UiButton>
+      <UiButton
+        v-if="editable && (showPolicy || !inventory)"
+        variant="primary"
+        :icon="Save"
+        :disabled="busy || !dirty || conflict || !!problem"
+        @click="compare(false)"
+      >
+        保存策略{{ dirty ? ' (' + dirty + ')' : '' }}
+      </UiButton>
     </PageHeading>
     <template v-if="state && draft">
       <UiMetricGrid aria-label="维护概况">
@@ -175,25 +195,20 @@ function completed(row: MaintenanceRun) {
           v-if="inventory"
           :label="state.inMemory ? '集合总记录数' : '数据表总行数'"
           :value="totalRows(inventory.tables).toLocaleString()"
-          :icon="Database"
         />
         <UiMetricCard
           label="自动清理"
           :value="state.policy.enabled ? '已开启' : '已关闭'"
           :tone="state.policy.enabled ? 'green' : 'muted'"
-          :icon="RefreshCw"
         />
         <UiMetricCard
           label="下次清理"
           :value="state.nextAtUtc ? dateTime(state.nextAtUtc) : state.running ? '清理中' : '未安排'"
-          :icon="CalendarClock"
         />
         <UiMetricCard
           label="最近清理"
           :value="latest ? total(latest) : '暂无记录'"
           :unit="latest ? '条' : undefined"
-          tone="violet"
-          :icon="History"
         />
       </UiMetricGrid>
       <div class="note" v-if="conflict" role="alert">
@@ -210,154 +225,151 @@ function completed(row: MaintenanceRun) {
         :running="running"
         @preview="openCleanup"
       />
-      <div v-else-if="inventory || !busy" class="layout">
-        <UiTablePanel class="rules" title="保留策略" :count="rows.length">
+      <template v-else-if="inventory || !busy">
+        <UiTablePanel fill class="rules" title="保留策略" :count="rows.length">
           <template #filterActions>
             <UiButton
               v-if="editable"
               variant="text"
               :icon="WandSparkles"
+              label="填入建议值"
               :disabled="busy || rows.every((c) => draft?.[c.key])"
               @click="suggest"
             >
-              填入建议值
+              <span class="optional">填入建议值</span>
+            </UiButton>
+            <UiButton
+              v-if="editable"
+              variant="quiet"
+              :icon="RotateCcw"
+              :label="dirty ? '撤销' : '恢复默认'"
+              :disabled="busy || (!dirty && !state.overridden)"
+              @click="dirty ? discardDraft() : compare(true)"
+            >
+              <span class="optional">{{ dirty ? '撤销' : '恢复默认' }}</span>
             </UiButton>
           </template>
-          <div class="row headings" :class="{ readonly: !manualAllowed }">
-            <span>数据分类</span>
-            <span>保留天数 · 0 停用</span>
-            <span v-if="manualAllowed">操作</span>
-          </div>
-          <div
-            v-for="c in rows"
-            :key="c.key"
-            class="row"
-            :class="{ changed: draft[c.key] !== base?.policy[c.key], readonly: !manualAllowed }"
-          >
-            <div class="identity">
-              <span class="badge" :class="c.key">
-                <component :is="categoryIcons[c.key]" :size="17" />
-              </span>
-              <div>
-                <b>{{ c.label }}</b>
-                <small>{{ c.hint }}</small>
+          <template #tools>
+            <UiButton :icon="Settings2" label="自动清理设置" @click="automatic = true">
+              <span class="optional">自动清理设置</span>
+            </UiButton>
+          </template>
+          <UiTable paginate :columns="policyColumns" :rows="policyRows" :min-width="550">
+            <template #category="{ row }">
+              <div class="identity" :class="{ changed: draft![row.id] !== base?.policy[row.id] }">
+                <span class="badge" :class="row.id">
+                  <component :is="categoryIcons[row.id]" :size="17" />
+                </span>
+                <div>
+                  <b>{{ row.category.label }}</b>
+                  <small>{{ row.category.hint }}</small>
+                </div>
               </div>
-            </div>
-            <div class="period" v-if="editable">
-              <UiNumber
-                v-model="draft[c.key]"
-                :label="c.label + '保留天数'"
-                :min="0"
-                :max="36500"
-                :disabled="busy"
-              />
-              <small>天</small>
-            </div>
-            <span v-else>{{ daysText(state.policy[c.key]) }}</span>
-            <UiButton
-              v-if="manualAllowed"
-              variant="text"
-              :disabled="busy || running"
-              :icon="Eraser"
-              :label="'手动清理' + c.label"
-              @click="openCleanup([c])"
-            />
-          </div>
-          <footer>
-            <ShieldCheck :size="17" />
-            0 天表示不自动清理。运行中的执行、未解决的死信和去重标识将保留。
-          </footer>
-        </UiTablePanel>
-        <div class="side">
-          <UiPanel title="自动清理">
-            <template #tools>
-              <span class="es-tag">V{{ state.version }}</span>
             </template>
-            <div class="settings">
-              <div class="line">
-                <b>启用自动清理</b>
-                <UiSwitch
-                  v-model="draft.enabled"
-                  label="启用自动清理"
-                  :disabled="!editable || busy"
+            <template #days="{ row }">
+              <div class="period" v-if="editable">
+                <UiNumber
+                  v-model="draft![row.id]"
+                  :label="row.category.label + '保留天数'"
+                  :min="0"
+                  :max="36500"
+                  :disabled="busy"
                 />
+                <small>天</small>
               </div>
-              <div class="line">
-                <b>清理间隔</b>
-                <div class="period">
-                  <UiNumber
-                    v-model="draft.intervalHours"
-                    :min="1"
-                    :max="168"
-                    label="清理间隔"
+              <span v-else>{{ daysText(state!.policy[row.id]) }}</span>
+            </template>
+            <template #actions="{ row }">
+              <UiButton
+                variant="text"
+                :disabled="busy || running"
+                :icon="Eraser"
+                :label="'手动清理' + row.category.label"
+                @click="openCleanup([row.category])"
+              />
+            </template>
+            <template #beforePager>
+              <footer>
+                <ShieldCheck :size="17" />
+                {{ problem || '0 天表示不自动清理。运行中的执行、未解决的死信和去重标识将保留。' }}
+              </footer>
+            </template>
+          </UiTable>
+        </UiTablePanel>
+        <UiDrawer v-if="automatic" title="自动清理设置" @close="automatic = false">
+          <div class="side">
+            <UiPanel title="自动清理">
+              <template #tools>
+                <span class="es-tag">V{{ state.version }}</span>
+              </template>
+              <div class="settings">
+                <div class="line">
+                  <b>启用自动清理</b>
+                  <UiSwitch
+                    v-model="draft.enabled"
+                    label="启用自动清理"
                     :disabled="!editable || busy"
                   />
-                  <small>小时</small>
                 </div>
+                <div class="line">
+                  <b>清理间隔</b>
+                  <div class="period">
+                    <UiNumber
+                      v-model="draft.intervalHours"
+                      :min="1"
+                      :max="168"
+                      label="清理间隔"
+                      :disabled="!editable || busy"
+                    />
+                    <small>小时</small>
+                  </div>
+                </div>
+                <div class="line">
+                  <b>先归档执行明细</b>
+                  <UiSwitch
+                    v-model="draft.archive"
+                    label="先归档执行明细"
+                    :disabled="!editable || busy"
+                  />
+                </div>
+                <small>归档副本保留在当前数据库。告警、日志与审计单独清理时不归档。</small>
+                <div class="info">
+                  <Clock3 :size="16" />
+                  <span>
+                    启用或修改已启用的策略后，首次清理将在 1 分钟后执行。之后按设定间隔重复。
+                  </span>
+                </div>
+                <div class="note" role="alert" v-if="problem">{{ problem }}</div>
+                <template v-if="editable">
+                  <small>关闭后保留草稿，点击“保存策略”确认生效。</small>
+                  <small v-if="state.inMemory">内存模式下，关闭宿主后策略和记录会丢失。</small>
+                </template>
+                <small v-else>
+                  {{
+                    state.configurable
+                      ? '修改自动清理策略需要全局管理和删除权限。'
+                      : '当前存储不支持在线调整清理策略。'
+                  }}
+                </small>
               </div>
+            </UiPanel>
+            <UiPanel class="last">
               <div class="line">
-                <b>先归档执行明细</b>
-                <UiSwitch
-                  v-model="draft.archive"
-                  label="先归档执行明细"
-                  :disabled="!editable || busy"
-                />
+                <b>最近一次维护</b>
+                <UiButton variant="text" @click="history = true">查看记录</UiButton>
               </div>
-              <small>归档副本保留在当前数据库。告警、日志与审计单独清理时不归档。</small>
-              <div class="info">
-                <Clock3 :size="16" />
-                <span>
-                  启用或修改已启用的策略后，首次清理将在 1 分钟后执行。之后按设定间隔重复。
-                </span>
-              </div>
-              <div class="note" role="alert" v-if="problem">{{ problem }}</div>
-              <template v-if="editable">
-                <div class="actions">
-                  <UiButton v-if="dirty" :disabled="busy" @click="discardDraft">撤销</UiButton>
-                  <UiButton
-                    v-else
-                    :icon="RotateCcw"
-                    :disabled="busy || !state.overridden"
-                    @click="compare(true)"
-                  >
-                    恢复默认
-                  </UiButton>
-                  <UiButton
-                    variant="primary"
-                    :icon="Save"
-                    :disabled="busy || !dirty || conflict || !!problem"
-                    @click="compare(false)"
-                  >
-                    保存策略{{ dirty ? ' (' + dirty + ')' : '' }}
-                  </UiButton>
-                </div>
-                <small v-if="state.inMemory">内存模式下，关闭宿主后策略和记录会丢失。</small>
+              <template v-if="latest">
+                <p>
+                  {{ latest.automatic ? '自动清理' : '手动清理' }} ·
+                  {{ latest.success ? '已完成' : '已中断' }} · {{ total(latest) }} 条
+                </p>
+                <small>{{ dateTime(latest.finishedAtUtc) }} · {{ latest.actor }}</small>
               </template>
-              <small v-else>
-                {{
-                  state.configurable
-                    ? '修改自动清理策略需要全局管理和删除权限。'
-                    : '当前存储不支持在线调整清理策略。'
-                }}
-              </small>
-            </div>
-          </UiPanel>
-          <UiPanel class="last">
-            <div class="line">
-              <b>最近一次维护</b>
-              <UiButton variant="text" @click="history = true">查看记录</UiButton>
-            </div>
-            <template v-if="latest">
-              <p>
-                {{ latest.automatic ? '自动清理' : '手动清理' }} ·
-                {{ latest.success ? '已完成' : '已中断' }} · {{ total(latest) }} 条
-              </p>
-              <small>{{ dateTime(latest.finishedAtUtc) }} · {{ latest.actor }}</small>
-            </template>
-            <small v-else>执行清理后，这里会显示处理结果和完成时间。</small>
-          </UiPanel>
-        </div>
-      </div>
+              <small v-else>执行清理后，这里会显示处理结果和完成时间。</small>
+            </UiPanel>
+          </div>
+        </UiDrawer>
+      </template>
       <ManualCleanup
         v-if="manual"
         :state="state"

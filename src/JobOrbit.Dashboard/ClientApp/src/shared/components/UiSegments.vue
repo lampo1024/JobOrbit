@@ -39,7 +39,7 @@ defineProps<{ label: string; items: readonly { value: T; label: string; icon?: C
 .segments .es-button[aria-pressed='true']:hover {
   color: var(--primary);
   background: var(--surface);
-  box-shadow: 0 1px 4px #1721491a;
+  box-shadow: var(--panel-shadow);
   font-weight: 600;
 }
 @media (prefers-reduced-motion: no-preference) {

@@ -120,7 +120,7 @@ const descriptions: Record<string, Description> = {
 }
 const columns = computed(() => [
   { key: 'table', label: props.inMemory ? '集合名称' : '数据表', minWidth: 198 },
-  { key: 'rows', label: '数据量（条）', minWidth: 125 },
+  { key: 'rows', align: 'right' as const, label: '数据量（条）', minWidth: 125 },
   { key: 'hint', label: '存储内容', minWidth: 240 },
   { key: 'actions', label: '操作', width: 117 },
 ])
@@ -147,14 +147,19 @@ const tables = computed(() =>
 )
 </script>
 <template>
-  <UiTablePanel class="inventory" :title="inMemory ? '内存集合' : '数据表'" :count="tables.length">
+  <UiTablePanel
+    fill
+    class="inventory"
+    :title="inMemory ? '内存集合' : '数据表'"
+    :count="tables.length"
+  >
     <template #filterActions>
       <span class="timestamp">统计于 {{ dateTime(inventory.sampledAtUtc) }}</span>
     </template>
-    <UiTable :rows="tables" :columns="columns" :min-width="680">
+    <UiTable paginate :rows="tables" :columns="columns" :min-width="680">
       <template #table="{ row }">
         <div class="es-identity">
-          <span class="es-job-icon" :class="row.kind"><component :is="row.icon" :size="17" /></span>
+          <span class="es-job-icon"><component :is="row.icon" :size="16" /></span>
           <div>
             <strong>{{ row.label }}</strong>
             <small>{{ row.name }}</small>
@@ -220,27 +225,6 @@ const tables = computed(() =>
   font-size: 12px;
   margin-right: 10px;
 }
-.es-job-icon {
-  background: var(--canvas);
-  color: var(--secondary);
-}
-.executions,
-.jobs,
-.triggers {
-  color: var(--primary);
-  background: var(--tint);
-}
-.management,
-.workflows {
-  color: var(--violet);
-  background: var(--violet-soft);
-}
-.archive,
-.owner,
-.standby {
-  color: var(--green);
-  background: var(--success-soft);
-}
 .es-identity strong {
   font-size: 14px;
   font-weight: 600;
@@ -250,14 +234,16 @@ const tables = computed(() =>
 }
 .quantity {
   display: grid;
-  gap: 5px;
-  min-width: 70px;
+  gap: 4px;
+  text-align: right;
+  margin-left: auto;
+  min-width: 72px;
   max-width: 106px;
 }
 .quantity strong {
   font-size: 15px;
   color: var(--text);
-  font-weight: 620;
+  font-weight: 600;
 }
 .hint {
   white-space: normal;

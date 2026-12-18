@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, ref, shallowRef } from 'vue'
-import { CalendarClock, Plus, AlarmClock } from '@lucide/vue'
+import UiTimestamp from '../../shared/components/UiTimestamp.vue'
+import { computed, defineAsyncComponent, onDeactivated, ref, shallowRef } from 'vue'
+import { CalendarClock, Plus, AlarmClock, Send } from '@lucide/vue'
 import { api } from '../../shared/api'
 import { mergeRows } from '../../shared/liveUpdates'
 import { usePage, useDashboardChange } from '../../shared/dashboard'
-import { dateTime, jobState, policyLabel, statusOptions } from '../../shared/display'
+import { jobState, policyLabel, statusOptions } from '../../shared/display'
 import {
   enumIndex,
   enumName,
@@ -21,6 +22,7 @@ import UiTable from '../../shared/components/UiTable.vue'
 import StatusBadge from '../../shared/components/StatusBadge.vue'
 import RecordActions from '../../shared/components/RecordActions.vue'
 import UiDrawer from '../../shared/components/UiDrawer.vue'
+import EventPublisher from './EventPublisher.vue'
 import ScheduleCalendar from './ScheduleCalendar.vue'
 import UiDateTime from '../../shared/components/UiDateTime.vue'
 import UiDialog from '../../shared/components/UiDialog.vue'
@@ -53,6 +55,10 @@ const preview = shallowRef<Trigger['definition']>()
 function isCron(definition: Trigger['definition']) {
   return enumIndex(definition.kind, triggerKinds) === 1 && !!definition.cron
 }
+const publishing = ref(false)
+onDeactivated(() => {
+  publishing.value = false
+})
 const calendar = ref(false),
   suspend = shallowRef<Trigger>(),
   until = ref<string | null>(null)
@@ -70,12 +76,13 @@ async function locate(job: string, id: string) {
 const editing = shallowRef<Trigger | null>()
 const jobId = ref(''),
   selected = ref('')
-const { activeJobs, refresh, readOnly, busy, can } = usePage(async (target) => {
+const { activeJobs, refresh, readOnly, busy, can, access } = usePage(async (target) => {
   const id = target?.jobId ?? jobId.value
   const next = activeJobs.value.some((j) => j.id === id) ? id : (activeJobs.value[0]?.id ?? '')
   if (next !== jobId.value) chooseJob(next)
   index.value = await api<Trigger[]>('triggers')
 })
+const canPublish = computed(() => can('execute') && access.value?.global)
 useDashboardChange(({ triggers }) => {
   if (!jobId.value && activeJobs.value.length) chooseJob(activeJobs.value[0].id)
   if (jobId.value && !activeJobs.value.some((job) => job.id === jobId.value))
@@ -105,9 +112,14 @@ const columns = computed(() => [
 ])
 </script>
 <template>
-  <div class="es-page">
+  <div class="es-page es-fill-page">
     <PageHeading title="触发器">
-      <UiButton :icon="CalendarClock" @click="calendar = true">调度日历</UiButton>
+      <UiButton v-if="canPublish" :icon="Send" :disabled="busy" @click="publishing = true">
+        发布业务事件
+      </UiButton>
+      <UiButton :icon="CalendarClock" label="调度日历" @click="calendar = true">
+        <span class="calendar-label">调度日历</span>
+      </UiButton>
       <UiButton
         v-if="can('edit')"
         :disabled="busy || !jobId"
@@ -119,6 +131,7 @@ const columns = computed(() => [
       </UiButton>
     </PageHeading>
     <UiTablePanel
+      fill
       layout="facets"
       class="trigger-panel"
       title="触发器配置"
@@ -148,7 +161,15 @@ const columns = computed(() => [
         paginate
         :selected="selected"
         :min-width="1032"
-        :empty="!jobId ? '请先创建任务' : rows.length ? '暂无匹配的触发器' : '该任务暂无触发器'"
+        :empty="
+          !jobId
+            ? '请先创建任务'
+            : rows.length
+              ? '暂无匹配的触发器'
+              : can('edit')
+                ? '该任务还没有触发器，可通过“新建触发器”设置执行时间。'
+                : '该任务暂无触发器'
+        "
         @select="selected = $event.id"
       >
         <template #kind="{ row }">
@@ -170,7 +191,8 @@ const columns = computed(() => [
         <template #state="{ row }"><StatusBadge :state="jobState(row.status)" /></template>
         <template #next="{ row }">
           <div>
-            {{ row.resumeAtUtc ? '恢复 ' + dateTime(row.resumeAtUtc) : dateTime(row.nextAtUtc) }}
+            <span v-if="row.resumeAtUtc">恢复</span>
+            <UiTimestamp :value="row.resumeAtUtc || row.nextAtUtc" />
           </div>
           <small v-if="row.definition.maxFires">
             已触发 {{ row.fired }} / {{ row.definition.maxFires }} 次
@@ -192,7 +214,7 @@ const columns = computed(() => [
             预览 5 次
           </UiButton>
         </template>
-        <template #previous="{ row }">{{ dateTime(row.previousAtUtc) }}</template>
+        <template #previous="{ row }"><UiTimestamp :value="row.previousAtUtc" /></template>
         <template #policy="{ row }">
           {{ policyLabel(row.definition.misfire, misfirePolicies, policies) }}
         </template>
@@ -216,6 +238,7 @@ const columns = computed(() => [
         </template>
       </UiTable>
     </UiTablePanel>
+    <EventPublisher v-if="publishing && canPublish" :triggers="index" @close="publishing = false" />
     <ScheduleCalendar v-if="calendar" @open="locate" @close="calendar = false" />
     <UiDialog
       v-if="suspend"
@@ -270,6 +293,11 @@ const columns = computed(() => [
 @container list-panel (max-width: 620px) {
   .job-filter {
     grid-column: 1 / -1;
+  }
+}
+@media (max-width: 430px) {
+  .calendar-label {
+    display: none;
   }
 }
 </style>

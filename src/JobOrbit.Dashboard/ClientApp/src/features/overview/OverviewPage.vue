@@ -85,14 +85,14 @@ useDashboardChange(({ executions, analysis: next }) => {
     <ExecutionVolumeChart :volume="volume" style="--entry-order: 8" />
     <ExecutionRankings :summary="analysis" />
     <SlowTasks v-if="analysis?.supported" :summary="analysis" style="--entry-order: 10" />
-    <UiTablePanel title="最近执行" style="--entry-order: 11">
+    <UiTablePanel fill class="recent-records" title="最近执行" style="--entry-order: 11">
       <template #tools>
         <UiButton variant="text" @click="navigate('history', {})">
           查看全部
           <ArrowRight :size="15" />
         </UiButton>
       </template>
-      <ExecutionsTable :records="records.slice(0, 6)" recent />
+      <ExecutionsTable :records="records" recent />
     </UiTablePanel>
   </div>
 </template>
@@ -100,9 +100,17 @@ useDashboardChange(({ executions, analysis: next }) => {
 .overview {
   container: overview / inline-size;
 }
+/* 概览是多图表长页，最近执行只在自身面板内翻页，复用概览已有的数据。 */
+.recent-records {
+  height: clamp(310px, 68dvh, 590px);
+}
+/* 滚动到嵌入列表的边界后，允许继续浏览上方图表。 */
+.overview :deep(.es-table .hys-ui-table-scroll) {
+  overscroll-behavior-y: auto;
+}
 .overview-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.73fr) minmax(314px, 1fr);
+  grid-template-columns: minmax(0, 2fr) minmax(308px, 1fr);
   gap: var(--gap);
 }
 .risk-band {
@@ -111,12 +119,6 @@ useDashboardChange(({ executions, analysis: next }) => {
 @media (max-width: 550px) {
   .overview :deep(.es-page-head) {
     flex-wrap: wrap;
-  }
-}
-/* 常用笔记本高度下留出第二排图表的可读空间。 */
-@media (min-width: 900px) and (max-height: 930px) {
-  .overview {
-    --gap: 15px;
   }
 }
 /* 在窄工作区先保证两张趋势图有连续的时间轴，再把两个摘要并排放置。 */

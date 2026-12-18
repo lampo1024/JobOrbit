@@ -176,7 +176,21 @@ function createDashboard() {
     page.value = next
     syncAddress(replace)
   }
-  const refreshingTable = ref(false)
+  // 与 KeepAlive 的页面键一致。首次获取成功后，再次进入页面沿用已有数据，失败不计入缓存。
+  const loadedPages = new Set<Page>()
+  const reading = ref<'initial' | 'page' | 'table'>()
+  const loadingIndicator = ref<typeof reading.value>()
+  // 读取与保存共用 busy 锁，但只有较慢的读取显示加载提示，推送的增量不会触发它。
+  watch(
+    reading,
+    (kind, _, cleanup) => {
+      loadingIndicator.value = undefined
+      if (!kind) return
+      const timer = window.setTimeout(() => (loadingIndicator.value = kind), 160)
+      cleanup(() => window.clearTimeout(timer))
+    },
+    { flush: 'sync' },
+  )
   const refresh = () => reload(false)
   const refreshTable = (silent?: boolean | Event) => reload(true, silent === true)
 
@@ -184,7 +198,7 @@ function createDashboard() {
   async function reload(tableOnly: boolean, silent = false) {
     if (busy.value) return
     busy.value = true
-    refreshingTable.value = tableOnly
+    reading.value = !loadedPages.has(page.value) ? 'initial' : tableOnly ? 'table' : 'page'
     const needsPageData = !tableOnly || !snapshot.value || !!destination || !!error.value
     error.value = ''
     try {
@@ -222,11 +236,12 @@ function createDashboard() {
       } else {
         await loadPage()
       }
+      loadedPages.add(page.value)
       if (tableOnly && !silent) showNotice('表格已刷新')
     } catch (e) {
       error.value = errorMessage(e)
     } finally {
-      refreshingTable.value = false
+      reading.value = undefined
       busy.value = false
       finishLoading()
     }
@@ -298,7 +313,8 @@ function createDashboard() {
     navigate,
     refresh,
     refreshTable,
-    refreshingTable,
+    reading,
+    loadingIndicator,
     activate,
     save,
     showNotice,

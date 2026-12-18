@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiLoading from '../../shared/components/UiLoading.vue'
 import { computed, onMounted, ref, shallowRef, watch } from 'vue'
 import { RefreshCw } from '@lucide/vue'
 import { api } from '../../shared/api'
@@ -78,7 +79,7 @@ async function submit() {
     @close="$emit('close')"
   >
     <div class="example-picker">
-      <div v-if="loading" class="message" role="status">正在加载示例任务…</div>
+      <UiLoading v-if="loading" class="message" label="正在加载示例任务" />
       <div v-else-if="error" class="message" role="alert">
         {{ error }}
         <UiButton variant="text" :icon="RefreshCw" @click="load">重试</UiButton>

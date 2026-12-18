@@ -60,8 +60,8 @@ const rows = computed(() =>
 )
 const columns = [
   { key: 'name', label: '分组名称', minWidth: 190 },
-  { key: 'size', label: '任务数', width: 96 },
-  { key: 'active', label: '启用中', width: 96 },
+  { key: 'size', align: 'right' as const, label: '任务数', width: 96 },
+  { key: 'active', align: 'right' as const, label: '启用中', width: 96 },
   { key: 'owners', label: '负责人', minWidth: 140 },
   { key: 'actions', label: '操作', width: 200 },
 ]
@@ -153,7 +153,7 @@ function remove(group: Group) {
 }
 </script>
 <template>
-  <div class="es-page">
+  <div class="es-page es-fill-page">
     <PageHeading title="任务分组">
       <UiButton
         v-if="can('edit')"
@@ -165,7 +165,7 @@ function remove(group: Group) {
         新建分组
       </UiButton>
     </PageHeading>
-    <UiTablePanel layout="pair" title="分组列表" :count="rows.length" @reset="reset">
+    <UiTablePanel fill layout="pair" title="分组列表" :count="rows.length" @reset="reset">
       <template #filters>
         <UiListFilters
           v-model:query="query"
@@ -183,13 +183,13 @@ function remove(group: Group) {
       <UiTable
         :rows="rows"
         :columns="columns"
-        :filter-search="query + filter"
+        :filter-search="JSON.stringify([query, filter])"
         paginate
         :min-width="740"
       >
         <template #name="{ row }">
           <div class="group">
-            <span class="es-job-icon"><Folder :size="17" /></span>
+            <span class="es-job-icon"><Folder :size="16" /></span>
             <strong>{{ groupLabel(row.id) }}</strong>
             <span v-if="row.managed" class="es-tag">宿主配额</span>
           </div>

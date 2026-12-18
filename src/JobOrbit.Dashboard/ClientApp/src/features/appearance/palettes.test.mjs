@@ -10,7 +10,7 @@ test('七套配色均可恢复，每套提供完整的界面和图表颜色', ()
   }
 })
 
-test('深色主题与深色侧栏独立，正文链接和主按钮文字达到 4.5:1 对比度', () => {
+test('七套主题中的链接和主按钮文字达到 4.5:1 对比度', () => {
   // 将 sRGB 线性化后计算相对亮度，避免只按色值的大小判断可读性。
   function luminance(hex) {
     const [r, g, b] = hex
@@ -27,15 +27,19 @@ test('深色主题与深色侧栏独立，正文链接和主按钮文字达到 4
     dark.map((p) => p.id),
     ['midnight', 'pine'],
   )
-  for (const palette of dark) {
+  for (const palette of palettes) {
     const tokens = paletteStyle(palette)
     for (const background of [
       palette.canvas,
       palette.rail,
-      palette.surface,
+      tokens['--surface'],
       tokens['--on-primary'],
-    ])
-      assert.ok((luminance(palette.primary) + 0.05) / (luminance(background) + 0.05) >= 4.5)
+    ]) {
+      const a = luminance(palette.primary)
+      const b = luminance(background)
+      const ratio = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)
+      assert.ok(ratio >= 4.5, palette.name + ' 在 ' + background + ' 上的对比度为 ' + ratio)
+    }
   }
 })
 

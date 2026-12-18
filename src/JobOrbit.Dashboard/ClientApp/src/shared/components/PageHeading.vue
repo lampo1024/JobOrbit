@@ -45,15 +45,13 @@ const count = computed<number>((previous) => props.selected || previous || 0)
   position: relative;
   container: commands / inline-size;
   flex: 1 1 min(100%, 310px);
-  min-height: 38px;
+  min-height: 40px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
 .standard {
   justify-content: flex-end;
   flex-wrap: wrap;
-}
-.standard {
   gap: 8px;
 }
 @container commands (max-width:485px) {
@@ -83,21 +81,21 @@ const count = computed<number>((previous) => props.selected || previous || 0)
   /* 退场立即禁用交互，等淡出结束再隐藏。快速反选时从当前进度反向过渡。 */
   .commands > div {
     transition:
-      opacity 160ms ease-out 80ms,
-      transform 220ms cubic-bezier(0.2, 0.75, 0.25, 1) 60ms;
+      opacity 160ms var(--ease) 80ms,
+      transform 220ms var(--ease) 60ms;
   }
   .commands > [inert] {
     transform: translateY(-6px);
     transition:
-      opacity 110ms ease-in,
-      transform 125ms ease-in,
+      opacity 110ms var(--ease),
+      transform 125ms var(--ease),
       visibility 0s linear 125ms;
   }
   .selection[inert] {
     transform: translateY(6px);
   }
   .selecting .summary strong {
-    animation: count-in 180ms ease-out;
+    animation: count-in 180ms var(--ease);
   }
 }
 @keyframes count-in {
@@ -111,7 +109,7 @@ const count = computed<number>((previous) => props.selected || previous || 0)
   align-items: center;
   gap: 6px;
   margin-right: auto;
-  padding-left: 9px;
+  padding-left: 8px;
   color: var(--secondary);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
@@ -129,8 +127,8 @@ const count = computed<number>((previous) => props.selected || previous || 0)
   color: var(--muted);
 }
 .summary .es-button {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   min-height: 0;
   border-radius: 50%;
   background: var(--tint);
@@ -144,7 +142,7 @@ const count = computed<number>((previous) => props.selected || previous || 0)
     display: none;
   }
   .selection :deep(.es-button:not(.es-button--primary)) {
-    width: 33px;
+    width: 32px;
     padding: 0;
     gap: 0;
   }

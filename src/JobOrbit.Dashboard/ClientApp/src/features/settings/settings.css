@@ -53,7 +53,7 @@ footer {
 .nav-inner i {
   width: 6px;
   height: 6px;
-  background: #ee9c22;
+  background: var(--warning);
   border-radius: 50%;
 }
 .resource {
@@ -114,15 +114,14 @@ footer,
   background: var(--subtle);
 }
 .parameter.modified {
-  box-shadow: inset 3px 0 0 var(--primary);
-  background: var(--subtle);
+  background: var(--tint);
 }
 .label strong {
   font-weight: 600;
 }
 .draft {
   margin-left: 8px;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--warning);
   background: var(--warning-soft);
   border-radius: 5px;
@@ -156,7 +155,7 @@ footer,
 .switch-value.enabled,
 .read-value {
   color: var(--primary);
-  font-weight: 550;
+  font-weight: 500;
 }
 footer {
   padding: 14px var(--pad);

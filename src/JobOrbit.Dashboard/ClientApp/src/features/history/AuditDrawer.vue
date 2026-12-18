@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiLoading from '../../shared/components/UiLoading.vue'
 import { onMounted, ref } from 'vue'
 import { useDashboardChange } from '../../shared/dashboard'
 import { api } from '../../shared/api'
@@ -83,43 +84,47 @@ onMounted(load)
 </script>
 <template>
   <UiDrawer title="操作审计 · 最近 100 条匹配记录" :width="1000" @close="$emit('close')">
-    <UiDrawerFilters title="操作审计" :loading="loading" @reset="resetFilters" @refresh="search">
-      <UiInput
-        v-model="actor"
-        label="操作人"
-        placeholder="操作人"
-        search
-        @update:model-value="schedule"
-        @keydown.enter="search"
-      />
-      <UiInput
-        v-model="action"
-        label="动作"
-        placeholder="操作名称"
-        search
-        @update:model-value="schedule"
-        @keydown.enter="search"
-      />
-      <UiInput
-        v-model="target"
-        label="对象"
-        placeholder="对象 ID"
-        search
-        @update:model-value="schedule"
-        @keydown.enter="search"
-      />
-      <template #date>
-        <UiDateRange
-          v-model="dates"
-          label="操作日期"
-          placeholder="操作日期范围"
-          :disabled="loading"
-          @update:model-value="search"
+    <template #summary>
+      <UiDrawerFilters title="操作审计" :loading="loading" @reset="resetFilters" @refresh="search">
+        <UiInput
+          v-model="actor"
+          label="操作人"
+          placeholder="操作人"
+          search
+          @update:model-value="schedule"
+          @keydown.enter="search"
         />
-      </template>
-    </UiDrawerFilters>
-    <p v-if="error" role="alert">{{ error }}</p>
+        <UiInput
+          v-model="action"
+          label="动作"
+          placeholder="操作名称"
+          search
+          @update:model-value="schedule"
+          @keydown.enter="search"
+        />
+        <UiInput
+          v-model="target"
+          label="对象"
+          placeholder="对象 ID"
+          search
+          @update:model-value="schedule"
+          @keydown.enter="search"
+        />
+        <template #date>
+          <UiDateRange
+            v-model="dates"
+            label="操作日期"
+            placeholder="操作日期范围"
+            :disabled="loading"
+            @update:model-value="search"
+          />
+        </template>
+      </UiDrawerFilters>
+      <p v-if="error" role="alert">{{ error }}</p>
+    </template>
+    <UiLoading v-if="loading && !rows.length" label="正在读取操作审计" />
     <UiTable
+      v-else
       :rows="rows"
       :filter-search="appliedFilters"
       :columns="columns"

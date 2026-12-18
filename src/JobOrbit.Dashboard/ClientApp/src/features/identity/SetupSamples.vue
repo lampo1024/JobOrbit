@@ -18,7 +18,7 @@ function toggle(value: boolean) {
 <template>
   <section class="samples" aria-label="可选示例任务">
     <div class="toggle">
-      <span class="symbol"><Boxes :size="19" /></span>
+      <span class="symbol"><Boxes :size="16" /></span>
       <div>
         <strong>初始化示例任务</strong>
         <small aria-live="polite">
@@ -58,10 +58,7 @@ function toggle(value: boolean) {
 
 <style scoped>
 .samples {
-  --primary: #4876fa;
-  --tint: color-mix(in srgb, var(--light) 8%, transparent);
-  --line: color-mix(in srgb, var(--light) 22%, transparent);
-  margin-top: 18px;
+  margin-top: 20px;
   min-width: 0;
 }
 .toggle,
@@ -71,16 +68,16 @@ function toggle(value: boolean) {
   gap: 12px;
 }
 .toggle {
-  padding: 13px 14px;
+  padding: 12px 16px;
   border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--tint);
+  border-radius: 8px;
+  background: var(--subtle);
 }
 .toggle > div {
   flex: 1;
 }
 .symbol {
-  color: var(--light);
+  color: var(--secondary);
   display: grid;
   place-items: center;
 }
@@ -97,18 +94,18 @@ strong {
 }
 small {
   margin-top: 2px;
-  color: var(--sub);
+  color: var(--secondary);
   font-size: 12px;
   font-weight: 400;
 }
 .tools {
   justify-content: space-between;
   margin: 10px 0 4px;
-  color: var(--sub);
+  color: var(--secondary);
   font-size: 13px;
 }
 .tools .es-button {
-  color: var(--light);
+  color: var(--primary);
   height: 30px;
 }
 @media (max-width: 480px) {

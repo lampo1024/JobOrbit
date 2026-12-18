@@ -142,9 +142,10 @@ const bars = computed(() =>
 }
 .volume-plot {
   position: relative;
-  margin: 9px 26px 26px 47px;
+  margin: 8px 28px 28px 48px;
+  font-family: var(--mono);
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   min-height: 122px;
 }
 .line {
@@ -172,20 +173,14 @@ const bars = computed(() =>
 }
 .column i {
   width: 65%;
-  max-width: 27px;
+  max-width: 28px;
   border-radius: 4px 4px 0 0;
-  background: linear-gradient(
-    color-mix(in srgb, var(--primary) 76%, var(--sky)),
-    color-mix(in srgb, var(--sky) 27%, var(--surface))
-  );
+  background: color-mix(in srgb, var(--primary) 36%, var(--line));
   transform-origin: bottom;
 }
 .column:last-child i,
 .column:hover i {
-  background: linear-gradient(
-    var(--primary),
-    color-mix(in srgb, var(--primary) 72%, var(--surface))
-  );
+  background: var(--primary);
 }
 .column:hover {
   background: var(--tint);
@@ -204,8 +199,7 @@ const bars = computed(() =>
 }
 @media (prefers-reduced-motion: no-preference) {
   .column i {
-    animation: rise 0.43s ease calc(var(--order) * 0.22s) backwards;
-    transition: height 0.36s ease;
+    animation: rise 0.32s var(--ease) calc(var(--order) * 0.12s) backwards;
   }
 }
 @keyframes rise {
@@ -249,7 +243,7 @@ const bars = computed(() =>
     margin-right: 3px;
   }
   .tick {
-    font-size: 10px;
+    font-size: 11px;
   }
 }
 </style>

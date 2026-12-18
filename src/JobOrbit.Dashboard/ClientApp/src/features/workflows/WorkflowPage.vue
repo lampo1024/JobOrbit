@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiTimestamp from '../../shared/components/UiTimestamp.vue'
 import { computed, ref, shallowRef, onDeactivated } from 'vue'
 import {
   Plus,
@@ -14,9 +15,10 @@ import {
 import { mergeRows } from '../../shared/liveUpdates'
 import { usePage, useDashboardChange } from '../../shared/dashboard'
 import { api } from '../../shared/api'
-import { dateTime, errorMessage } from '../../shared/display'
+import { errorMessage } from '../../shared/display'
 import type { Execution } from '../../shared/models'
 import ExecutionDetails from '../history/ExecutionDetails.vue'
+import UiSegments from '../../shared/components/UiSegments.vue'
 import UiInput from '../../shared/components/UiInput.vue'
 import UiSelect from '../../shared/components/UiSelect.vue'
 import UiButton from '../../shared/components/UiButton.vue'
@@ -52,6 +54,11 @@ export interface Flow {
   retryOf?: string
   steps: Record<string, { state: string; executionId?: string; error?: string }>
 }
+const views = [
+  { value: 'definitions', label: '工作流定义' },
+  { value: 'runs', label: '运行实例' },
+] as const
+const view = ref<(typeof views)[number]['value']>('definitions')
 const all = shallowRef<Flow[]>([])
 const selected = ref(''),
   detail = shallowRef<Execution>()
@@ -203,8 +210,11 @@ const levels = computed(() => {
 })
 </script>
 <template>
-  <div class="es-page">
+  <div class="es-page es-fill-page">
     <PageHeading title="工作流">
+      <template #status>
+        <UiSegments v-model="view" label="工作流视图" :items="views" />
+      </template>
       <UiButton
         v-if="can('edit')"
         variant="primary"
@@ -216,16 +226,12 @@ const levels = computed(() => {
       </UiButton>
     </PageHeading>
     <UiTablePanel
-      v-for="group in [
-        { title: '工作流定义', rows: templates },
-        { title: '运行实例', rows: runs },
-      ]"
-      :key="group.title"
-      :title="group.title"
-      :count="group.rows.length"
+      fill
+      :title="view === 'runs' ? '运行实例' : '工作流定义'"
+      :count="view === 'runs' ? runs.length : templates.length"
       @reset="resetRuns"
     >
-      <template #filters v-if="group.title === '运行实例'">
+      <template #filters v-if="view === 'runs'">
         <UiListFilters
           v-model:query="query"
           v-model:filter="phase"
@@ -238,83 +244,88 @@ const levels = computed(() => {
           date-placeholder="实例创建日期范围"
         />
       </template>
-      <UiTable
-        :rows="group.rows"
-        :columns="columns"
-        paginate
-        :min-width="850"
-        :empty="
-          group.title === '工作流定义'
-            ? '创建工作流，按依赖顺序串联多个任务'
-            : query || phase || dates
-              ? '没有匹配的运行实例'
-              : '启动工作流后，执行进度将在这里显示'
-        "
-        @select="(row) => (selected = row.id)"
-      >
-        <template #name="{ row }">
-          <strong>{{ row.definition.name }}</strong>
-          · {{ row.definition.nodes.length }} 个节点
-          <small v-if="row.definitionId">{{ row.id.slice(0, 8) }}</small>
-        </template>
-        <template #version="{ row }">v{{ row.definitionVersion }}</template>
-        <template #status="{ row }">
-          <span
-            class="es-badge"
-            :class="'es-badge--' + (row.status === 'Enabled' ? 'Active' : row.status)"
-          >
-            {{ labels[row.status] }}
-          </span>
-        </template>
-        <template #at="{ row }">{{ dateTime(row.createdAtUtc) }}</template>
-        <template #actions="{ row }">
-          <div class="es-row-actions" @click.stop>
-            <UiButton
-              variant="quiet"
-              :icon="Workflow"
-              label="查看拓扑"
-              @click="selected = row.id"
-            />
-            <UiButton
-              v-if="can('edit') && !row.definitionId"
-              variant="quiet"
-              :icon="Pencil"
-              label="编辑工作流"
-              @click="edit(row)"
-            />
-            <UiButton
-              v-if="can('edit') && !row.definitionId"
-              variant="quiet"
-              :icon="Power"
-              :label="row.status === 'Enabled' ? '停用' : '启用'"
-              @click="control(row, row.status === 'Enabled' ? 'disable' : 'enable')"
-            />
-            <template v-if="can('execute')">
+      <!-- 缓存表格本身，避免隐藏视图的插槽读取另一组筛选条件后误重置分页。 -->
+      <KeepAlive>
+        <UiTable
+          :key="view"
+          :rows="view === 'runs' ? runs : templates"
+          :filter-search="view === 'runs' ? JSON.stringify([query, phase, dates]) : undefined"
+          :columns="columns"
+          paginate
+          :min-width="850"
+          :empty="
+            view === 'definitions'
+              ? '创建工作流，按依赖顺序串联多个任务'
+              : query || phase || dates
+                ? '没有匹配的运行实例'
+                : '启动工作流后，执行进度将在这里显示'
+          "
+          @select="(row) => (selected = row.id)"
+        >
+          <template #name="{ row }">
+            <strong>{{ row.definition.name }}</strong>
+            · {{ row.definition.nodes.length }} 个节点
+            <small v-if="row.definitionId">{{ row.id.slice(0, 8) }}</small>
+          </template>
+          <template #version="{ row }">v{{ row.definitionVersion }}</template>
+          <template #status="{ row }">
+            <span
+              class="es-badge"
+              :class="'es-badge--' + (row.status === 'Enabled' ? 'Active' : row.status)"
+            >
+              {{ labels[row.status] }}
+            </span>
+          </template>
+          <template #at="{ row }"><UiTimestamp :value="row.createdAtUtc" /></template>
+          <template #actions="{ row }">
+            <div class="es-row-actions" @click.stop>
               <UiButton
-                v-if="row.status === 'Enabled'"
-                variant="text"
-                :icon="CirclePlay"
-                label="启动"
-                @click="control(row, 'start')"
+                variant="quiet"
+                :icon="Workflow"
+                label="查看拓扑"
+                @click="selected = row.id"
               />
               <UiButton
-                v-if="row.status === 'Failed'"
-                variant="text"
-                :icon="RotateCcw"
-                label="整批重试"
-                @click="control(row, 'retry')"
+                v-if="can('edit') && !row.definitionId"
+                variant="quiet"
+                :icon="Pencil"
+                label="编辑工作流"
+                @click="edit(row)"
               />
               <UiButton
-                v-if="row.status === 'Running' || row.status === 'Paused'"
-                variant="text"
-                :icon="row.status === 'Paused' ? Play : Pause"
-                :label="row.status === 'Paused' ? '继续' : '暂停'"
-                @click="control(row, row.status === 'Paused' ? 'resume' : 'pause')"
+                v-if="can('edit') && !row.definitionId"
+                variant="quiet"
+                :icon="Power"
+                :label="row.status === 'Enabled' ? '停用' : '启用'"
+                @click="control(row, row.status === 'Enabled' ? 'disable' : 'enable')"
               />
-            </template>
-          </div>
-        </template>
-      </UiTable>
+              <template v-if="can('execute')">
+                <UiButton
+                  v-if="row.status === 'Enabled'"
+                  variant="text"
+                  :icon="CirclePlay"
+                  label="启动"
+                  @click="control(row, 'start')"
+                />
+                <UiButton
+                  v-if="row.status === 'Failed'"
+                  variant="text"
+                  :icon="RotateCcw"
+                  label="整批重试"
+                  @click="control(row, 'retry')"
+                />
+                <UiButton
+                  v-if="row.status === 'Running' || row.status === 'Paused'"
+                  variant="text"
+                  :icon="row.status === 'Paused' ? Play : Pause"
+                  :label="row.status === 'Paused' ? '继续' : '暂停'"
+                  @click="control(row, row.status === 'Paused' ? 'resume' : 'pause')"
+                />
+              </template>
+            </div>
+          </template>
+        </UiTable>
+      </KeepAlive>
     </UiTablePanel>
     <UiDialog
       v-if="editing !== undefined"
@@ -393,7 +404,7 @@ const levels = computed(() => {
 .fields {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
-  gap: 10px;
+  gap: 12px;
   align-items: end;
 }
 .fields + .fields {
@@ -404,7 +415,7 @@ article {
   background: var(--canvas);
   border: 1px solid var(--line);
   border-radius: 12px;
-  padding: 14px;
+  padding: 16px;
   margin: 12px 0;
 }
 .graph {
@@ -421,8 +432,7 @@ article {
 article {
   display: grid;
   gap: 8px;
-  background: linear-gradient(130deg, var(--tint), var(--surface));
-  border-color: color-mix(in srgb, var(--line), var(--primary) 12%);
+  background: var(--surface);
   font-size: 13px;
   overflow-wrap: anywhere;
 }

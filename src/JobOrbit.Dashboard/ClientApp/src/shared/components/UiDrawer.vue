@@ -28,10 +28,34 @@ const visible = ref(true)
     :title-font-size="17"
     @after-close="emit('close')"
   >
-    <slot />
+    <div v-if="$slots.summary" class="drawer-table">
+      <div class="drawer-summary"><slot name="summary" /></div>
+      <slot />
+    </div>
+    <slot v-else />
     <template #footer>
       <slot name="actions" />
       <UiButton @click="visible = false">关闭</UiButton>
     </template>
   </HysDrawer>
 </template>
+<style scoped>
+/* 表格抽屉固定筛选摘要和分页，不让整层抽屉跟随数据行移动。 */
+.drawer-table {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.drawer-summary {
+  flex: none;
+  max-height: 45%;
+  overflow: auto;
+  margin: -4px;
+  padding: 4px;
+  scrollbar-width: thin;
+}
+:global(.hys-ui-drawer-content:has(> .drawer-table)) {
+  height: 100%;
+}
+</style>

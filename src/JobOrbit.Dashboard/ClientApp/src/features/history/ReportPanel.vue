@@ -66,6 +66,5 @@ p {
 .meter > div {
   background: var(--primary, #335fff);
   height: 5px;
-  transition: width 0.25s;
 }
 </style>

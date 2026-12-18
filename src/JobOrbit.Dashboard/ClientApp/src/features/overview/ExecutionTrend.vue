@@ -62,7 +62,15 @@ const points = computed(() =>
   })),
 )
 // 柱状图已有悬浮高亮，无须为每一根柱子再渲染折线标记点。
-const markerPoints = computed(() => (props.latency ? [] : points.value))
+const markerPoints = computed(() => {
+  if (props.latency) return []
+  const data = points.value
+  if (data.length < 10) return data
+  // 只绘制有交互意义的点，避免每次推送都更新大量隐藏元素。
+  const last = data[data.length - 1]
+  const active = hover.value == null ? undefined : data[hover.value]
+  return active && last !== active ? [active, last] : [last]
+})
 const path = computed(() =>
   points.value
     .map((p, i, all) => {
@@ -77,10 +85,12 @@ const labels = computed(() => {
   const data = points.value
   const count = Math.min(data.length, 5)
   if (count <= 1) return data
-  return Array.from(
+  // 同一秒可能启动多条任务，轴上只印一次相同时间，仍可逐点查看每条记录。
+  const ticks = Array.from(
     { length: count },
     (_, i) => data[Math.round((i * (data.length - 1)) / (count - 1))],
   )
+  return ticks.filter((p, i) => i === 0 || ticks[i - 1].time !== p.time)
 })
 const focus = computed(() => (hover.value === undefined ? undefined : points.value[hover.value]))
 // 键盘和指针使用同一数据点，避免频繁推送时额外创建一组可聚焦节点。
@@ -176,18 +186,6 @@ function track(e: PointerEvent) {
         >
           <defs>
             <linearGradient
-              id="duration-stroke"
-              gradientUnits="userSpaceOnUse"
-              x1="0"
-              y1="0"
-              x2="100"
-              y2="0"
-            >
-              <stop stop-color="var(--accent)" />
-              <stop offset=".5" stop-color="var(--primary)" />
-              <stop offset="1" stop-color="var(--sky)" />
-            </linearGradient>
-            <linearGradient
               id="duration-fill"
               gradientUnits="userSpaceOnUse"
               x1="0"
@@ -195,7 +193,7 @@ function track(e: PointerEvent) {
               x2="0"
               y2="100"
             >
-              <stop stop-color="var(--primary)" stop-opacity=".29" />
+              <stop stop-color="var(--primary)" stop-opacity=".16" />
               <stop offset="1" stop-color="var(--primary)" stop-opacity=".01" />
             </linearGradient>
           </defs>
@@ -207,28 +205,16 @@ function track(e: PointerEvent) {
           <path
             :d="path"
             fill="none"
-            stroke="url(#duration-stroke)"
+            stroke="var(--primary)"
             stroke-linecap="round"
-            stroke-width="2.4"
+            stroke-width="2"
             vector-effect="non-scaling-stroke"
-          />
-          <path
-            v-if="points.length > 1"
-            :key="latest?.id"
-            class="light-trail"
-            :d="path"
-            pathLength="100"
-            fill="none"
-            stroke="color-mix(in srgb, var(--sky) 50%, var(--surface))"
-            stroke-linecap="round"
-            vector-effect="non-scaling-stroke"
-            stroke-width="2.6"
           />
         </svg>
         <div
           v-for="(label, i) in labels"
-          :class="{ minor: labels.length >= 4 && i % 2 && i !== labels.length - 1 }"
-          :key="label.x"
+          :class="{ minor: i > 0 && i !== labels.length - 1 }"
+          :key="label.id"
           class="tick"
           :style="{ left: label.x + '%' }"
         >
@@ -236,15 +222,12 @@ function track(e: PointerEvent) {
         </div>
         <i v-if="focus && !latency" class="cursor" :style="{ left: focus.x + '%' }" />
         <span
-          v-for="(p, i) in markerPoints"
-          v-show="i === hover || i === points.length - 1 || points.length < 10"
-          :key="i === points.length - 1 ? 'latest' : p.id"
+          v-for="p in markerPoints"
+          :key="p.id"
           class="point"
-          :class="{ newest: i === points.length - 1 }"
+          :class="{ newest: p.id === latest?.id }"
           :style="{ left: p.x + '%', top: p.y + '%' }"
-        >
-          <i v-if="i === points.length - 1" :key="p.id" class="ripple" />
-        </span>
+        ></span>
         <div
           v-if="focus"
           class="tip"
@@ -264,19 +247,19 @@ function track(e: PointerEvent) {
 <style scoped>
 .trend {
   container: trend-card / inline-size;
-  min-height: 335px;
+  min-height: 352px;
   display: flex;
   flex-direction: column;
 }
 .trend :deep(.es-select) {
-  width: 125px;
+  width: 128px;
 }
 .legend {
   margin: 0 var(--pad) 24px;
   /* 三列独立分配宽度，位数变化不挤动相邻指标和分隔线。 */
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  max-width: 505px;
+  max-width: 504px;
   align-items: center;
   gap: clamp(12px, 4cqi, 36px);
   color: var(--secondary);
@@ -285,20 +268,20 @@ function track(e: PointerEvent) {
 .legend > div {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 3px;
+  gap: 4px;
 }
 .legend > div > span {
   white-space: nowrap;
 }
 .legend strong {
-  font-size: 19px;
+  font-size: 20px;
   color: var(--text);
   line-height: 1.25;
-  letter-spacing: -0.4px;
+  font-weight: 600;
   white-space: nowrap;
 }
 .legend small {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   letter-spacing: 0;
   margin-left: 4px;
@@ -327,21 +310,21 @@ function track(e: PointerEvent) {
     font-size: 14px;
   }
   .legend small {
-    font-size: 10px;
+    font-size: 11px;
     margin-left: 2px;
   }
 }
 .latency {
-  min-height: 300px;
+  min-height: 280px;
 }
 .latency .legend > div:first-child strong {
-  color: var(--accent);
+  color: var(--text);
 }
 .caption {
   font-size: 12px;
   line-height: 18px;
   color: var(--muted);
-  margin: -7px var(--pad) 14px;
+  margin: -8px var(--pad) 12px;
   text-align: center;
 }
 .bars {
@@ -359,19 +342,19 @@ function track(e: PointerEvent) {
   width: 60%;
   max-width: 25px;
   border-radius: 4px 4px 0 0;
-  background: linear-gradient(var(--accent), color-mix(in srgb, var(--accent) 24%, var(--surface)));
+  background: color-mix(in srgb, var(--primary) 52%, var(--line));
   transform-origin: center bottom;
 }
 .bar-slot.selected {
-  background: color-mix(in srgb, var(--accent) 5%, transparent);
+  background: color-mix(in srgb, var(--primary) 5%, transparent);
 }
-.bar-slot.selected i {
-  background: linear-gradient(var(--accent), color-mix(in srgb, var(--accent) 66%, var(--surface)));
+.bar-slot.selected i,
+.bar-slot:last-child i {
+  background: var(--primary);
 }
 @media (prefers-reduced-motion: no-preference) {
   .bar-slot i {
-    animation: grow 450ms cubic-bezier(0.18, 0.72, 0.32, 1) calc(var(--index) * 240ms) backwards;
-    transition: height 430ms ease;
+    animation: grow 320ms var(--ease) calc(var(--index) * 120ms) backwards;
   }
 }
 @keyframes grow {
@@ -382,19 +365,20 @@ function track(e: PointerEvent) {
 .plot {
   position: relative;
   flex: 1;
-  margin: 0 43px 44px 64px;
+  margin: 0 44px 44px 64px;
+  font-family: var(--mono);
   cursor: crosshair;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 .grid-line {
   position: absolute;
   width: 100%;
-  border-top: 1px dashed var(--line);
+  border-top: 1px solid var(--line);
 }
 .grid-line > span {
   position: absolute;
-  right: calc(100% + 11px);
+  right: calc(100% + 12px);
   transform: translateY(-55%);
 }
 .plot svg {
@@ -406,83 +390,32 @@ function track(e: PointerEvent) {
 }
 .tick {
   position: absolute;
-  top: calc(100% + 11px);
+  top: calc(100% + 12px);
   transform: translateX(-50%);
 }
 .point {
   position: absolute;
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   border: 2px solid var(--surface);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 14%, transparent);
+
   border-radius: 50%;
   background: var(--primary);
   transform: translate(-50%, -50%);
 }
 .point.newest {
-  background: var(--sky);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--sky) 15%, transparent);
-}
-.point .ripple {
-  position: absolute;
-  inset: -5px;
-  border-radius: 50%;
-  border: 1.5px solid var(--sky);
-  opacity: 0;
-}
-.light-trail {
-  opacity: 0;
-  stroke-dasharray: 7 103;
-  pointer-events: none;
+  width: 10px;
+  height: 10px;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .light-trail {
-    animation: sweep-line 1050ms cubic-bezier(0.4, 0, 0.32, 1) both;
-  }
   .trace {
-    animation: reveal-chart 780ms cubic-bezier(0.18, 0.72, 0.32, 1) both;
-  }
-  /* 相同采样长度下插值整条曲线，仅切换采样档位时重新绘制。 */
-  .trace path {
-    transition: d 480ms cubic-bezier(0.22, 0.7, 0.25, 1);
-  }
-  .point.newest {
-    transition: top 480ms cubic-bezier(0.22, 0.7, 0.25, 1);
-  }
-  .point .ripple {
-    animation: sample-arrival 900ms ease-out 2;
+    animation: chart-in 360ms var(--ease) both;
   }
 }
-@keyframes sweep-line {
-  0% {
-    stroke-dashoffset: 7;
-    opacity: 0;
-  }
-  25%,
-  80% {
-    opacity: 0.95;
-  }
-  100% {
-    stroke-dashoffset: -100;
-    opacity: 0;
-  }
-}
-@keyframes reveal-chart {
+@keyframes chart-in {
   from {
-    clip-path: inset(-8px 100% -8px -8px);
-  }
-  to {
-    clip-path: inset(-8px);
-  }
-}
-@keyframes sample-arrival {
-  0% {
-    transform: scale(0.6);
-    opacity: 0.8;
-  }
-  100% {
-    transform: scale(2.2);
     opacity: 0;
+    transform: translateY(4px);
   }
 }
 .cursor {
@@ -492,44 +425,32 @@ function track(e: PointerEvent) {
 }
 .tip {
   position: absolute;
-  top: -30px;
+  top: -24px;
   pointer-events: none;
   border-radius: 9px;
-  background: #152345ef;
-  color: #eee;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--secondary);
   padding: 10px 14px;
-  width: 176px;
+  width: min(176px, 100%);
   font-size: 12px;
   overflow-wrap: anywhere;
-  box-shadow: 0 5px 20px #31457822;
+  box-shadow: var(--floating-shadow);
 }
 .tip strong {
   display: block;
-  color: white;
+  color: var(--text);
   font-size: 15px;
 }
-@media (min-width: 900px) and (max-height: 930px) {
+@media (max-height: 820px), (max-width: 800px) {
   .trend {
-    min-height: clamp(290px, 34vh, 315px);
+    min-height: 316px;
   }
-  .trend :deep(.es-panel-head) {
-    min-height: 56px;
-    padding-block: 11px;
+  .latency {
+    min-height: 272px;
   }
   .legend {
-    margin-bottom: 17px;
-  }
-  .legend strong {
-    font-size: 19px;
-  }
-  .legend > div {
-    gap: 1px;
-  }
-  .plot {
-    margin-bottom: 38px;
-  }
-  .caption {
-    margin-bottom: 10px;
+    margin-bottom: 16px;
   }
 }
 @container trend-card (max-width: 420px) {
@@ -541,7 +462,7 @@ function track(e: PointerEvent) {
     margin-right: 36px;
   }
   .trend :deep(.es-select) {
-    width: 126px;
+    width: 132px;
   }
 }
 </style>

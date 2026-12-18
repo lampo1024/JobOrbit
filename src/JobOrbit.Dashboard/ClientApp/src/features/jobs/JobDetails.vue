@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiLoading from '../../shared/components/UiLoading.vue'
 import { ref, shallowRef, onMounted, computed } from 'vue'
 import { Copy, RefreshCw, Play } from '@lucide/vue'
 import { mergeRecent } from '../../shared/liveUpdates'
@@ -145,7 +146,8 @@ onMounted(reload)
           </UiButton>
         </div>
         <p v-if="error" role="alert">{{ error }}</p>
-        <p v-else-if="!executions.length">{{ loading ? '加载中…' : '暂无执行记录' }}</p>
+        <UiLoading v-else-if="loading && !executions.length" label="正在加载最近执行" />
+        <p v-else-if="!executions.length">暂无执行记录</p>
         <div v-for="row in executions" :key="row.id" class="line entry">
           <StatusBadge :state="executionState(row.status)" />
           <span class="timestamp">{{ dateTime(row.createdAtUtc) }}</span>

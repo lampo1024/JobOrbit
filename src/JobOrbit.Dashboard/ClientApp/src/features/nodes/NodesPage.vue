@@ -2,7 +2,7 @@
 import UiMetricGrid from '../../shared/components/UiMetricGrid.vue'
 import UiMetricCard from '../../shared/components/UiMetricCard.vue'
 import { computed, defineAsyncComponent, onDeactivated, ref, shallowRef } from 'vue'
-import { Server, Network, ShieldCheck, Activity, ScrollText } from '@lucide/vue'
+import { ShieldCheck, ScrollText } from '@lucide/vue'
 import { api } from '../../shared/api'
 import { usePage, useDashboard, useDashboardChange } from '../../shared/dashboard'
 import { dateTime, contains } from '../../shared/display'
@@ -54,21 +54,23 @@ useDashboardChange(({ nodes }) => {
 })
 const local = computed(() => rows.value.some((n) => n.role === 'Local'))
 const owner = computed(() => rows.value.find((n) => n.role !== 'Standby' && n.state !== 'Offline'))
+const nodeHint = computed(() =>
+  local.value
+    ? '内存模式仅显示当前进程。主备接管需要共享 MySQL 存储。'
+    : '名册由服务端每 20 秒核对变动。备机 10 秒未续报标为超时，保留 24 小时。只有取得独占锁才能接管。',
+)
 const tiles = computed(() => [
   {
     label: local.value ? '本地节点' : '主节点',
     value: owner.value?.name || '未检测到',
-    icon: Server,
   },
   {
     label: '等待接管',
     value: rows.value.filter((n) => n.state === 'Waiting').length,
-    icon: Network,
   },
   {
     label: '超时或离线',
     value: rows.value.filter((n) => ['Stale', 'Offline'].includes(n.state)).length,
-    icon: Activity,
   },
 ])
 function choices(labels: Record<string, string>, all: string) {
@@ -102,11 +104,13 @@ const columns = [
 ]
 </script>
 <template>
-  <div class="es-page">
+  <div class="es-page es-fill-page">
     <PageHeading title="节点管理">
       <UiButton v-if="canReadLog" :icon="ScrollText" @click="showLog = true">工作日志</UiButton>
       <template #status>
-        <span class="es-tag">{{ local ? '内存模式' : '主备监控' }}</span>
+        <span class="es-tag" tabindex="0" :data-es-tooltip="nodeHint">
+          {{ local ? '内存模式' : '主备监控' }}
+        </span>
       </template>
     </PageHeading>
     <WorkLogDrawer v-if="canReadLog && showLog" @close="showLog = false" />
@@ -115,10 +119,10 @@ const columns = [
         v-for="(tile, i) in tiles"
         :key="tile.label"
         v-bind="tile"
-        :tone="i === 2 && tile.value ? 'red' : i === 1 ? 'violet' : 'blue'"
+        :tone="i === 2 && tile.value ? 'red' : undefined"
       />
     </UiMetricGrid>
-    <UiTablePanel layout="facets" title="节点名册" :count="filtered.length" @reset="reset">
+    <UiTablePanel fill layout="facets" title="节点名册" :count="filtered.length" @reset="reset">
       <template #filters>
         <UiListFilters
           v-model:query="query"
@@ -135,7 +139,7 @@ const columns = [
         :rows="filtered"
         :columns="columns"
         paginate
-        :filter-search="query + role + state"
+        :filter-search="JSON.stringify([query, role, state])"
         empty="暂无匹配的节点"
       >
         <template #node="{ row }">
@@ -149,20 +153,20 @@ const columns = [
         <template #epoch="{ row }">{{ row.epoch ?? '—' }}</template>
         <template #since="{ row }">{{ dateTime(row.startedAtUtc) }}</template>
         <template #pulse="{ row }">{{ dateTime(row.heartbeatUtc) }}</template>
+        <template #beforePager>
+          <p>
+            <ShieldCheck :size="16" />
+            {{ nodeHint }}
+          </p>
+        </template>
       </UiTable>
     </UiTablePanel>
-    <p>
-      <ShieldCheck :size="16" />
-      {{
-        local
-          ? '内存模式仅显示当前进程。主备接管需要共享 MySQL 存储。'
-          : '名册由服务端每 20 秒核对变动。备机 10 秒未续报标为超时，保留 24 小时。只有取得独占锁才能接管。'
-      }}
-    </p>
   </div>
 </template>
 <style scoped>
 p {
+  padding: 8px var(--pad);
+  border-top: 1px solid var(--line);
   display: flex;
   align-items: center;
   gap: 12px;
@@ -175,6 +179,11 @@ p {
 }
 small {
   display: block;
+}
+@media (max-height: 700px), (max-width: 800px) {
+  p {
+    display: none;
+  }
 }
 p svg {
   flex: none;

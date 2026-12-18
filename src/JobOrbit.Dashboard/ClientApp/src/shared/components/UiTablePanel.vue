@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { ref } from 'vue'
+import { ListFilter } from '@lucide/vue'
+import UiButton from './UiButton.vue'
 import { useDashboard } from '../dashboard'
 import UiPager from './UiPager.vue'
 import UiPanel from './UiPanel.vue'
@@ -6,19 +9,26 @@ import UiFilterActions from './UiFilterActions.vue'
 
 defineProps<{
   title: string
+  fill?: boolean
+  filtersOpen?: boolean
   count?: number
   invalid?: boolean
   layout?: 'pair' | 'facets' | 'tags' | 'date'
   pagination?: { page: number; pageSize: number; total: number }
 }>()
 defineEmits<{ reset: []; change: [page: number]; resize: [size: number] }>()
-const { busy, refreshingTable, refreshTable } = useDashboard()
+const expanded = ref(false)
+const { busy, loadingIndicator, refreshTable } = useDashboard()
 </script>
 <template>
   <UiPanel
     :title="title"
     :count="count"
-    :class="{ 'filter-panel': $slots.filters, paged: pagination }"
+    :class="{
+      'filter-panel': $slots.filters,
+      paged: fill || pagination,
+      'filters-open': filtersOpen || expanded,
+    }"
   >
     <template #tools>
       <div
@@ -34,12 +44,24 @@ const { busy, refreshingTable, refreshTable } = useDashboard()
         :title="title"
         :hide-reset="!$slots.filters"
         :busy="busy"
-        :loading="refreshingTable"
+        :loading="loadingIndicator === 'table'"
         :invalid="invalid"
         @reset="$emit('reset')"
         @refresh="refreshTable()"
       >
-        <template #before><slot name="filterActions" /></template>
+        <template #before>
+          <slot name="filterActions">
+            <UiButton
+              v-if="$slots.filters"
+              class="compact-filters"
+              :variant="expanded ? 'text' : 'quiet'"
+              :icon="ListFilter"
+              :label="expanded ? '收起筛选' : '展开筛选'"
+              :aria-expanded="expanded"
+              @click="expanded = !expanded"
+            />
+          </slot>
+        </template>
         <slot name="tools" />
       </UiFilterActions>
       <slot name="extraFilters" />
@@ -66,12 +88,12 @@ const { busy, refreshingTable, refreshTable } = useDashboard()
 .filter-panel :deep(.es-panel-head) {
   display: grid;
   grid-template-columns: minmax(max-content, 1fr) minmax(0, 750px) auto;
-  gap: 10px 14px;
-  padding-block: 15px;
+  gap: 8px 16px;
+  padding-block: 12px;
 }
 .panel-filters {
   display: grid;
-  gap: 10px;
+  gap: 8px;
   align-items: center;
   min-width: 0;
 }
@@ -118,7 +140,7 @@ const { busy, refreshingTable, refreshTable } = useDashboard()
 @container list-panel (max-width:965px) {
   .filter-panel :deep(.es-panel-head) {
     grid-template-columns: minmax(0, 1fr) auto;
-    padding-block: 10px 14px;
+    padding-block: 12px 16px;
   }
   .panel-filters {
     grid-column: 1/-1;
@@ -128,7 +150,7 @@ const { busy, refreshingTable, refreshTable } = useDashboard()
     max-width: none;
   }
 }
-@container list-panel (max-width:790px) {
+@container list-panel (max-width:690px) {
   .tags {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -168,6 +190,23 @@ const { busy, refreshingTable, refreshTable } = useDashboard()
   }
   .filter-panel :deep(.es-panel-head) {
     column-gap: 4px;
+  }
+}
+.compact-filters.es-button {
+  display: none;
+}
+/* 小窗口优先留出数据行。已有高级筛选的页面复用原入口，避免重复的筛选按钮。 */
+@media (max-height: 540px), (max-width: 680px) and (max-height: 760px) {
+  .compact-filters.es-button {
+    display: inline-flex;
+  }
+  .paged:not(.filters-open) .panel-filters {
+    display: none;
+  }
+  .paged:not(.filters-open) :deep(.es-panel-head) {
+    grid-template-columns: minmax(0, 1fr) auto;
+    min-height: 44px;
+    padding-block: 4px;
   }
 }
 </style>

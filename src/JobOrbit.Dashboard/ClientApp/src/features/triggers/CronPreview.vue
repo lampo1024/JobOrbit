@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiLoading from '../../shared/components/UiLoading.vue'
 import { computed, ref, watch } from 'vue'
 import { RefreshCw } from '@lucide/vue'
 import { api } from '../../shared/api'
@@ -77,7 +78,7 @@ const runs = computed(() =>
         </UiButton>
       </div>
       <div class="results" :aria-busy="loading" aria-live="polite">
-        <p v-if="loading">正在计算运行时间…</p>
+        <UiLoading v-if="loading" label="正在计算运行时间" />
         <p v-else-if="failed" class="error">预览失败，请检查执行周期和时区后重试。</p>
         <p v-else-if="!runs.length">该规则没有可匹配的未来日期，请检查月份和日期。</p>
         <ol v-else>

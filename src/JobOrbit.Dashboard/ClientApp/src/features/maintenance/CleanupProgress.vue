@@ -82,4 +82,18 @@ strong {
   border-color: color-mix(in srgb, var(--danger) 22%, var(--surface));
   background: var(--danger-soft);
 }
+@media (max-height: 600px) {
+  .progress {
+    padding: 5px 10px;
+    font-size: 12px;
+    gap: 4px;
+  }
+}
+@media (max-height: 600px) and (min-width: 590px) {
+  .progress {
+    grid-template-columns: auto minmax(32px, 1fr) auto;
+    align-items: center;
+    column-gap: 12px;
+  }
+}
 </style>

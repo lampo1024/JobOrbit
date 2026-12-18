@@ -8,7 +8,7 @@ import PaletteSwitcher from '../features/appearance/PaletteSwitcher.vue'
 import { identityKey } from '../features/identity/identity'
 import PasswordDialog from '../features/identity/PasswordDialog.vue'
 
-const { session, readOnly, connection, updated, busy, refreshingTable, refresh } = useDashboard()
+const { session, readOnly, connection, updated, busy, loadingIndicator, refresh } = useDashboard()
 const identity = inject(identityKey, null)
 const passwordOpen = ref(false)
 const accountOpen = ref(false)
@@ -41,7 +41,13 @@ function selectAccountAction(action: string) {
     <span class="connection" :class="connection" :data-es-tooltip="statusHint">
       <span class="dot" aria-hidden="true" />
       <span class="status" role="status">{{ status }}</span>
-      <time v-if="updated && connection === 'live'" :datetime="updated">{{ updated }}</time>
+      <span
+        class="query-status"
+        v-if="loadingIndicator && loadingIndicator !== 'initial' && connection === 'live'"
+      >
+        {{ loadingIndicator === 'table' ? '正在刷新列表' : '正在刷新数据' }}
+      </span>
+      <time v-else-if="updated && connection === 'live'" :datetime="updated">{{ updated }}</time>
     </span>
     <div class="actions" role="group" aria-label="面板工具">
       <UiButton
@@ -49,7 +55,7 @@ function selectAccountAction(action: string) {
         variant="quiet"
         :icon="RefreshCw"
         :disabled="busy"
-        :loading="busy && !refreshingTable"
+        :loading="loadingIndicator === 'page'"
         label="刷新数据"
         @click="refresh"
       />
@@ -118,19 +124,22 @@ function selectAccountAction(action: string) {
   height: 6px;
   border-radius: 50%;
   background: currentColor;
-  box-shadow: 0 0 0 3px color-mix(in srgb, currentColor 11%, transparent);
+}
+.live {
+  color: var(--secondary);
 }
 .live .dot {
-  color: #0bb082;
+  color: var(--green);
 }
+.query-status,
 time {
-  border-left: 1px solid #087a6130;
-  padding-left: 9px;
-  line-height: 13px;
+  min-width: 72px;
+  color: var(--muted);
+  font: 12px/16px var(--mono);
   font-variant-numeric: tabular-nums;
 }
 .actions {
-  gap: 7px;
+  gap: 4px;
 }
 .account::before {
   content: '';
@@ -142,8 +151,8 @@ time {
 .account .profile {
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 46px;
+  gap: 8px;
+  height: 44px;
   padding: 0 6px;
   margin-right: -6px;
   border-radius: 11px;
@@ -155,17 +164,14 @@ time {
 .avatar {
   display: grid;
   place-items: center;
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
   flex: none;
-  border-radius: 12px;
-  background: linear-gradient(140deg, var(--primary) 15%, var(--accent));
-  color: var(--on-primary);
-  font-size: 15px;
-  font-weight: 650;
-  box-shadow:
-    inset 0 1px 2px #ffffff36,
-    0 2px 5px color-mix(in srgb, var(--primary) 15%, transparent);
+  border-radius: 50%;
+  background: var(--track);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
 }
 .account-text {
   display: grid;
@@ -174,21 +180,21 @@ time {
   line-height: 16px;
 }
 bdi {
-  font-weight: 650;
+  font-weight: 600;
   font-size: 14px;
   max-width: 112px;
   text-overflow: ellipsis;
   overflow: hidden;
 }
 small {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   line-height: 14px;
   font-weight: 400;
 }
 .chevron {
   color: var(--muted);
-  transition: transform 0.18s ease;
+  transition: transform 0.18s var(--ease);
 }
 .profile[aria-expanded='true'] .chevron {
   color: var(--primary);
@@ -198,6 +204,7 @@ small {
   .toolbar {
     gap: 12px;
   }
+  .query-status,
   time {
     display: none;
   }
@@ -236,29 +243,6 @@ small {
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .live .dot {
-    position: relative;
-  }
-  .live .dot::before {
-    content: '';
-    position: absolute;
-    inset: -3px;
-    border: 1px solid currentColor;
-    border-radius: 50%;
-    animation: signal 1.3s var(--ease) 2 both;
-  }
-  @keyframes signal {
-    0% {
-      opacity: 0.8;
-      transform: scale(0.6);
-    }
-    100% {
-      opacity: 0;
-      transform: scale(1.6);
-    }
   }
 }
 @media (max-width: 380px) {

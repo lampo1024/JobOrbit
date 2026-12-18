@@ -10,7 +10,7 @@ const left = computed(() => deadline.value - props.clock())
 </script>
 <template>
   <span class="countdown" :class="{ soon: left <= 60000 }">
-    <Timer :size="15" aria-hidden="true" />
+    <Timer :size="16" aria-hidden="true" />
     {{ remaining(left) }}
   </span>
 </template>
@@ -18,9 +18,9 @@ const left = computed(() => deadline.value - props.clock())
 .countdown {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   color: var(--primary);
-  font-weight: 650;
+  font-weight: 600;
   font-size: 15px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;

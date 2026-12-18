@@ -51,7 +51,10 @@ watch(
 )
 watch(
   cursor,
-  () => panel.value?.querySelector('[data-current="true"]')?.scrollIntoView({ block: 'nearest' }),
+  () =>
+    panel.value
+      ?.querySelector('[data-current="true"]')
+      ?.scrollIntoView({ block: 'nearest', inline: 'nearest' }),
   { flush: 'post' },
 )
 function keydown(event: KeyboardEvent) {
@@ -86,11 +89,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keydown))
     <HysModal
       v-model="visible"
       title="快速跳转"
-      :width="510"
-      :max-height="'86dvh'"
+      :width="640"
+      :min-width="0"
+      :header-style="{ padding: '16px 20px' }"
+      :body-style="{ padding: '16px 20px' }"
+      :footer-style="{ padding: '12px 20px' }"
+      footer-align="start"
+      body-class="es-dialog-body"
+      max-height="92dvh"
       :draggable="false"
       :show-fullscreen="false"
-      :show-footer="false"
       :transition-duration="170"
       transition="scale"
       centered
@@ -108,7 +116,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keydown))
           v-model="search"
           search
           label="搜索菜单"
-          placeholder="搜索页面或分组…"
+          placeholder="搜索页面或分组"
           @keydown.enter="
             !$event.isComposing && ($event.preventDefault(), choose(results[cursor]?.key))
           "
@@ -126,20 +134,27 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keydown))
           >
             {{ item.label }}
             <small>{{ item.section }}</small>
-            <CornerDownLeft v-if="cursor === i" :size="14" />
+            <CornerDownLeft class="return-key" :size="16" aria-hidden="true" />
           </UiButton>
           <p v-if="!results.length">未找到匹配的页面</p>
         </div>
-        <div class="keys">
-          <kbd>↑ ↓</kbd>
-          选择
-          <kbd>Enter</kbd>
-          跳转
-          <kbd>Esc</kbd>
-          关闭
-        </div>
       </div>
-      <template #footer><span /></template>
+      <template #footer>
+        <div class="keys">
+          <span>
+            <kbd>↑ ↓</kbd>
+            选择
+          </span>
+          <span>
+            <kbd>Enter</kbd>
+            跳转
+          </span>
+          <span>
+            <kbd>Esc</kbd>
+            关闭
+          </span>
+        </div>
+      </template>
     </HysModal>
   </div>
 </template>
@@ -153,32 +168,40 @@ onBeforeUnmount(() => window.removeEventListener('keydown', keydown))
   border: 1px solid var(--line);
   background: var(--subtle);
   color: var(--muted);
-  padding: 0 9px 0 12px;
+  padding: 0 8px 0 12px;
   width: clamp(180px, 17vw, 278px);
-  gap: 9px;
-  height: 34px;
+  gap: 8px;
+  height: 36px;
 }
 kbd {
-  padding: 2px 5px;
+  padding: 2px 6px;
   border: 1px solid var(--line);
   background: var(--surface);
   color: var(--secondary);
-  border-radius: 5px;
-  font:
-    11px/1.35 'Segoe UI',
-    sans-serif;
+  border-radius: 4px;
+  font: 12px/16px var(--mono);
 }
 .jump-open kbd,
 small {
   margin-left: auto;
 }
+.jump-panel {
+  min-width: 0;
+}
 .results {
-  overflow: auto;
-  max-height: min(44dvh, 360px);
-  margin: 12px -4px 0;
-  padding: 4px;
+  /* 只让菜单纵向滚动。焦点轮廓收进按钮，不再以负边距撑宽 HYS 的滚动视口。 */
+  max-height: min(360px, 48dvh, max(80px, 92dvh - 224px));
+  margin-top: 12px;
+  overflow-y: auto;
   scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
   overscroll-behavior: contain;
+}
+.results .result:focus-visible {
+  outline-offset: -2px;
+}
+.results .result:not([data-current='true']) .return-key {
+  visibility: hidden;
 }
 .results .result {
   width: 100%;
@@ -199,14 +222,35 @@ p {
 }
 .keys {
   display: flex;
-  gap: 7px;
+  gap: 16px;
+  flex-wrap: wrap;
   align-items: center;
-  border-top: 1px solid var(--line);
-  padding-top: 12px;
-  margin-top: 10px;
 }
-.keys kbd:not(:first-child) {
-  margin-left: 10px;
+.keys span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+@media (max-width: 420px) {
+  .results .result {
+    gap: 8px;
+    padding: 0 8px;
+  }
+  .keys {
+    gap: 8px;
+  }
+  .keys span {
+    gap: 4px;
+  }
+}
+@media (max-width: 350px) {
+  .results .result small {
+    display: none;
+  }
+  .return-key {
+    margin-left: auto;
+  }
 }
 p {
   text-align: center;

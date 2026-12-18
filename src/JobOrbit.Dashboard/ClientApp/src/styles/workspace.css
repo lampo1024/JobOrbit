@@ -17,25 +17,36 @@
   scrollbar-color: var(--scroll-thumb) transparent;
 }
 .es-content {
-  max-width: 1660px;
+  max-width: 1600px;
   width: 100%;
   margin: auto;
-  padding: 22px clamp(20px, 2.15vw, 36px) 36px;
+  padding: 24px 32px 32px;
 }
-/* 历史页由表格内部滚动，页头、筛选和分页共享视口内的剩余高度。 */
+/* 满高列表由表格内部滚动，页头、筛选和分页共享视口内的剩余高度。 */
 .es-content:has(> .es-fill-page, > .es-execution-log) {
   height: 100%;
   display: flex;
   flex-direction: column;
-  padding-bottom: clamp(12px, 2.6dvh, 26px);
+  padding-bottom: 16px;
 }
-.es-fill-page {
+.es-page.es-fill-page {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 0;
-  grid-template-rows: auto minmax(0, 1fr);
+}
+.es-fill-page > :not(.paged) {
+  flex: none;
+}
+/* 顶部可有指标、告警或进度条，分页面板只使用它们之外的可用空间。 */
+.es-fill-page > .paged {
+  flex: 1;
 }
 @media (max-height: 610px) {
-  .es-fill-page {
+  .es-content:has(> .es-fill-page) {
+    padding-block: 6px;
+  }
+  .es-page.es-fill-page {
     gap: 5px;
   }
 }
@@ -48,7 +59,7 @@
   align-items: center;
 }
 .es-top {
-  padding: 0 clamp(20px, 2.15vw, 36px) 0 clamp(14px, 1.65vw, 28px);
+  padding: 0 32px 0 24px;
   z-index: 11;
   position: relative;
   border-bottom: 1px solid var(--line);
@@ -60,16 +71,16 @@
   font-size: 13px;
 }
 .es-top .es-toolbar-icon.es-button {
-  width: 34px;
-  height: 34px;
-  min-height: 34px;
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
   border-radius: 10px;
   color: var(--secondary);
-  background: var(--canvas);
+  background: transparent;
 }
 .es-top .es-toolbar-icon svg {
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
 }
 .es-top .es-toolbar-icon.es-button:is([aria-expanded='true'], :hover:not(:disabled)) {
   color: var(--primary);
@@ -91,39 +102,30 @@
   display: none;
 }
 .es-side {
-  --rail-inset: 14px;
-  --nav-selected: color-mix(in srgb, var(--primary) 10%, var(--rail, var(--surface)));
-  --nav-ink: var(--primary);
+  --rail-inset: 12px;
   display: flex;
   flex-direction: column;
-  width: 218px;
-  flex: none;
-  background:
-    radial-gradient(
-      ellipse 110% 34% at 0 0,
-      color-mix(in srgb, var(--primary) 14%, transparent),
-      transparent
-    ),
-    linear-gradient(160deg, var(--rail) 68%, color-mix(in srgb, var(--rail) 91%, var(--primary)));
+  width: 240px;
+  background: var(--rail);
+  border-right: 1px solid var(--line);
   padding-inline: var(--rail-inset);
-  transition: width 0.2s;
   overflow: hidden;
 }
 .es-brand {
   background: transparent;
-  gap: 10px;
-  padding-inline: calc(var(--rail-inset) + 9px);
+  gap: 8px;
+  padding-inline: calc(var(--rail-inset) + 12px);
   margin-inline: calc(-1 * var(--rail-inset));
   border-bottom: 1px solid var(--line);
 }
 .es-brand img {
   flex: none;
-  width: 30px;
+  width: 28px;
   height: auto;
 }
 .es-brand strong {
-  font-weight: 650;
-  font-size: 19px;
+  font-weight: 600;
+  font-size: 18px;
   letter-spacing: -0.5px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -134,7 +136,7 @@
   min-height: 0;
   /* 只有菜单滚动，品牌和版本区保持可见。预留焦点轮廓，避免被滚动容器裁切。 */
   margin-inline: -4px;
-  padding: clamp(10px, 1.8dvh, 18px) 4px 14px;
+  padding: 16px 4px;
   scroll-padding-block: 7px;
   overflow-x: hidden;
   overflow-y: auto;
@@ -149,33 +151,27 @@
   gap: 2px;
 }
 .es-nav-section + .es-nav-section {
-  margin-top: clamp(12px, 2.15dvh, 26px);
+  margin-top: 24px;
 }
 .es-nav-label {
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 12px;
   display: flex;
   align-items: center;
   gap: 12px;
-  line-height: 18px;
+  line-height: 20px;
   font-weight: 500;
-  letter-spacing: 0.07em;
-  padding: 0 12px 5px;
-}
-.es-nav-label::after {
-  content: '';
-  height: 1px;
-  background: var(--line);
-  flex: 1;
+
+  padding: 0 12px 6px;
 }
 .es-side nav .es-button {
   justify-content: flex-start;
   width: 100%;
   /* 覆盖组件的默认最小高度，常见笔记本屏幕可一次看到全部菜单。 */
-  min-height: 33px;
-  height: clamp(33px, 4.38dvh, 42px);
+  min-height: 32px;
+  height: 36px;
   padding-inline: 12px;
-  gap: 12px;
+  gap: 8px;
   color: var(--secondary);
   border: none;
   border-radius: 8px;
@@ -187,45 +183,42 @@
 .es-side nav .es-button svg {
   width: 18px;
   height: 18px;
-  color: color-mix(in srgb, currentColor 80%, var(--muted));
-  stroke-width: 1.75;
+  color: var(--muted);
 }
 .es-side nav .es-button.es-button--quiet:not([aria-current]):hover {
   background: color-mix(in srgb, var(--text) 5%, transparent);
   color: var(--text);
 }
 .es-side nav .es-button.es-button--quiet[aria-current='page'] {
-  background: linear-gradient(
-    110deg,
-    var(--nav-selected),
-    color-mix(in srgb, var(--nav-selected) 86%, var(--accent))
-  );
+  background: var(--surface);
   box-shadow:
-    inset 0 0 0 1px #ffffff0e,
-    0 3px 9px #0000000d;
-  color: var(--nav-ink);
+    inset 0 0 0 1px var(--line),
+    var(--panel-shadow);
+  color: var(--text);
   font-weight: 600;
 }
 .es-side nav .es-button[aria-current='page'] svg {
-  color: var(--nav-symbol, var(--nav-ink));
-  stroke-width: 2;
+  color: var(--primary);
 }
 .es-nav-count {
   margin-left: auto;
   padding: 0 6px;
   border-radius: 6px;
   color: var(--text);
-  background: #ffffff1a;
+  background: var(--track);
   font-weight: 500;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 @media (max-height: 830px) {
   .es-nav-section + .es-nav-section {
-    margin-top: clamp(12px, 10dvh - 62px, 20px);
+    margin-top: 16px;
+  }
+  .es-side nav .es-button {
+    height: 32px;
   }
   .es-nav-label {
-    padding-bottom: 1px;
+    padding-bottom: 2px;
   }
 }
 .es-side-foot {
@@ -245,12 +238,12 @@
   color: var(--muted);
 }
 .es-side-foot small {
-  font-family: Consolas, monospace;
-  font-size: 11px;
+  font-family: var(--mono);
+  font-size: 12px;
   font-weight: 500;
-  background: #ffffff10;
+
   color: var(--secondary);
-  padding: 1px 7px;
+  padding: 0;
   border-radius: 6px;
   margin-left: auto;
 }
@@ -278,16 +271,27 @@
     justify-content: center;
   }
 }
+@media (min-width: 1151px) and (max-width: 1399px) {
+  .es-side {
+    width: 216px;
+  }
+  .es-content {
+    padding: 24px;
+  }
+  .es-top {
+    padding-inline: 16px 24px;
+  }
+}
 @media (min-width: 801px) and (max-width: 1150px) {
   .es-side {
-    width: 206px;
+    width: 200px;
     --rail-inset: 10px;
   }
   .es-brand strong {
-    font-size: 17px;
+    font-size: 16px;
   }
   .es-content {
-    padding: 22px;
+    padding: 20px;
   }
   .es-top {
     padding-inline: 16px;
@@ -302,7 +306,7 @@
     inset: 0 auto 0 0;
     z-index: 21;
     transform: translateX(-100%);
-    transition: transform 0.18s;
+    transition: transform 0.18s var(--ease);
     visibility: hidden;
   }
   .es-mobile-open .es-side {
@@ -318,15 +322,15 @@
     height: 100%;
     border: none;
     border-radius: 0;
-    background: #121d3f66;
+    background: #12141666;
     z-index: 20;
     cursor: default;
   }
   .es-content {
-    padding: 18px 14px 28px;
+    padding: 16px 12px 28px;
   }
   .es-top {
-    height: 58px;
+    height: 56px;
     padding: 0 14px 0 7px;
   }
   .es-crumb .es-menu.es-button,
@@ -336,7 +340,7 @@
     gap: 7px;
     color: var(--text);
     font-size: 16px;
-    font-weight: 650;
+    font-weight: 600;
     letter-spacing: -0.5px;
   }
   .es-brand-mobile img {
@@ -364,14 +368,14 @@
 }
 .es-view-enter-active {
   transition:
-    opacity 145ms ease-out,
-    transform 175ms cubic-bezier(0.2, 0.7, 0.2, 1);
+    opacity 160ms var(--ease),
+    transform 200ms var(--ease);
 }
 .es-view-leave-active {
   pointer-events: none;
   transition:
-    opacity 85ms ease-in,
-    transform 85ms ease-in;
+    opacity 100ms var(--ease),
+    transform 100ms var(--ease);
 }
 .es-view-enter-from {
   opacity: 0;
@@ -385,8 +389,8 @@
 /* KeepAlive 将缓存页重新插入文档时重播。只动画面板外层，更新列表数据不会触发入场。 */
 @media (prefers-reduced-motion: no-preference) {
   .es-page .es-panel {
-    animation: es-panel-enter 340ms cubic-bezier(0.2, 0.75, 0.25, 1) backwards;
-    animation-delay: min(155ms, calc(12ms + var(--entry-order, 0) * 34ms));
+    animation: es-panel-enter 300ms var(--ease) backwards;
+    animation-delay: min(160ms, calc(var(--entry-order, 0) * 40ms));
     transform-origin: center top;
   }
 
@@ -399,7 +403,7 @@
 @keyframes es-panel-enter {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -412,15 +416,6 @@
     color 140ms;
 }
 @media (prefers-reduced-motion: no-preference) {
-  .es-side nav .es-button svg {
-    transition: transform 190ms var(--ease);
-  }
-  .es-side:not(.es-compact) nav .es-button:hover svg {
-    transform: translateX(2px);
-  }
-  .es-side .es-button[aria-current] svg {
-    animation: icon-arrive 300ms var(--ease);
-  }
   .toast-enter-active,
   .toast-leave-active {
     transition:
@@ -431,14 +426,6 @@
   .toast-leave-to {
     opacity: 0;
     transform: translate(-50%, -8px);
-  }
-}
-@keyframes icon-arrive {
-  from {
-    transform: scale(0.78);
-  }
-  65% {
-    transform: scale(1.12);
   }
 }
 @media (max-width: 800px) {

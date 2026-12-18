@@ -3,44 +3,45 @@
 
 :root {
   font-family:
-    'Segoe UI Variable Text', Inter, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI',
-    'Microsoft YaHei', system-ui, sans-serif;
-  --text: #152039;
-  --secondary: #52617a;
-  --muted: #76849a;
-  --line: #e7ebf3;
-  --canvas: #f4f6fb;
+    'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  line-break: strict;
+  --mono: 'Cascadia Mono', Consolas, 'SFMono-Regular', monospace;
+  --text: #191c21;
+  --secondary: #494f59;
+  --muted: #656c76;
+  --line: #e4e6e9;
+  --canvas: #f7f8f9;
   --surface: #fff;
+  --rail: #f3f4f6;
   --on-primary: #fff;
-  --subtle: #f7f9fe;
-  --track: #eff3fa;
-  --scroll-thumb: #cbd4e5;
-  --empty-icon: #aab8d0;
-  --primary: #315ff4;
-  --accent: #7955de;
-  --sky: #169edc;
-  --tint: #edf3ff;
-  --green: #078967;
-  --danger: #da4051;
-  --danger-soft: #fff1f2;
-  --success-soft: #e6f8f1;
-  --warning: #995606;
-  --warning-soft: #fff5df;
-  --violet: #7350bf;
-  --violet-soft: #f1edff;
-  --cyan: #087f98;
-  --cyan-soft: #e0f7fb;
+  --subtle: #f7f8f9;
+  --track: #edeff2;
+  --scroll-thumb: #bfc4cb;
+  --empty-icon: var(--muted);
+  --primary: #2455ce;
+  --tint: color-mix(in srgb, var(--primary) 7%, var(--surface));
+  --green: #107254;
+  --danger: #bc3238;
+  --warning: #915407;
+  --violet: #6b50ac;
+  --cyan: #096d80;
+  --danger-soft: color-mix(in srgb, var(--danger) 8%, var(--surface));
+  --success-soft: color-mix(in srgb, var(--green) 8%, var(--surface));
+  --warning-soft: color-mix(in srgb, var(--warning) 8%, var(--surface));
+  --violet-soft: color-mix(in srgb, var(--violet) 8%, var(--surface));
+  --cyan-soft: color-mix(in srgb, var(--cyan) 8%, var(--surface));
   --gap: 16px;
-  --ease: cubic-bezier(0.22, 0.8, 0.25, 1);
-  --radius: 14px;
-  --panel-shadow: 0 1px 2px #14274a04, 0 4px 18px #14274a04;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --radius: 12px;
+  --panel-shadow: 0 1px 2px #00000006;
+  --floating-shadow: 0 8px 24px #00000012, 0 2px 4px #00000008;
   --row-pad: 12px;
   --status-ink: var(--text);
-  --status-bar-height: 39px;
+  --status-bar-height: 40px;
   --pad: 20px;
   --hys-ui-primary: var(--primary);
   --hys-ui-theme-primary: var(--primary);
-  --hys-ui-border: #dce2ed;
+  --hys-ui-border: #d6d9df;
   --hys-ui-theme-text: var(--text);
   --hys-ui-muted: var(--muted);
   color: var(--text);
@@ -61,21 +62,21 @@ p {
 }
 h1 {
   font-size: 24px;
-  letter-spacing: -0.6px;
+  letter-spacing: -0.01em;
   line-height: 1.35;
-  font-weight: 650;
+  font-weight: 600;
 }
 h2 {
   display: flex;
   align-items: center;
   gap: 8px;
   color: var(--text);
-  font-weight: 650;
+  font-weight: 600;
   font-size: 16px;
 }
 svg.lucide {
   flex-shrink: 0;
-  stroke-width: 1.8;
+  stroke-width: 1.5;
 }
 :focus-visible {
   outline: 2px solid var(--primary);
@@ -99,34 +100,35 @@ svg.lucide {
 .es-dialog-footer {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 .es-page-head,
 .es-panel-head {
   justify-content: space-between;
 }
 .es-page-head {
-  min-height: 38px;
+  min-height: 40px;
 }
 .es-page-head .es-tools {
-  gap: 10px;
+  gap: 8px;
+}
+.es-tag {
+  background: var(--track);
+  border-radius: 4px;
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--secondary);
+  white-space: nowrap;
 }
 .es-live,
-.es-badge,
-.es-tag,
-.es-count {
-  border-radius: 6px;
-  font-size: 12px;
-  gap: 6px;
-  padding: 3px 8px;
+.es-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
   font-weight: 500;
   white-space: nowrap;
-  background: var(--track);
   color: var(--secondary);
-}
-.es-badge,
-.es-live {
-  display: inline-flex;
 }
 .es-live::before,
 .es-badge:not(.es-badge--Running)::before {
@@ -139,22 +141,10 @@ svg.lucide {
 .es-live,
 .es-badge--Succeeded,
 .es-badge--Active {
-  background: var(--success-soft);
   color: var(--green);
 }
-.es-live {
-  border-radius: 30px;
-  padding: 4px 11px;
-}
-.es-live::before {
-  background: #13b98b;
-  box-shadow: 0 0 0 3px #16bd881d;
-}
 .es-badge--Running {
-  padding-inline: 7px;
-  gap: 5px;
   color: var(--primary);
-  background: var(--tint);
 }
 .es-badge--DeadLetter,
 .es-badge--TimedOut,
@@ -162,17 +152,17 @@ svg.lucide {
 .es-badge--Failed,
 .es-alert {
   color: var(--danger);
+}
+.es-alert {
   background: var(--danger-soft);
 }
 .es-badge--Delayed {
   color: var(--violet);
-  background: var(--violet-soft);
 }
 .es-badge--Paused,
 .es-badge--Pending,
 .es-badge--RetryWaiting {
   color: var(--warning);
-  background: var(--warning-soft);
 }
 .es-panel {
   min-width: 0;
@@ -182,18 +172,16 @@ svg.lucide {
   box-shadow: var(--panel-shadow);
 }
 .es-panel-head {
-  padding: 14px var(--pad);
-  min-height: 58px;
+  padding: 12px var(--pad);
+  min-height: 60px;
 }
 .es-count {
-  border-radius: 6px;
-  padding: 1px 7px;
-  font-weight: 600;
-  font-size: 11.5px;
+  font: 13px/20px var(--mono);
+  color: var(--muted);
 }
 .es-toast {
   position: fixed;
-  top: 18px;
+  top: 16px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 1000;
@@ -201,7 +189,7 @@ svg.lucide {
   color: var(--green);
   padding: 12px 20px;
   border-radius: 10px;
-  box-shadow: 0 5px 22px #20335822;
+  box-shadow: var(--floating-shadow);
 }
 .es-alert {
   border-radius: 8px;
@@ -212,16 +200,16 @@ svg.lucide {
 @media (max-width: 1150px) {
   :root {
     --gap: 16px;
-    --pad: 18px;
+    --pad: 16px;
   }
 }
 @media (max-width: 680px) {
   :root {
-    --gap: 13px;
-    --pad: 15px;
+    --gap: 12px;
+    --pad: 16px;
   }
   h1 {
-    font-size: 21px;
+    font-size: 20px;
   }
   h2 {
     font-size: 15px;
@@ -235,11 +223,10 @@ svg.lucide {
   }
   .es-panel-head {
     min-height: 56px;
-    padding-block: 13px;
+    padding-block: 12px;
   }
   .es-live {
-    padding: 3px 7px;
-    font-size: 11px;
+    font-size: 12px;
   }
 }
 :root[data-density='compact'] {
@@ -247,22 +234,17 @@ svg.lucide {
 }
 .es-panel-head h2 {
   font-size: 15px;
-  letter-spacing: 0.01em;
 }
 .es-page-head > .es-tools:first-child {
   flex-wrap: wrap;
 }
-.es-page-head h1 {
-  font-weight: 670;
-  letter-spacing: -0.03em;
+h1,
+h2 {
+  text-wrap: balance;
 }
-@media (max-width: 680px) {
-  .es-page-head h1 {
-    font-size: 21px;
-  }
-  .es-page-head .es-tools {
-    gap: 7px;
-  }
+b,
+strong {
+  font-weight: 600;
 }
 @media (prefers-reduced-motion: reduce) {
   *,

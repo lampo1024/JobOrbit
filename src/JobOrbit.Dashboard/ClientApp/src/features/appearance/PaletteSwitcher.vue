@@ -101,16 +101,14 @@ onBeforeUnmount(() => {
   white-space: normal;
   position: absolute;
   z-index: 35;
-  top: calc(100% + 9px);
+  top: calc(100% + 8px);
   right: 0;
-  width: min(274px, calc(100vw - 24px));
+  width: min(272px, calc(100vw - 24px));
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 16px;
-  padding: 10px;
-  box-shadow:
-    0 16px 56px #14254422,
-    0 2px 8px #1425440b;
+  padding: 8px;
+  box-shadow: var(--floating-shadow);
   transform-origin: top right;
   max-height: calc(100dvh - 80px);
   overflow: auto;
@@ -138,7 +136,7 @@ header {
 }
 .choice.es-button {
   width: 100%;
-  height: 45px;
+  height: 44px;
   padding: 7px 12px;
   justify-content: flex-start;
   gap: 12px;
@@ -162,8 +160,8 @@ p {
   display: grid;
   grid-template-columns: 24% 1fr 1fr;
   gap: 3px;
-  width: 61px;
-  height: 30px;
+  width: 60px;
+  height: 32px;
   border-radius: 6px;
   border: 1px solid #1622481c;
   overflow: hidden;
@@ -179,7 +177,7 @@ p {
   border-radius: 3px;
 }
 .preview i:last-child {
-  background: linear-gradient(var(--accent) 44%, transparent 44% 56%, var(--sky) 56%);
+  background: color-mix(in srgb, var(--primary) 28%, var(--surface));
   margin: 5px 4px 5px 0;
   border-radius: 3px;
 }
@@ -199,8 +197,8 @@ p {
   .palette-enter-active,
   .palette-leave-active {
     transition:
-      transform 0.16s ease,
-      opacity 0.16s ease;
+      transform 0.16s var(--ease),
+      opacity 0.16s var(--ease);
   }
   .palette-enter-from,
   .palette-leave-to {

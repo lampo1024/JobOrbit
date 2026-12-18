@@ -231,10 +231,10 @@ function cost(jobId: string) {
   height: 100%;
   border-radius: inherit;
   transform-origin: left;
-  background: linear-gradient(95deg, var(--primary), var(--sky));
+  background: var(--primary);
 }
 .causes .track i {
-  background: linear-gradient(95deg, #fa7167, #ffb579);
+  background: var(--danger);
 }
 .secondary,
 .hint,
@@ -276,8 +276,7 @@ function cost(jobId: string) {
 }
 @media (prefers-reduced-motion: no-preference) {
   .track i {
-    transition: width 0.42s ease;
-    animation: expand 0.56s 0.36s ease backwards;
+    animation: expand 0.32s var(--ease) backwards;
   }
 }
 @keyframes expand {

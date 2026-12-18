@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiLoading from '../../shared/components/UiLoading.vue'
 import { computed, ref, onMounted, watch } from 'vue'
 import { api } from '../../shared/api'
 import { useDashboard } from '../../shared/dashboard'
@@ -251,9 +252,8 @@ function restore() {
       />
     </div>
     <UiSelect v-model="scope" label="对比对象" :options="targets" />
-    <p v-if="error || !rows.length" role="status">
-      {{ error || (loading ? '加载中…' : '暂无可用版本记录') }}
-    </p>
+    <UiLoading v-if="loading && !rows.length" label="正在加载版本历史" />
+    <p v-else-if="error || !rows.length" role="status">{{ error || '暂无可用版本记录' }}</p>
     <template v-else>
       <p v-if="stale" role="alert">任务版本已变化，请刷新后再回滚。</p>
       <div v-if="scope === 'job'" class="timeline" aria-label="历史版本">

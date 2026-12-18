@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiTimestamp from '../../shared/components/UiTimestamp.vue'
 import { computed, onDeactivated, onBeforeUnmount, ref, shallowRef } from 'vue'
 import { useDisplayClock } from '../../shared/useDisplayClock'
 import { Plus, Eye, AlarmClock, History, Clock3 } from '@lucide/vue'
@@ -199,7 +200,6 @@ onBeforeUnmount(stop)
         :rows="rows"
         :columns="columns"
         :min-width="903"
-        fill
         :selected="selected"
         :empty="
           source || jobId || query
@@ -223,7 +223,7 @@ onBeforeUnmount(stop)
           </small>
         </template>
         <template #due="{ row }">
-          <div class="due">{{ dateTime(row.scheduledAtUtc) }}</div>
+          <div class="due"><UiTimestamp :value="row.scheduledAtUtc" /></div>
           <small v-if="row.createdAtUtc" :data-es-tooltip="'创建于 ' + dateTime(row.createdAtUtc)">
             创建于 {{ dateTime(row.createdAtUtc).slice(5) }}
           </small>

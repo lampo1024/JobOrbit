@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiLoading from '../../shared/components/UiLoading.vue'
 import { ref, shallowRef, onMounted } from 'vue'
 import { RefreshCw } from '@lucide/vue'
 import { api } from '../../shared/api'
@@ -138,6 +139,7 @@ onMounted(() => load())
   <UiDrawer title="告警与存储" @close="$emit('close')">
     <div class="ops">
       <p v-if="error" role="alert">{{ error }}</p>
+      <UiLoading v-if="loading && !data" label="正在加载告警与存储信息" />
       <template v-if="data">
         <section v-if="data.node">
           <strong>当前调度节点 · {{ data.node.name }}</strong>

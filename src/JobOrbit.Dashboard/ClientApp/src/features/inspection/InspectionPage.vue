@@ -3,10 +3,6 @@ import { computed, ref, shallowRef } from 'vue'
 import {
   ScanLine,
   Download,
-  ShieldCheck,
-  AlarmClock,
-  Layers,
-  CircleAlert,
   History,
   Timer,
   Eye,
@@ -18,6 +14,7 @@ import { usePage, useDashboardChange } from '../../shared/dashboard'
 import { api } from '../../shared/api'
 import { dateTime, clock, jobState } from '../../shared/display'
 import { downloadJson } from '../../shared/download'
+import UiSegments from '../../shared/components/UiSegments.vue'
 import UiMetricGrid from '../../shared/components/UiMetricGrid.vue'
 import UiMetricCard from '../../shared/components/UiMetricCard.vue'
 import UiButton from '../../shared/components/UiButton.vue'
@@ -46,7 +43,11 @@ const minute = ref(-1),
   level = ref<Level | ''>(''),
   group = ref(''),
   target = ref('')
-const planning = ref<HTMLElement>()
+const views = [
+  { value: 'list', label: '巡检明细' },
+  { value: 'forecast', label: '触发分布与试算' },
+] as const
+const view = ref<(typeof views)[number]['value']>('list')
 const { navigate, can, busy, refresh, serverMinute } = usePage(async () => {
   const result = await api<Inspection>('inspection')
   report.value = result
@@ -95,35 +96,28 @@ const cards = computed(
     [
       {
         title: '已巡检任务',
-        icon: ShieldCheck,
         value: jobs.value.length,
         hint: '仅统计已启用任务',
-        tone: 'blue',
       },
       {
         title: '需关注任务',
-        icon: CircleAlert,
         value: risk.value.length,
         hint:
           risk.value.filter((j) => j.level === 'error').length +
           ' 个阻断 · ' +
           risk.value.filter((j) => j.level === 'warning').length +
           ' 个风险',
-        tone: risk.value.length ? 'amber' : 'green',
+        tone: risk.value.length ? 'amber' : undefined,
       },
       {
         title: '计划触发次数',
-        icon: AlarmClock,
         value: summary.value.total,
         hint: jobs.value.filter((j) => j.seconds.length > 0).length + ' 个任务有时间计划',
-        tone: 'violet',
       },
       {
         title: '同秒峰值',
-        icon: Layers,
         value: summary.value.peak,
         hint: '同秒触发覆盖 ' + summary.value.minutes.filter((m) => m.peak > 1).length + ' 分钟',
-        tone: 'green',
       },
     ] as const,
 )
@@ -179,10 +173,12 @@ function reset() {
 }
 function simulate(id: string) {
   target.value = id
-  planning.value?.scrollIntoView({
-    behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
-    block: 'start',
-  })
+  view.value = 'forecast'
+}
+// 从分布图定位到对应分钟，保留已有的任务搜索和等级筛选。
+function inspectMinute(value: number) {
+  minute.value = value
+  view.value = 'list'
 }
 function exportReport() {
   if (!report.value || !can('export')) return
@@ -193,9 +189,10 @@ function exportReport() {
 }
 </script>
 <template>
-  <div class="es-page inspection">
+  <div class="es-page inspection" :class="{ 'es-fill-page': view === 'list' }">
     <PageHeading title="调度巡检">
       <template #status>
+        <UiSegments v-if="report" v-model="view" label="巡检视图" :items="views" />
         <span v-if="report" class="stamp">快照 {{ stamp }}</span>
       </template>
       <UiButton
@@ -230,103 +227,110 @@ function exportReport() {
       </div>
       <UiMetricGrid aria-label="巡检汇总">
         <UiMetricCard
-          v-for="(card, i) in cards"
+          v-for="card in cards"
           :key="card.title"
           :label="card.title"
-          :icon="card.icon"
-          :tone="card.tone"
+          :tone="'tone' in card ? card.tone : undefined"
           :value="card.value"
           :hint="card.hint"
-          :style="{ '--entry-order': i }"
         />
       </UiMetricGrid>
-      <div ref="planning" class="planning" style="--entry-order: 4">
-        <ForecastPanel :report="report" v-model:minute="minute" v-model:target="target" />
-      </div>
-      <UiTablePanel
-        layout="facets"
-        :title="minute === -1 ? '巡检明细' : timeAt(minute) + ' 计划任务'"
-        :count="rows.length"
-        @reset="reset"
-        style="--entry-order: 5"
-      >
-        <template #filters>
-          <UiListFilters
-            v-model:query="query"
-            v-model:filter="level"
-            search-label="搜索任务或结论"
-            placeholder="搜索任务或巡检结论"
-            filter-label="巡检等级"
-            :options="statuses"
-          >
-            <UiSelect v-model="group" label="任务分组" :options="groups" searchable />
-          </UiListFilters>
-        </template>
-        <UiTable
-          :columns="columns"
-          :rows="rows"
-          :filter-search="JSON.stringify([query, group, level, minute])"
-          paginate
-          :min-width="880"
-          :empty="jobs.length ? '当前筛选条件下没有任务' : '暂无启用的任务，启用后可在此查看计划'"
+      <!-- 只在打开图表时计算错峰建议，返回列表时保留两边各自的操作位置。 -->
+      <KeepAlive>
+        <ForecastPanel
+          v-if="view === 'forecast'"
+          :report="report"
+          :minute="minute"
+          @update:minute="inspectMinute"
+          v-model:target="target"
+        />
+        <UiTablePanel
+          v-else
+          fill
+          layout="facets"
+          :title="minute === -1 ? '巡检明细' : timeAt(minute) + ' 计划任务'"
+          :count="rows.length"
+          @reset="reset"
+          style="--entry-order: 5"
         >
-          <template #job="{ row }">
-            <div class="identity">
-              <strong>{{ row.name || row.key }}</strong>
-              <small>
-                {{ groupLabel(row.group) }}
-                <template v-if="row.key !== row.name">· {{ row.key }}</template>
-              </small>
-            </div>
+          <template #filters>
+            <UiListFilters
+              v-model:query="query"
+              v-model:filter="level"
+              search-label="搜索任务或结论"
+              placeholder="搜索任务或巡检结论"
+              filter-label="巡检等级"
+              :options="statuses"
+            >
+              <UiSelect v-model="group" label="任务分组" :options="groups" searchable />
+            </UiListFilters>
           </template>
-          <template #level="{ row }">
-            <span class="es-badge" :class="row.level">{{ labels[row.level] }}</span>
-          </template>
-          <template #result="{ row }">
-            <div v-for="finding in row.findings" :key="finding.code" class="finding">
-              <strong>{{ finding.title }}</strong>
-              <small>{{ finding.advice }}</small>
-            </div>
-            <span v-if="!row.findings.length" class="clear">
-              <CircleCheck :size="15" />
-              未发现配置风险
-            </span>
-          </template>
-          <template #count="{ row }">
-            <strong>{{ row.count }}</strong>
-            次
-          </template>
-          <template #actions="{ row }">
-            <div class="es-row-actions">
-              <UiButton
-                label="查看任务"
-                variant="quiet"
-                :icon="Eye"
-                @click="navigate('jobs', { jobId: row.id })"
-              />
-              <UiButton
-                label="查看触发器"
-                variant="quiet"
-                :icon="Timer"
-                @click="navigate('triggers', { jobId: row.id })"
-              />
-              <UiButton
-                label="执行历史"
-                variant="quiet"
-                :icon="History"
-                @click="navigate('history', { jobId: row.id })"
-              />
-              <UiButton
-                label="错峰试算"
-                variant="text"
-                :icon="ChartNoAxesColumn"
-                :disabled="!row.count || report.truncated"
-                @click="simulate(row.id)"
-              />
-            </div>
-          </template>
-        </UiTable>
-      </UiTablePanel>
+          <UiTable
+            :columns="columns"
+            :rows="rows"
+            :filter-search="JSON.stringify([query, group, level, minute])"
+            paginate
+            :min-width="880"
+            :empty="jobs.length ? '当前筛选条件下没有任务' : '暂无启用的任务，启用后可在此查看计划'"
+          >
+            <template #job="{ row }">
+              <div class="identity">
+                <strong>{{ row.name || row.key }}</strong>
+                <small>
+                  {{ groupLabel(row.group) }}
+                  <template v-if="row.key !== row.name">· {{ row.key }}</template>
+                </small>
+              </div>
+            </template>
+            <template #level="{ row }">
+              <span class="es-badge" :class="row.level">{{ labels[row.level] }}</span>
+            </template>
+            <template #result="{ row }">
+              <div v-for="finding in row.findings" :key="finding.code" class="finding">
+                <strong>{{ finding.title }}</strong>
+                <small>{{ finding.advice }}</small>
+              </div>
+              <span v-if="!row.findings.length" class="clear">
+                <CircleCheck :size="15" />
+                未发现配置风险
+              </span>
+            </template>
+            <template #count="{ row }">
+              <strong>{{ row.count }}</strong>
+              次
+            </template>
+            <template #actions="{ row }">
+              <div class="es-row-actions">
+                <UiButton
+                  label="查看任务"
+                  variant="quiet"
+                  :icon="Eye"
+                  @click="navigate('jobs', { jobId: row.id })"
+                />
+                <UiButton
+                  label="查看触发器"
+                  variant="quiet"
+                  :icon="Timer"
+                  @click="navigate('triggers', { jobId: row.id })"
+                />
+                <UiButton
+                  label="执行历史"
+                  variant="quiet"
+                  :icon="History"
+                  @click="navigate('history', { jobId: row.id })"
+                />
+                <UiButton
+                  label="错峰试算"
+                  variant="text"
+                  :icon="ChartNoAxesColumn"
+                  :disabled="!row.count || report.truncated"
+                  @click="simulate(row.id)"
+                />
+              </div>
+            </template>
+          </UiTable>
+        </UiTablePanel>
+      </KeepAlive>
     </template>
   </div>
 </template>
@@ -391,18 +395,26 @@ function exportReport() {
   font-weight: 600;
   color: var(--text);
 }
-.planning {
-  scroll-margin-top: 16px;
-}
-@container inspection (max-width:630px) {
+@container inspection (max-width:910px) {
   .stamp {
     display: none;
   }
+}
+@container inspection (max-width:690px) {
   .inspection :deep(.es-page-head) {
     flex-wrap: wrap;
   }
   .inspection :deep(.es-page-head .es-tools) {
     gap: 6px;
+  }
+}
+@media (max-height: 540px) {
+  .notice {
+    font-size: 12px;
+    padding: 5px 10px;
+  }
+  .es-fill-page > .notice + .metric-grid {
+    display: none;
   }
 }
 </style>

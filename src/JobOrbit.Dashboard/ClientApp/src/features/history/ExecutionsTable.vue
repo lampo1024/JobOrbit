@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import UiTimestamp from '../../shared/components/UiTimestamp.vue'
 import { computed, onDeactivated, shallowRef } from 'vue'
 import { useDisplayClock } from '../../shared/useDisplayClock'
 import { causeLabels, workTime, type AnalysisFilter } from '../overview/analysis'
 import { ChevronRight } from '@lucide/vue'
-import { dateTime, duration, elapsed, executionState } from '../../shared/display'
+import { duration, elapsed, executionState } from '../../shared/display'
 import type { Execution } from '../../shared/models'
 import UiButton from '../../shared/components/UiButton.vue'
 import UiTable from '../../shared/components/UiTable.vue'
@@ -60,10 +61,11 @@ const columns = computed(() => [
     ? []
     : [
         { key: 'completed', label: props.live ? '下次重试' : '完成时间', minWidth: 165 },
-        { key: 'attempt', label: '尝试次数', width: 82 },
+        { key: 'attempt', align: 'right' as const, label: '尝试次数', width: 82 },
       ]),
   {
     key: 'duration',
+    align: 'right' as const,
     label:
       props.analysis === 'cost'
         ? '累计占用'
@@ -78,7 +80,7 @@ const columns = computed(() => [
 <template>
   <UiTable
     :rows="records"
-    :fill="!recent"
+    :paginate="recent"
     :columns="columns"
     :selected="selected"
     :min-width="recent ? 810 : failures ? 1206 : 1048"
@@ -110,10 +112,10 @@ const columns = computed(() => [
     </template>
     <template #job="{ row }"><JobIdentity :job="row.snapshot" /></template>
     <template #state="{ row }"><StatusBadge :state="executionState(row.status)" /></template>
-    <template #scheduled="{ row }">{{ dateTime(row.scheduledAtUtc) }}</template>
-    <template #started="{ row }">{{ dateTime(row.startedAtUtc) }}</template>
+    <template #scheduled="{ row }"><UiTimestamp :value="row.scheduledAtUtc" /></template>
+    <template #started="{ row }"><UiTimestamp :value="row.startedAtUtc" /></template>
     <template #completed="{ row }">
-      {{ dateTime(live ? row.nextRetryAtUtc : row.completedAtUtc) }}
+      <UiTimestamp :value="live ? row.nextRetryAtUtc : row.completedAtUtc" />
     </template>
     <template #attempt="{ row }">{{ row.attempt }}</template>
     <template #duration="{ row }">
