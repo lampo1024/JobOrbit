@@ -6,7 +6,7 @@ import { groupLabel } from '../groups/groupLabels'
 import type { SetupSample } from '../identity/identity'
 
 // 首次安装无状态，管理页目录可能包含已启用、已暂停或已进回收站的同名任务。
-type Choice = SetupSample & { status?: string | null }
+type Choice = SetupSample & { status?: string | null; triggerTarget?: string | null }
 const props = defineProps<{ options: Choice[]; busy: boolean; limit?: number; setup?: boolean }>()
 const selected = defineModel<string[]>({ required: true })
 const picked = computed(() => new Set(selected.value))
@@ -70,7 +70,10 @@ function toggle(item: Choice, checked: boolean) {
             @update:model-value="toggle(item, $event)"
           >
             <span>
-              <strong>{{ item.name || item.key }}</strong>
+              <strong>
+                {{ item.name || item.key }}
+                <span v-if="item.triggerTarget" class="repair">补建触发器</span>
+              </strong>
               <small>{{ item.description }}</small>
             </span>
           </UiCheck>
@@ -165,6 +168,13 @@ small {
 }
 .name .recycled {
   color: var(--muted);
+}
+.repair {
+  color: var(--primary);
+  font-weight: 500;
+  font-size: 12px;
+  margin-left: 6px;
+  white-space: nowrap;
 }
 .setup {
   max-height: clamp(210px, 34dvh, 340px);

@@ -13,13 +13,17 @@ import type { SetupSample } from '../identity/identity'
 /** 目录只携带可展示信息，实际定义由服务端按标识取得。 */
 interface Sample extends SetupSample {
   status: string | null
+  triggerTarget?: string | null
 }
 /** 仅按本次事务的实际写入数量反馈结果，两个窗口的勾选可能重叠。 */
 interface AddedSamples {
   added: number
+  triggers: number
+  repaired: number
   skipped: number
   remembered: boolean
 }
+const props = defineProps<{ schedules: ReadonlyMap<string, unknown> }>()
 defineEmits<{ close: [] }>()
 const { jobs, busy } = useDashboard()
 const catalog = shallowRef<Sample[]>([])
@@ -45,12 +49,24 @@ const samples = computed(() => {
   const byKey = new Map(catalog.value.map((item) => [item.key, item]))
   for (const job of jobs.value) {
     const item = byKey.get(job.definition.key)
-    if (item) byKey.set(item.key, { ...item, status: jobState(job.status) })
+    if (!item) continue
+    const status = jobState(job.status)
+    // 只有服务端核准的原任务可补建。另一个窗口添加规则后，利用列表已有的推送索引立即锁定。
+    const repair =
+      item.triggerTarget === job.id && status === 'Active' && !props.schedules.has(job.id)
+    byKey.set(item.key, { ...item, status: repair ? null : status })
   }
   return [...byKey.values()]
 })
 const available = computed(() => samples.value.filter((x) => !x.status).map((x) => x.key))
 const occupied = computed(() => samples.value.length - available.value.length)
+const repairs = computed(() => samples.value.filter((x) => !x.status && x.triggerTarget))
+const action = computed(() => {
+  const count = repairs.value.filter((x) => chosen.value.includes(x.key)).length
+  const added = chosen.value.length - count
+  if (!count) return added ? `添加所选（${added}）` : '添加所选'
+  return added ? `新增 ${added} 项并补建 ${count} 条规则` : `补建 ${count} 个触发器`
+})
 const recycled = computed(() => samples.value.some((x) => x.status === 'Deleted'))
 const limit = computed(() => Math.min(100, available.value.length))
 watch(available, (keys) => {
@@ -59,8 +75,20 @@ watch(available, (keys) => {
 async function submit() {
   const keys = chosen.value.filter((key) => available.value.includes(key))
   if (!keys.length) throw new Error('请先选择可添加的示例。')
-  const result = await api<AddedSamples>('jobs/samples', 'POST', { sampleKeys: keys })
-  notice = result.added ? '已添加 ' + result.added + ' 个示例任务' : '所选示例已存在'
+  const triggerTargets = Object.fromEntries(
+    repairs.value.filter((x) => keys.includes(x.key)).map((x) => [x.key, x.triggerTarget]),
+  )
+  const result = await api<AddedSamples>('jobs/samples', 'POST', {
+    sampleKeys: keys,
+    triggerTargets,
+  })
+  const messages = []
+  if (result.added) messages.push(`已添加 ${result.added} 个示例任务`)
+  if (result.triggers) {
+    const action = result.repaired === result.triggers ? '已补建' : '已创建'
+    messages.push(`${action} ${result.triggers} 个触发器`)
+  }
+  notice = messages.join('，') || '所选示例已存在或状态已变化'
   if (result.skipped) notice += '，已跳过 ' + result.skipped + ' 个'
   if (!result.remembered) notice += '。内存模式未能保存重启选项，请检查账号目录权限。'
 }
@@ -71,7 +99,7 @@ async function submit() {
     title="添加示例任务"
     :width="820"
     compact
-    :action="chosen.length ? '添加所选（' + chosen.length + '）' : '添加所选'"
+    :action="action"
     :confirm-disabled="!chosen.length || loading"
     :dismiss-only="!loading && !available.length"
     :submit="submit"
@@ -90,7 +118,8 @@ async function submit() {
           <span role="status">
             <b v-if="!available.length">全部 {{ occupied }} 个示例均已存在</b>
             <template v-else>
-              <b>{{ available.length }} 个可添加</b>
+              <b>{{ available.length - repairs.length }} 个可添加</b>
+              <template v-if="repairs.length">· {{ repairs.length }} 个可补建触发器</template>
               · {{ occupied }} 个已存在
             </template>
           </span>
@@ -111,9 +140,11 @@ async function submit() {
         </div>
         <p class="note">
           {{
-            available.length
-              ? '添加后立即启用，定时任务将按规则运行。'
-              : '已有任务及其触发器不会被覆盖。'
+            repairs.length
+              ? '勾选「补建触发器」会为原任务启用下方规则，保留原任务及执行历史。'
+              : available.length
+                ? '添加后同时创建对应的触发器，任务将按下方规则执行。'
+                : '已有任务及其触发器不会被覆盖。'
           }}{{ recycled ? '回收站中的任务可在回收站恢复。' : '' }}
         </p>
         <SampleChoices :options="samples" :busy="busy" v-model="chosen" :limit="limit" />

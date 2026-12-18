@@ -14,6 +14,8 @@ public sealed class OrderService(IScheduler scheduler, TimeProvider clock)
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<Guid, DemoOrder> _orders = [];
+    // 定时查询和到期复查只需要最近 20 笔订单，避免每次反转完整的历史订单集合。
+    private readonly Queue<Guid> _recent = new();
 
     /// <summary>创建订单并按原始支付截止时间预约，重投同一订单不会延长支付窗口。</summary>
     /// <param name="orderId">业务订单的唯一标识，也用作预约去重标识。</param>
@@ -28,7 +30,11 @@ public sealed class OrderService(IScheduler scheduler, TimeProvider clock)
         lock (_gate)
         {
             if (!_orders.TryGetValue(orderId, out order!))
+            {
                 _orders[orderId] = order = new(orderId, clock.GetUtcNow() + window, "待支付");
+                _recent.Enqueue(orderId);
+                if (_recent.Count > 20) _recent.Dequeue();
+            }
             if (order.ExecutionId.HasValue) return order;
         }
 
@@ -77,7 +83,7 @@ public sealed class OrderService(IScheduler scheduler, TimeProvider clock)
     /// <returns>最近创建的 20 笔订单，按创建顺序倒序排列。</returns>
     public DemoOrder[] Recent()
     {
-        lock (_gate) return _orders.Values.Reverse().Take(20).ToArray();
+        lock (_gate) return _recent.Reverse().Select(id => _orders[id]).ToArray();
     }
 }
 
@@ -91,8 +97,15 @@ public sealed class ExpireUnpaidOrder(OrderService orders) : IScheduledJob<strin
     public ValueTask<string> ExecuteWithResultAsync(JobExecutionContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return ValueTask.FromResult(context.PayloadJson == null
-            ? "请先执行「下单」演示，到期检查会由订单服务自动预约。"
-            : orders.Expire(context.GetPayload<CheckPayment>().OrderId));
+        if (context.PayloadJson != null)
+            return ValueTask.FromResult(orders.Expire(context.GetPayload<CheckPayment>().OrderId));
+        if (context.TriggerId == null)
+            return ValueTask.FromResult("请先执行「下单」演示，到期检查会由订单服务自动预约。");
+
+        // 定时复查不携带订单 ID。只核对最近一批，仍由 Expire 在锁内复核截止时间及付款状态。
+        var pending = orders.Recent().Where(order => order.State == "待支付").ToArray();
+        return ValueTask.FromResult(pending.Length == 0
+            ? "最近 20 笔模拟订单中没有待支付订单。"
+            : string.Join("；", pending.Select(order => orders.Expire(order.OrderId))));
     }
 }

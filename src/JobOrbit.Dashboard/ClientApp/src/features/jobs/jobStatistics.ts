@@ -67,7 +67,8 @@ export function useJobStatistics() {
         if (rows.some((t) => t.id === trigger.id && t.version >= trigger.version)) continue
         const list = rows.filter((t) => t.id !== trigger.id)
         if (jobState(trigger.status) !== 'Deleted') list.push(trigger)
-        next.set(trigger.jobId, list)
+        if (list.length) next.set(trigger.jobId, list)
+        else next.delete(trigger.jobId)
       }
       rules.value = next
     }
@@ -117,12 +118,16 @@ export function useJobStatistics() {
         [...rules.value].map(([id, list]) => {
           const enabled = list.filter((t) => jobState(t.status) === 'Active')
           const times = enabled.flatMap((t) => (t.nextAtUtc ? [Date.parse(t.nextAtUtc)] : []))
+          // 有次数上限的演示规则跑完后仍保留记录，不能把它显示成未配置或一直等待。
+          const completed =
+            enabled.length > 0 &&
+            enabled.every((t) => t.definition.maxFires && t.fired >= t.definition.maxFires)
           return [
             id,
             {
               count: list.length,
               next: times.length ? new Date(Math.min(...times)).toISOString() : null,
-              note: enabled.length ? '暂无定时计划' : '全部暂停',
+              note: completed ? '已完成计划次数' : enabled.length ? '暂无定时计划' : '全部暂停',
             },
           ]
         }),

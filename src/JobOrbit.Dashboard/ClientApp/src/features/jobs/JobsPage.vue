@@ -300,7 +300,11 @@ function copy(job: Job) {
       </template>
     </PageHeading>
     <JobImport v-if="importing" @close="importing = false" />
-    <JobSamplesDialog v-if="choosingSamples" @close="choosingSamples = false" />
+    <JobSamplesDialog
+      v-if="choosingSamples"
+      :schedules="schedules"
+      @close="choosingSamples = false"
+    />
     <UiTablePanel
       layout="tags"
       :filters-open="moreOpen"

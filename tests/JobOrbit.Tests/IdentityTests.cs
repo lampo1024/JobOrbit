@@ -15,7 +15,8 @@ public sealed class IdentityTests
     private readonly string _directory = Path.Combine(Path.GetTempPath(), "joborbit-tests-" + Guid.NewGuid().ToString("N"));
     private readonly string _password = Guid.NewGuid().ToString("N");
 
-    private async Task<WebApplication> Start(string? mysql = null, bool restart = false, bool auto = false, string? path = "/ops")
+    private async Task<WebApplication> Start(string? mysql = null, bool restart = false, bool auto = false,
+        string? path = "/ops", TimeProvider? clock = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -30,7 +31,8 @@ public sealed class IdentityTests
             builder.Configuration["JobOrbit:Authentication:Password"] = _password;
         }
         if (mysql != null) builder.Configuration["ConnectionStrings:JobOrbit"] = mysql;
-        builder.AddJobOrbit();
+        var scheduler = builder.AddJobOrbit();
+        if (clock != null) scheduler.UseClock(clock);
         var app = builder.Build();
         app.MapJobOrbit();
         await app.StartAsync();
@@ -229,6 +231,12 @@ public sealed class IdentityTests
                 var scheduler = app.Services.GetRequiredService<IScheduler>();
                 var jobs = await scheduler.ListJobsAsync(ct);
                 Assert.Equal(keys.Order(), jobs.Select(j => j.Definition.Key).Order());
+                foreach (var job in jobs)
+                {
+                    var trigger = Assert.Single(await scheduler.ListTriggersAsync(job.Id, ct));
+                    Assert.Equal(TriggerStatus.Active, trigger.Status);
+                    Assert.True(trigger.NextAtUtc > job.CreatedAtUtc);
+                }
                 var rule = Assert.Single(await scheduler.ListTriggersAsync(jobs.Single(j => j.Definition.Key == stock).Id, ct));
                 Assert.Equal(3, rule.Definition.MaxFires);
                 Assert.Equal("ready", await user.State());
@@ -246,8 +254,10 @@ public sealed class IdentityTests
                 await app.StopAsync(ct);
             }
             await using var next = await Start(restart: true);
-            var restored = await next.Services.GetRequiredService<IScheduler>().ListJobsAsync(ct);
+            var engine = next.Services.GetRequiredService<IScheduler>();
+            var restored = await engine.ListJobsAsync(ct);
             Assert.Equal(keys.Order(), restored.Select(j => j.Definition.Key).Order());
+            foreach (var job in restored) Assert.Single(await engine.ListTriggersAsync(job.Id, ct));
             await next.StopAsync(ct);
         }
         finally { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
@@ -314,6 +324,114 @@ public sealed class IdentityTests
         finally { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
     }
 
+    /// <summary>管理员可能在宿主运行很久后才补选。使用虚拟时间验证计划以提交时刻起算，并由调度器自动派发。</summary>
+    /// <returns>目录内每项有一条有效规则，提醒只预约一次，汇总按频率执行。</returns>
+    [Fact]
+    public async Task AddedExamplesRunFromTheirOwnTriggers()
+    {
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(DateTimeOffset.UtcNow);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var ct = timeout.Token;
+        try
+        {
+            await using var app = await Start(clock: clock);
+            var user = new Browser(app.GetTestClient());
+            await user.State();
+            Assert.Equal(HttpStatusCode.NoContent, await user.Post("login", _password));
+            await user.State();
+            var keys = user.Options;
+            Assert.Equal(HttpStatusCode.NoContent, await user.Initialize());
+            var scheduler = app.Services.GetRequiredService<IScheduler>();
+            Assert.Empty(await scheduler.ListJobsAsync(ct));
+            clock.Advance(TimeSpan.FromMinutes(5));
+            using var response = await user.Client.PostAsJsonAsync("/ops/api/jobs/samples", new { sampleKeys = keys }, ct);
+            response.EnsureSuccessStatusCode();
+            var result = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+            Assert.Equal(keys.Length, result.GetProperty("triggers").GetInt32());
+            var jobs = (await scheduler.ListJobsAsync(ct)).ToDictionary(x => x.Definition.Key);
+            Assert.Equal(keys.Length, jobs.Count);
+            foreach (var job in jobs.Values)
+            {
+                var rule = Assert.Single(await scheduler.ListTriggersAsync(job.Id, ct));
+                Assert.True(rule.NextAtUtc > clock.GetUtcNow());
+                Assert.Equal(TriggerStatus.Active, rule.Status);
+            }
+            var reminder = jobs["joborbit.example.reminder"];
+            var sales = jobs["joborbit.example.sales"];
+            var first = Assert.Single(await scheduler.ListTriggersAsync(reminder.Id, ct));
+            Assert.Equal(clock.GetUtcNow().AddSeconds(10), first.NextAtUtc);
+            clock.Advance(TimeSpan.FromSeconds(10));
+            while (!(await scheduler.GetHistoryAsync(reminder.Id, ct: ct)).Any(x => x.Status == ExecutionStatus.Succeeded))
+                await Task.Delay(10, ct);
+            Assert.Null(Assert.Single(await scheduler.ListTriggersAsync(reminder.Id, ct)).NextAtUtc);
+            Assert.Equal(1, (await scheduler.GetSnapshotAsync(ct)).Delayed);
+            clock.Advance(TimeSpan.FromSeconds(20));
+            while (!(await scheduler.GetHistoryAsync(sales.Id, ct: ct)).Any(x => x.Status == ExecutionStatus.Succeeded))
+                await Task.Delay(10, ct);
+            var summary = Assert.Single(await scheduler.GetHistoryAsync(sales.Id, ct: ct));
+            Assert.Equal(Assert.Single(await scheduler.ListTriggersAsync(sales.Id, ct)).Id, summary.TriggerId);
+            clock.Advance(TimeSpan.FromSeconds(10));
+            while ((await scheduler.GetHistoryAsync(reminder.Id, ct: ct)).Count(x => x.Status == ExecutionStatus.Succeeded) < 2)
+                await Task.Delay(10, ct);
+            Assert.Equal(0, (await scheduler.GetSnapshotAsync(ct)).Delayed);
+            await app.StopAsync(ct);
+        }
+        finally { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
+    }
+
+    /// <summary>模拟旧版仅有任务的安装。只有显式补建且定义仍匹配时才能附加规则，不能恢复管理员删除的规则。</summary>
+    /// <returns>并发补建、原记录保护、重放和删除保护的断言。</returns>
+    [Fact]
+    public async Task AttachMissingSampleTriggerRequiresMatchingJobAndExplicitSelection()
+    {
+        const string path = "/ops/api/jobs/samples", key = "joborbit.example.sales";
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var ct = timeout.Token;
+        try
+        {
+            await using var app = await Start();
+            var user = new Browser(app.GetTestClient());
+            await user.State();
+            Assert.Equal(HttpStatusCode.NoContent, await user.Post("login", _password));
+            await user.State();
+            Assert.Equal(HttpStatusCode.NoContent, await user.Initialize());
+            var scheduler = app.Services.GetRequiredService<IScheduler>();
+            var job = await scheduler.RegisterAsync(new(key, "joborbit.example", "订单金额汇总", "内置示例"), ct: ct);
+            var catalog = await user.Client.GetFromJsonAsync<JsonElement[]>(path, ct);
+            Assert.Equal(job.Id, Assert.Single(catalog!, x => x.GetProperty("key").GetString() == key).GetProperty("triggerTarget").GetGuid());
+            using var normal = await user.Client.PostAsJsonAsync(path, new { sampleKeys = new[] { key } }, ct);
+            normal.EnsureSuccessStatusCode();
+            Assert.Empty(await scheduler.ListTriggersAsync(job.Id, ct));
+
+            async Task<int> Repair(Guid id)
+            {
+                var request = new { sampleKeys = new[] { key }, triggerTargets = new Dictionary<string, Guid> { [key] = id } };
+                using var response = await user.Client.PostAsJsonAsync(path, request, ct);
+                response.EnsureSuccessStatusCode();
+                var result = await response.Content.ReadFromJsonAsync<JsonElement>(ct);
+                Assert.Equal(0, result.GetProperty("added").GetInt32());
+                return result.GetProperty("repaired").GetInt32();
+            }
+            Assert.Equal(0, await Repair(Guid.NewGuid()));
+            await scheduler.SetJobStatusAsync(job.Id, JobStatus.Paused, ct);
+            Assert.Equal(0, await Repair(job.Id));
+            await scheduler.SetJobStatusAsync(job.Id, JobStatus.Active, ct);
+            await scheduler.UpdateJobAsync(job.Id, job.Definition with { Name = "自定义任务" }, ct);
+            Assert.Equal(0, await Repair(job.Id));
+            var original = await scheduler.UpdateJobAsync(job.Id, job.Definition, ct);
+            Assert.Equal(1, (await Task.WhenAll(Repair(job.Id), Repair(job.Id))).Sum());
+            Assert.Equal(original, Assert.Single(await scheduler.ListJobsAsync(ct)));
+            var trigger = Assert.Single(await scheduler.ListTriggersAsync(job.Id, ct));
+            await scheduler.SetTriggerStatusAsync(trigger.Id, TriggerStatus.Paused, ct);
+            Assert.Equal(0, await Repair(job.Id));
+            await scheduler.SetTriggerStatusAsync(trigger.Id, TriggerStatus.Deleted, ct);
+            Assert.Equal(0, await Repair(job.Id));
+            Assert.Equal(TriggerStatus.Deleted, Assert.Single(await scheduler.ListTriggersAsync(job.Id, ct)).Status);
+            await app.StopAsync(ct);
+        }
+        finally { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }
+    }
+
     /// <summary>无人值守安装没有显式勾选，不得写入任何示例或定时规则。</summary>
     /// <returns>自动安装后调度器中的任务和规则计数检查。</returns>
     [Fact]
@@ -342,6 +460,7 @@ public sealed class IdentityTests
         try
         {
             JobRecord paused;
+            Guid triggerId;
             await using (var app = await Start(connection))
             {
                 var user = new Browser(app.GetTestClient());
@@ -351,13 +470,16 @@ public sealed class IdentityTests
                 Assert.Equal(HttpStatusCode.NoContent, await user.Initialize(key));
                 var scheduler = app.Services.GetRequiredService<IScheduler>();
                 var job = Assert.Single(await scheduler.ListJobsAsync(ct), j => j.Definition.Key == key);
+                triggerId = Assert.Single(await scheduler.ListTriggersAsync(job.Id, ct)).Id;
                 paused = await scheduler.SetJobStatusAsync(job.Id, JobStatus.Paused, ct);
                 await app.StopAsync(ct);
             }
             await using var restored = await Start(connection, restart: true);
-            var jobs = await restored.Services.GetRequiredService<IScheduler>().ListJobsAsync(ct);
+            var engine = restored.Services.GetRequiredService<IScheduler>();
+            var jobs = await engine.ListJobsAsync(ct);
             var sample = Assert.Single(jobs, j => j.Definition.Key == key);
             Assert.Equal((paused.Id, paused.Version, JobStatus.Paused), (sample.Id, sample.Version, sample.Status));
+            Assert.Equal(triggerId, Assert.Single(await engine.ListTriggersAsync(sample.Id, ct)).Id);
             await restored.StopAsync(ct);
         }
         finally { if (Directory.Exists(_directory)) Directory.Delete(_directory, true); }

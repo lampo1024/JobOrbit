@@ -31,8 +31,11 @@ internal sealed class SetupExamples(IScheduler scheduler) : IScheduledJob<object
         {
             // 已安装的 MySQL 节点也需能执行之前选中的任务。登记处理器本身不会写库或启动任务。
             if (!registry.Contains(Handler)) registry.Add(Handler, typeof(SetupExamples), selectable: false);
-            options.Add(new(new(Sales, Handler, "订单金额汇总", "内置示例"), "手动执行，计算模拟订单的总额和均价"));
-            options.Add(new(new(Reminder, Handler, "延迟提醒", "内置示例"), "手动执行，预约 30 秒后提醒，可查看倒计时"));
+            // 不在构造目录时计算绝对时间，首轮从管理员实际添加成功时起算。
+            options.Add(new(new(Sales, Handler, "订单金额汇总", "内置示例"), "每 30 秒计算模拟订单总额和均价，共 3 次",
+                TriggerDefinition.Rate(30) with { MaxFires = 3 }));
+            options.Add(new(new(Reminder, Handler, "延迟提醒", "内置示例"), "10 秒后执行一次，预约 30 秒后的提醒",
+                TriggerDefinition.Rate(10) with { MaxFires = 1 }));
             options.Add(new(new(Inventory, Handler, "库存预警", "内置示例"), "每分钟检查模拟库存，共 3 次",
                 TriggerDefinition.Rate(60) with { MaxFires = 3 }));
             options.Add(new(new(Monitor, Handler, "队列巡检", "内置示例"), "每轮结束后等 30 秒，记录队列负载，共 3 次",
@@ -48,7 +51,7 @@ internal sealed class SetupExamples(IScheduler scheduler) : IScheduledJob<object
     }
 
     /// <summary>后续添加只允许指定目录中的标识，不接收客户端传入的执行参数。</summary>
-    private sealed record SampleRequest(string[]? SampleKeys);
+    private sealed record SampleRequest(string[]? SampleKeys, Dictionary<string, Guid>? TriggerTargets = null);
 
     /// <summary>与其他任务写操作共用面板的授权复核、防伪校验与审计。</summary>
     /// <param name="api">已应用管理权限过滤器的路由组。</param>
@@ -62,7 +65,8 @@ internal sealed class SetupExamples(IScheduler scheduler) : IScheduledJob<object
             return catalog.Where(x => states.ContainsKey(x.Definition.Key)).Select(x => new
             {
                 x.Definition.Key, x.Definition.Name, x.Definition.Group, x.Description,
-                status = states[x.Definition.Key]?.ToString()
+                status = states[x.Definition.Key].Status?.ToString(),
+                triggerTarget = states[x.Definition.Key].TriggerTarget
             }).ToArray();
         });
         api.MapPost("/jobs/samples", async (SampleRequest request, SchedulerEngine engine, IHostApplicationLifetime lifetime, CancellationToken ct) =>
@@ -71,13 +75,13 @@ internal sealed class SetupExamples(IScheduler scheduler) : IScheduledJob<object
                 throw new SchedulerValidationException("每次请选择 1 至 100 个示例任务。");
             var requested = keys.ToHashSet(StringComparer.Ordinal);
             var selected = catalog.Where(x => requested.Contains(x.Definition.Key)).ToArray();
-            if (selected.Length != requested.Count)
+            if (selected.Length != requested.Count || request.TriggerTargets?.Keys.Any(key => !requested.Contains(key)) == true)
                 throw new SchedulerValidationException("示例目录已变化，请重新打开后选择。");
             // 一旦进入单写者队列，关闭弹窗或断开请求也不能遗漏内存模式的重启恢复标记。
             ct.ThrowIfCancellationRequested();
-            var added = await engine.AddSamplesAsync(selected, lifetime.ApplicationStopping);
+            var (added, triggers, repaired) = await engine.AddSamplesAsync(selected, request.TriggerTargets, lifetime.ApplicationStopping);
             var remembered = identity?.RememberSamples(added) ?? true;
-            return new { added = added.Length, skipped = requested.Count - added.Length, remembered };
+            return new { added = added.Length, triggers, repaired, skipped = requested.Count - added.Length - repaired, remembered };
         });
     }
 

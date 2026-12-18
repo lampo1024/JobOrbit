@@ -39,43 +39,68 @@ public sealed partial class SchedulerEngine
 
     /// <summary>只按示例键读取状态，避免扫描所有任务及泄露已迁到未授权分组的记录。</summary>
     /// <param name="catalog">面板提供的服务端目录。</param><param name="ct">取消信号。</param>
-    /// <returns>有权查看的示例，状态为空表示可添加。</returns>
-    internal Task<Dictionary<string, JobStatus?>> SampleStatesAsync(InitializationSample[] catalog, CancellationToken ct) =>
-        SendAsync<Dictionary<string, JobStatus?>>(s =>
+    /// <returns>有权查看的示例及可补建触发器的目标 ID，状态为空表示可新建任务。</returns>
+    internal Task<Dictionary<string, (JobStatus? Status, Guid? TriggerTarget)>> SampleStatesAsync(InitializationSample[] catalog, CancellationToken ct) =>
+        SendAsync<Dictionary<string, (JobStatus?, Guid?)>>(s =>
         {
-            var states = new Dictionary<string, JobStatus?>(StringComparer.Ordinal);
+            var states = new Dictionary<string, (JobStatus?, Guid?)>(StringComparer.Ordinal);
             foreach (var sample in catalog)
             {
                 var d = sample.Definition;
                 if (SchedulerAccess.Current?.Contains(d.Group) == false) continue;
-                if (!s._jobKeys.TryGetValue(d.Key, out var id)) states[d.Key] = null;
-                else if (Visible(s._jobs[id])) states[d.Key] = s._jobs[id].Status;
+                if (!s._jobKeys.TryGetValue(d.Key, out var id)) states[d.Key] = (null, null);
+                else if (Visible(s._jobs[id]))
+                {
+                    var job = s._jobs[id];
+                    states[d.Key] = (job.Status, s.CanAttachSampleTrigger(sample, job) ? id : null);
+                }
             }
             return ValueTask.FromResult(states);
         }, ct);
 
-    /// <summary>在调度命令内按任务标识去重，避免两个管理员同时添加时重复创建任务或触发器。</summary>
+    // 旧版示例可能只有任务。索引保留已删除的规则，避免把管理员主动删除、暂停或已跑完的规则重新启用。
+    private bool CanAttachSampleTrigger(InitializationSample sample, JobRecord job)
+    {
+        if (sample.Trigger == null || job.Status != JobStatus.Active || _triggersByJob.ContainsKey(job.Id)) return false;
+        // MySQL 反序列化后标签集合的引用会变化，仍需逐项核对，禁止给同名的业务任务套用示例规则。
+        var definition = job.Definition;
+        return definition.Tags.SequenceEqual(sample.Definition.Tags) &&
+            (definition with { Tags = sample.Definition.Tags }) == sample.Definition;
+    }
+
+    /// <summary>单写者内复核选项。补建请求只允许绑定到打开目录时的原任务，不因并发删除而重建。</summary>
     /// <param name="samples">从宿主目录解析出的示例，客户端无法传入任务定义。</param>
+    /// <param name="triggerTargets">管理员明确勾选补建的示例标识及原任务 ID。</param>
     /// <param name="ct">提交前的取消信号。</param>
-    /// <returns>本次实际创建的任务标识，包含暂停和回收站记录在内的已有任务均跳过。</returns>
-    internal Task<string[]> AddSamplesAsync(InitializationSample[] samples, CancellationToken ct) =>
-        SendAsync<string[]>(async s =>
+    /// <returns>实际新建的任务标识、触发器总数及其中补建的数量。</returns>
+    internal Task<(string[] Added, int Triggers, int Repaired)> AddSamplesAsync(InitializationSample[] samples,
+        IReadOnlyDictionary<string, Guid>? triggerTargets, CancellationToken ct) =>
+        SendAsync<(string[], int, int)>(async s =>
         {
             var additions = new Dictionary<string, InitializationSample>(StringComparer.Ordinal);
+            var targets = new Dictionary<string, Guid>(StringComparer.Ordinal);
             foreach (var sample in samples)
             {
                 CheckGroup(sample.Definition.Group);
                 var key = sample.Definition.Key;
-                if (s._jobKeys.TryGetValue(key, out var id)) CheckGroup(s._jobs[id].Definition.Group);
-                else additions.TryAdd(key, sample);
+                if (s._jobKeys.TryGetValue(key, out var id))
+                {
+                    var job = s._jobs[id];
+                    CheckGroup(job.Definition.Group);
+                    if (triggerTargets?.GetValueOrDefault(key) != id || !s.CanAttachSampleTrigger(sample, job)) continue;
+                    targets.Add(key, id);
+                }
+                else if (triggerTargets?.ContainsKey(key) == true) continue;
+                additions.TryAdd(key, sample);
             }
-            if (additions.Count == 0) return [];
-            await s.CommitNewJobsAsync(additions.Keys.ToHashSet(StringComparer.Ordinal), additions);
-            return additions.Keys.ToArray();
+            if (additions.Count == 0) return ([], 0, 0);
+            var count = await s.CommitNewJobsAsync(additions.Keys.ToHashSet(StringComparer.Ordinal), additions, targets);
+            return (additions.Keys.Where(key => !targets.ContainsKey(key)).ToArray(), count, targets.Count);
         }, ct);
 
     // 启动和运行时共用同一套校验与事务。普通示例不依赖其他任务，无需扫描全部触发器构建依赖图。
-    private async Task<int> CommitNewJobsAsync(HashSet<string> pending, Dictionary<string, InitializationSample>? additions)
+    private async Task<int> CommitNewJobsAsync(HashSet<string> pending, Dictionary<string, InitializationSample>? additions,
+        Dictionary<string, Guid>? triggerTargets = null)
     {
         Dictionary<string, List<string>>? graph = null;
         var now = Now;
@@ -83,19 +108,22 @@ public sealed partial class SchedulerEngine
         var rules = new List<TriggerRecord>();
         foreach (var key in pending)
         {
-            // _jobKeys 包含回收站记录。已有任务不重建、不改名，也不补回被管理员删除的规则。
+            // 只有管理页明确选择的旧示例可以复用现有 ID，启动时始终跳过已有任务。
             var (definition, trigger) = additions != null && additions.TryGetValue(key, out var example)
                 ? (example.Definition, example.Trigger) : _registry.StartupJobs[key];
             try
             {
-                ValidateJob(definition);
-                var job = new JobRecord(Guid.NewGuid(), 1, definition, JobStatus.Active, now, now);
-                jobs.Add(job);
+                if (triggerTargets == null || !triggerTargets.TryGetValue(key, out var jobId))
+                {
+                    ValidateJob(definition);
+                    jobId = Guid.NewGuid();
+                    jobs.Add(new(jobId, 1, definition, JobStatus.Active, now, now));
+                }
                 if (trigger == null) continue;
                 var validated = _calculator.Validate(trigger);
                 if (validated.Kind == TriggerKind.AfterSuccess)
                     CheckDependencySource(key, validated, pending, graph ??= DependencyGraph());
-                var rule = new TriggerRecord(Guid.NewGuid(), job.Id, 1, validated, TriggerStatus.Active, null);
+                var rule = new TriggerRecord(Guid.NewGuid(), jobId, 1, validated, TriggerStatus.Active, null);
                 rules.Add(rule with { NextAtUtc = _calculator.First(rule, now) });
             }
             catch (Exception ex) when (ex is SchedulerValidationException or ArgumentException or InvalidOperationException or OverflowException)

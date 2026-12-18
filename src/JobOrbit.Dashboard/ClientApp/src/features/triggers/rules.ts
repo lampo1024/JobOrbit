@@ -23,7 +23,7 @@ function ruleDescription(d: TriggerDefinition) {
       return d.cron + ' · ' + d.timeZoneId
     case 2:
     case 3:
-      return d.intervalSeconds + ' 秒'
+      return d.intervalSeconds + ' 秒' + (d.maxFires ? ` · 共 ${d.maxFires} 次` : '')
     case 4:
     case 6:
       return d.eventKey ?? '—'

@@ -13,21 +13,28 @@ public static class SampleScenarios
         InitializationSample[] options =
         [
             new(new("demo.orders.create", "demo.orders.actions", "下单 · 超时未支付自动取消",
-                "订单演示", """{"timeoutSeconds":30}"""), "手动下单，自动预约 30 秒后的到期检查"),
+                "订单演示", """{"timeoutSeconds":30}"""), "每分钟下单，30 秒后检查付款，共 3 笔",
+                TriggerDefinition.Rate(60) with { MaxFires = 3 }),
             new(new("demo.orders.pay", "demo.orders.actions", "付款 · 撤销超时检查", "订单演示"),
-                "模拟付款，撤销该订单的超时预约"),
+                "每 45 秒新建并支付一笔独立订单，共 3 笔",
+                TriggerDefinition.Rate(45) with { MaxFires = 3 }),
             new(new("demo.orders.list", "demo.orders.actions", "查询最近订单", "订单演示"),
-                "手动查询本进程中最近 20 笔模拟订单"),
+                "每 30 秒查询最近 20 笔模拟订单，共 6 次",
+                TriggerDefinition.Rate(30) with { MaxFires = 6 }),
             new(new("demo.orders.expire", "demo.orders.expire", "订单到期检查", "订单演示",
-                Concurrency: ConcurrencyPolicy.AllowConcurrent), "供下单时预约，未预建时首次预约会自动创建"),
+                Concurrency: ConcurrencyPolicy.AllowConcurrent), "每 40 秒复查最近订单，共 6 次，单笔预约照常执行",
+                TriggerDefinition.Rate(40) with { MaxFires = 6 }),
             new(new("demo.scenarios.start", "demo.scenarios.start", "创建定时任务与事件示例", "调度演示"),
-                "手动执行后创建 7 种计划，并模拟付款事件"),
+                "15 秒后执行一次，创建 7 种计划并模拟付款事件",
+                TriggerDefinition.Rate(15) with { MaxFires = 1 }),
             new(new("demo.reminder", "demo.reminder", "自定义消息提醒", "调度演示",
-                Concurrency: ConcurrencyPolicy.AllowConcurrent), "在延迟计划中指定消息内容和等待时间")
+                Concurrency: ConcurrencyPolicy.AllowConcurrent), "每 30 秒发送一条模拟提醒，共 3 次",
+                TriggerDefinition.Rate(30) with { MaxFires = 3 })
         ];
         foreach (var option in options)
         {
-            if (commandLine) builder.AddStartupJob(option.Definition, option.Trigger);
+            // 命令行由 ScenarioRunner 主动推进订单和事件，并精确核对执行次数。
+            if (commandLine) builder.AddStartupJob(option.Definition);
             else builder.Services.AddSingleton(option);
         }
         return builder;
