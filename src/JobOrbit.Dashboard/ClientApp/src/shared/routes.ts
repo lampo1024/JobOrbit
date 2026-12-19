@@ -15,9 +15,16 @@ export const pages = [
   'settings',
   'maintenance',
   'nodes',
+  'users',
+  'audit',
 ] as const
 export type Page = (typeof pages)[number]
-export type Access = { permissions: string[]; global: boolean }
+export type Access = {
+  permissions: string[]
+  global: boolean
+  supportsWorkerCapacity?: boolean
+  canManageUsers?: boolean
+}
 
 /** 控制台可能嵌在任意宿主路径下，分片不会随页面刷新发送给宿主。 */
 export function routeHash(page: Page, policy = false) {
@@ -36,6 +43,11 @@ export function parseRoute(hash: string) {
 
 /** 侧栏与直接访问链接共用权限条件，服务端仍按请求独立授权。 */
 export function pageAllowed(page: Page, access?: Access) {
+  // 与管理 API 的全局审计权限一致，宿主的 admin 权限本身不包含审计授权。
+  if (page === 'audit')
+    return !!access?.global && access.permissions.some((p) => p === '*' || p === 'audit')
+  if (page === 'users')
+    return !!access?.global && access.canManageUsers === true && access.permissions.includes('*')
   if (page === 'workflows' || page === 'nodes') return !!access?.global
   if (page === 'settings' || page === 'maintenance') {
     return (

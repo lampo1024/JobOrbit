@@ -7,7 +7,7 @@ import type { MaintenanceProgress } from '../features/maintenance/maintenance'
 import type { AttemptReport, EnumValue, Execution, Job, Snapshot, Trigger } from './models'
 import type { AnalysisSummary } from '../features/overview/analysis'
 import type { Flow } from '../features/workflows/WorkflowPage.vue'
-import type { Entry } from '../features/history/AuditDrawer.vue'
+import type { AuditEntry } from '../features/audit/audit'
 import type { EventRow } from '../features/history/AlertHistory.vue'
 
 /** 已提交的主键增量。分页变化只补充窗口边界和相邻页移入的行，日志不会触发列表渲染。 */
@@ -33,6 +33,7 @@ export interface SchedulerHealth {
 }
 
 export interface DashboardChange {
+  capacity?: import('../features/nodes/capacity').WorkerCapacity | null
   schedulerHealth?: SchedulerHealth | null
   delayedCounts?: Record<string, number> | null
   plans?: import('../features/delayed-plans/plans').PlanPatch | null
@@ -59,7 +60,7 @@ export interface DashboardChange {
     ids: string[]
     fill: Execution[]
   } | null
-  audit: Entry[]
+  audit: AuditEntry[]
   alerts: EventRow[]
   acknowledged: string[]
 }

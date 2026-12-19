@@ -31,6 +31,24 @@ test('非法地址回概览，直达受限菜单与侧栏使用相同权限', ()
   ])
     assert.equal(parseRoute(hash).page, 'overview')
   const scoped = { global: false, permissions: ['*'] }
+  assert.equal(parseRoute('#/audit').page, 'audit')
+  assert.equal(pageAllowed('audit'), false)
+  assert.equal(pageAllowed('audit', scoped), false)
+  for (const permission of ['view', 'admin', 'execute', 'delete'])
+    assert.equal(pageAllowed('audit', { global: true, permissions: [permission] }), false)
+  for (const permission of ['*', 'audit'])
+    assert.equal(pageAllowed('audit', { global: true, permissions: [permission] }), true)
+  assert.equal(pageAllowed('users'), false)
+  assert.equal(pageAllowed('users', { global: true, permissions: ['*'] }), false)
+  assert.equal(pageAllowed('users', { ...scoped, canManageUsers: true }), false)
+  assert.equal(
+    pageAllowed('users', { global: true, permissions: ['admin'], canManageUsers: true }),
+    false,
+  )
+  assert.equal(
+    pageAllowed('users', { global: true, permissions: ['*'], canManageUsers: true }),
+    true,
+  )
   for (const page of ['settings', 'maintenance', 'workflows', 'nodes'])
     assert.equal(pageAllowed(page, scoped), false)
   assert.equal(pageAllowed('jobs', scoped), true)

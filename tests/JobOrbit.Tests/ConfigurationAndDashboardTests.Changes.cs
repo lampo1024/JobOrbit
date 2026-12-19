@@ -154,6 +154,62 @@ public sealed partial class ConfigurationAndDashboardTests
         Assert.Equal(events.Select(x => x.GetRawText()), ready.GetProperty("executionLog").GetProperty("entries").EnumerateArray().Select(x => x.GetRawText()));
     }
 
+    /// <summary>只读监控页应能看到闲置预留，排队与取消只推送变化的执行分组，并在最后一项取消时归零。</summary>
+    /// <returns>真实事件流验证任务。</returns>
+    [Fact]
+    public async Task WorkerCapacityReportsConfiguredGroupsAndResetsOnlyChangedRows()
+    {
+        await using var app = await Start(true, configure: services =>
+        {
+            var options = (SchedulerOptions)services.Single(x => x.ServiceType == typeof(SchedulerOptions)).ImplementationInstance!;
+            options.DispatchEnabled = false;
+            options.MaxWorkers = 5;
+            options.PendingLimit = 50;
+            options.WorkerGroups.Add("priority", new() { ReservedWorkers = 2, MaxConcurrency = 3 });
+            options.WorkerGroups.Add("bulk", new() { MaxConcurrency = 1 });
+            options.CriticalGroups = ["priority"];
+            options.ReservedPending = 8;
+        });
+        var engine = app.Services.GetRequiredService<SchedulerEngine>();
+        var job = await engine.RegisterAsync(new("sample", "noop", Group: "priority"));
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "yes");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        using var response = await client.GetAsync(ChangesPath, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        using var reader = new StreamReader(await response.Content.ReadAsStreamAsync(timeout.Token));
+        using var ready = JsonDocument.Parse((await ReadEventAsync(reader, timeout.Token)).Data);
+        client.DefaultRequestHeaders.Add("X-Scheduler-Stream", ready.RootElement.GetProperty("streamId").GetString());
+        var data = await client.GetFromJsonAsync<JsonElement>("/ops/scheduler/api/worker-capacity", timeout.Token);
+        Assert.Equal(8, data.GetProperty("health").GetProperty("reservedPending").GetInt32());
+        var capacity = data.GetProperty("capacity");
+        Assert.Equal(5, capacity.GetProperty("maxWorkers").GetInt32());
+        var groups = capacity.GetProperty("groups").EnumerateArray().ToArray();
+        Assert.Equal(2, groups.Length);
+        var priority = groups.Single(x => x.GetProperty("name").GetString() == "priority");
+        Assert.Equal(2, priority.GetProperty("reserved").GetInt32());
+        Assert.True(priority.GetProperty("critical").GetBoolean());
+        Assert.Equal(3, priority.GetProperty("maxConcurrency").GetInt32());
+        Assert.False(data.GetProperty("snapshot").GetProperty("dispatchEnabled").GetBoolean());
+
+        var id = await engine.TriggerNowAsync(job.Id);
+        foreach (var expected in new[] { 1, 0 })
+        {
+            if (expected == 0) await engine.CancelExecutionAsync(id);
+            while (true)
+            {
+                var frame = await ReadEventAsync(reader, timeout.Token);
+                if (frame.Event != "change") continue;
+                using var json = JsonDocument.Parse(frame.Data);
+                if (!json.RootElement.TryGetProperty("capacity", out var patch) || patch.ValueKind != JsonValueKind.Object) continue;
+                var row = Assert.Single(patch.GetProperty("groups").EnumerateArray());
+                Assert.Equal("priority", row.GetProperty("name").GetString());
+                Assert.Equal(expected, row.GetProperty("pending").GetInt32());
+                Assert.Equal(expected, json.RootElement.GetProperty("snapshot").GetProperty("pending").GetInt32());
+                break;
+            }
+        }
+    }
+
     /// <summary>通过真实连接核对进程采样、首帧基线和短期缓存，避免后台监控触发业务数据刷新。</summary>
     /// <returns>等待下一次资源推送的异步测试任务。</returns>
     [Fact]

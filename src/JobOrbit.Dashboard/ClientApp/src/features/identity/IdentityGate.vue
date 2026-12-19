@@ -84,7 +84,7 @@ const stages = [
 const stageIndex = computed(() => stages.findIndex((s) => s.to > percent.value))
 const title = computed(() =>
   !setup.value
-    ? '管理员登录'
+    ? '账号登录'
     : failed.value
       ? '初始化暂未完成'
       : complete.value
@@ -93,7 +93,7 @@ const title = computed(() =>
 )
 const subtitle = computed(() =>
   !setup.value
-    ? '使用 JobOrbit 管理员账号登录。'
+    ? '使用 JobOrbit 内置账号登录。'
     : failed.value
       ? '已保留完成的步骤，可在下方查看详情。'
       : complete.value
@@ -264,11 +264,11 @@ onBeforeUnmount(() => {
           </p>
           <div v-if="!setup" class="credentials" @keydown.enter.prevent="signIn">
             <label>
-              管理员账号
+              用户账号
               <HysInput
                 v-model="username"
                 class="auth-field"
-                aria-label="管理员账号"
+                aria-label="用户账号"
                 placeholder="输入账号"
                 autocomplete="username"
                 :maxlength="100"
@@ -415,7 +415,7 @@ onBeforeUnmount(() => {
       </section>
     </main>
     <footer class="orbit-footer">
-      <span>{{ setup ? '系统初始化' : '管理员入口' }}</span>
+      <span>{{ setup ? '系统初始化' : '管理面板' }}</span>
       <span>{{ setup ? 'JobOrbit v' + version : '任务调度管理系统' }}</span>
     </footer>
     <UiTooltipHost />

@@ -33,6 +33,8 @@ const pages = {
   'live-log': loadPage(() => import('./features/history/ExecutionLogPage.vue')),
   backfills: loadPage(() => import('./features/backfills/BackfillsPage.vue')),
   nodes: loadPage(() => import('./features/nodes/NodesPage.vue')),
+  users: loadPage(() => import('./features/users/UsersPage.vue')),
+  audit: loadPage(() => import('./features/audit/AuditPage.vue')),
   maintenance: loadPage(() => import('./features/maintenance/MaintenancePage.vue')),
   settings: loadPage(() => import('./features/settings/SettingsPage.vue')),
 } satisfies Record<Page, Component>

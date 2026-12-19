@@ -1,6 +1,39 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { memorySize, mergeResources, trace, uptime } from './hostResources.ts'
+import { applyGroups, percentage, workerSlots } from './capacity.ts'
+
+test('空闲的专属工作槽不计入共享可用名额，在线降并发时不产生负余量', () => {
+  const cap = { maxWorkers: 12, reservedWorkers: 4, reservedInUse: 1 }
+  assert.deepEqual(workerSlots(cap, 10, 5), {
+    shared: 6,
+    sharedUsed: 4,
+    available: 2,
+    inactive: 2,
+    excess: 0,
+  })
+  assert.deepEqual(workerSlots(cap, 6, 9), {
+    shared: 2,
+    sharedUsed: 8,
+    available: 0,
+    inactive: 6,
+    excess: 3,
+  })
+  assert.equal(percentage(9, 6), 100)
+  assert.equal(percentage(10, 0), 0)
+})
+test('空闲预留和未变组保留，临时工作组最后一条归零后释放', () => {
+  const rows = new Map()
+  const reserved = { name: 'a', reserved: 1 }
+  applyGroups(rows, [reserved, { name: 'b', pending: 2 }, { name: 'c', running: 1 }])
+  applyGroups(rows, [
+    { name: 'b', pending: 0 },
+    { name: 'c', retrying: 1 },
+  ])
+  assert.equal(rows.size, 2)
+  assert.equal(rows.get('a'), reserved)
+  assert.equal(rows.get('c').retrying, 1)
+})
 
 const sample = (seconds, cpuPercent = 0) => ({
   atUtc: new Date(seconds * 1000).toISOString(),

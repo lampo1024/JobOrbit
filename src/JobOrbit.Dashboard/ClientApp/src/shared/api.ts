@@ -65,6 +65,7 @@ export const api = <T>(path: string, method = 'GET', body?: unknown) =>
     body,
     path.startsWith('executions/overview?') ||
       path === 'nodes' ||
+      path === 'worker-capacity' ||
       path === 'host-resources' ||
       path.startsWith('delayed-plans?'),
   )

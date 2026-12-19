@@ -67,7 +67,7 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
         (_store, _options, _clock, _scopes, _log, _registry) = (store, options, clock, scopes, log, registry);
         // 历史版本回滚需要解密旧配置，保护用途不能跟随程序集名称变化。
         _configKeys = dataProtection?.CreateProtector("EventScheduler.Management.v1");
-        _freeReserved = options.WorkerGroups.Values.Sum(group => group.ReservedWorkers);
+        _freeReserved = ReservedWorkers = options.WorkerGroups.Values.Sum(group => group.ReservedWorkers);
         _calculator = new(customRules);
         _heap = timerQueue;
         _alerts = alerts;
@@ -237,6 +237,8 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
             WorkLog.Write("恢复", $"已处理上次中断的运行 {interrupted} 条，当前未完成 {_active.Count} 条", recoverStarted);
             await ResumeDeliveryAsync(true);
             Initialization?.Installed();
+            // 在发布就绪信号之前一并提交首装登录与初始化操作，保证首次打开审计页即可查到。
+            if (Initialization != null) await FlushIdentityEventsAsync();
             workers = Enumerable.Range(0, _options.MaxWorkers).Select(_ => WorkerAsync(_stop)).ToArray();
             WorkLog.Write("就绪", $"调度引擎就绪，Worker {workers.Length} 个，任务 {_jobs.Count} 个，触发器 {_triggers.Count} 个，未完成 {_active.Count} 条");
             WorkLog.Checkpoint("ready");
@@ -566,6 +568,10 @@ public sealed partial class SchedulerEngine : BackgroundService, IScheduler
     private async Task CommitAsync(StoreChange change, long? restoredFrom = null)
     {
         change = CaptureChanges(change, restoredFrom);
+        // 用户命令还可能生成配置版本等关联记录。只为同一操作人补充来源，后台事件不能借用请求身份。
+        if (change.Entries is { Count: > 0 } audit && SchedulerAccess.Current is { Client: { } client } caller)
+            change = change with { Entries = audit.Select(row => row.Actor == caller.Actor && row.Operation == null && row.Client == null
+                ? row with { Client = client } : row).ToArray() };
         var started = Stopwatch.GetTimestamp();
         await _store.CommitAsync(change, _stop);
         _commitMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;

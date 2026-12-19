@@ -145,10 +145,13 @@ public static class DashboardExtensions
         group.MapGet("/session", (HttpContext http, IAntiforgery antiforgery) =>
         {
             var tokens = antiforgery.GetAndStoreTokens(http);
+            var account = identity?.Describe(http);
             return Results.Json(new
             {
                 token = tokens.RequestToken,
                 headerName = tokens.HeaderName,
+                roleLabel = account?.Label,
+                canManageUsers = !options.ReadOnly && account?.IsOwner == true,
                 httpJobOrigins = http.RequestServices.GetService<HttpJobOptions>()?.AllowedOrigins,
                 // 前端开发服务可独立升级，旧后端仅支持 HTTP 任务模板，不能提交独立预约。
                 supportsHttpReservations = true,
@@ -161,6 +164,7 @@ public static class DashboardExtensions
         });
         if (identity != null) shell.MapIdentity(identity);
         var api = AdminEndpoints.MapProtectedApi(group.MapGroup("/api"), options.ReadOnly);
+        identity?.MapUsers(api);
         SetupExamples.MapSamples(api, samples, identity);
         return endpoints;
     }

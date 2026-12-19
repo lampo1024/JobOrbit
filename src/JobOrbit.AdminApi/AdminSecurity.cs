@@ -48,11 +48,15 @@ internal static class AdminSecurity
     {
         var http = ctx.HttpContext;
         var path = (http.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "";
+        // 内置用户管理只允许首装账号。单独的系统管理权限不能授予账号管理能力。
+        if (path.EndsWith("/users")) return ("users", http.Request.Method == "GET" ? "查看用户" : "创建用户", true);
+        if (path.EndsWith("/users/{id:guid}")) return ("users", "调整用户角色或状态", true);
+        if (path.EndsWith("/users/{id:guid}/password")) return ("users", "重置用户密码", true);
         if (path.EndsWith("/groups") && http.Request.Method != "GET") return ("edit", "维护任务分组", false);
         if (path.EndsWith("/outbox") || path.EndsWith("/outbox/receipts")) return ("admin", "查询投递回执", true);
         if (path.EndsWith("/outbox/{id:guid}/retry")) return ("admin", "重新核对投递", true);
         if (path.EndsWith("/host-resources")) return ("view", "查看宿主资源", true);
-        if (path.EndsWith("/scheduler-health")) return ("view", "查看调度健康", true);
+        if (path.EndsWith("/scheduler-health") || path.EndsWith("/worker-capacity")) return ("view", "查看调度健康", true);
         if (path.EndsWith("/nodes")) return ("view", "查看节点名册", true);
         if (path.EndsWith("/work-log"))
             return (SchedulerAccess.Current?.Allows("audit") == true ? "audit" : "admin", "查看启动工作日志", true);
@@ -124,11 +128,12 @@ internal static class AdminSecurity
         var caller = await Resolve(http);
         if (caller == null || string.IsNullOrWhiteSpace(caller.Actor) || caller.Actor.Length > 200) return Results.StatusCode(403);
         // 只读面板同时收窄读取时的参数可见性，避免浏览器收到不可编辑的原始模板。
+        var write = http.Request.Method != "GET";
         var effective = Effective(caller, readOnly);
+        if (write) effective = effective with { Client = AuditClientReader.Read(http) };
         using var scope = SchedulerAccess.Enter(effective);
         var (permission, action, global) = Required(ctx);
         using var mask = ExecutionRedaction.Enter(http.RequestServices.GetRequiredService<SchedulerOptions>().SensitiveFields);
-        var write = http.Request.Method != "GET";
         var id = Guid.TryParse(http.Request.RouteValues["id"]?.ToString(), out var target) ? target : (Guid?)null;
         string? error = "请求未完成";
         try

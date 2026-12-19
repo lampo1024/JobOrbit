@@ -61,20 +61,20 @@ const metrics = computed(() => {
       {{ keyWarning && value.state === 'Ready' ? '去重键预警' : phase }}
     </strong>
     <span class="load">
-      执行中
-      <b>{{ value.running }}</b>
+      已恢复
+      <b>{{ value.restored }}</b>
     </span>
     <span class="queue">
-      就绪
-      <b>{{ value.pending }}</b>
+      按需加载
+      <b>{{ value.coldReservations }}</b>
     </span>
-    <span class="retry">
-      重试
-      <b>{{ value.retrying }}</b>
+    <span class="retry" v-if="value.memoryKeys != null">
+      去重键
+      <b>{{ value.memoryKeys }} / {{ value.memoryKeyLimit || '不限' }}</b>
     </span>
-    <span class="wait">
-      最久等待
-      <b>{{ value.oldestWaitSeconds }} 秒</b>
+    <span class="wait" v-if="value.lastRejection">
+      最近拒绝
+      <b>{{ reasons[value.lastRejection] ?? value.lastRejection }}</b>
     </span>
     <span class="commit">
       最近提交

@@ -28,8 +28,7 @@ import OperationsDrawer from './OperationsDrawer.vue'
 
 import BatchRunButton from '../../shared/components/BatchRunButton.vue'
 import { kinds, triggerRule } from '../triggers/rules'
-import AuditDrawer from './AuditDrawer.vue'
-const audit = ref(false)
+
 // 分页窗口随路由实例固定，避免异步挂载或热更新时读取到另一个缓存页的类型。
 const { section } = defineProps<{ section: 'history' | 'active' | 'failures' }>()
 const live = section === 'active',
@@ -253,7 +252,6 @@ function changeJob() {
 }
 onDeactivated(() => {
   operations.value = false
-  audit.value = false
 })
 </script>
 <template>
@@ -271,7 +269,7 @@ onDeactivated(() => {
       </UiButton>
       <UiButton
         v-if="!live && !failures && allows('audit') && access?.global"
-        @click="audit = true"
+        @click="navigate('audit')"
       >
         操作审计
       </UiButton>
@@ -448,7 +446,7 @@ onDeactivated(() => {
         v-model:selected="selected"
       />
     </UiTablePanel>
-    <AuditDrawer v-if="audit" @close="audit = false" />
+
     <OperationsDrawer v-if="operations" @close="operations = false" />
   </div>
 </template>

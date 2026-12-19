@@ -84,7 +84,9 @@ internal sealed class SchedulerChangeStream(SchedulerEngine engine, SchedulerAcc
                             await WriteAsync(response, "event: revoked\ndata: {}\n\n", ct);
                             return;
                         }
-                        var frame = JsonSerializer.Serialize(resources.Read(), json);
+                        var sample = resources.Read();
+                        if (subscription.WorkerCapacity) sample = sample with { Health = engine.ReadHealth() };
+                        var frame = JsonSerializer.Serialize(sample, json);
                         if (!await AdminSecurity.IsCurrentAsync(httpContext, access, readOnly))
                         {
                             await WriteAsync(response, "event: revoked\ndata: {}\n\n", ct);
@@ -197,12 +199,20 @@ internal sealed class SchedulerChangeStream(SchedulerEngine engine, SchedulerAcc
             ? await page.ApplyAsync(engine, batch.Executions.Values, ct) : null;
         var plans = subscription.Plans is { } window ? await window.ApplyAsync(engine, ct) : null;
         if (batch.Count == 0 && analysis == null && history == null && nodes == null && plans == null) return null;
-        var snapshot = batch.LimitsChanged || executions.Length + batch.Jobs.Count + batch.Triggers.Count > 0
-            ? await engine.GetSnapshotAsync(ct) : null;
+        SchedulerSnapshot? snapshot = null;
+        WorkerCapacity? capacity = null;
+        if (access.Global && subscription.WorkerCapacity && (batch.LimitsChanged || executions.Length != 0))
+        {
+            // 只投影合并批次触及的分组，释放最后一个槽时也发送零值，不让客户端保留旧占用。
+            var names = batch.Executions.Values.Select(x => x.Row.Snapshot.Group).Distinct(StringComparer.Ordinal).ToArray();
+            (snapshot, capacity) = await engine.WorkerCapacityAsync(names, ct);
+        }
+        else if (batch.LimitsChanged || executions.Length + batch.Jobs.Count + batch.Triggers.Count > 0)
+            snapshot = await engine.GetSnapshotAsync(ct);
         return new
         {
             schedulerHealth = access.Global && (snapshot != null || batch.HealthChanged) ? engine.ReadHealth() : null,
-            snapshot, analysis, batch.Groups, batch.Settings, batch.Operations, batch.Maintenance, nodes, plans,
+            snapshot, capacity, analysis, batch.Groups, batch.Settings, batch.Operations, batch.Maintenance, nodes, plans,
             delayedCounts = snapshot == null ? null : batch.Executions.Values
                 .Where(e => e.Before == ExecutionStatus.Delayed || e.Row.Status == ExecutionStatus.Delayed)
                 .Select(e => e.Row.JobId).Distinct().ToDictionary(id => id, id => snapshot.DelayedByJob.GetValueOrDefault(id)),

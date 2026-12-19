@@ -8,7 +8,7 @@ namespace JobOrbit.Persistence.MySql;
 /// <summary>只在启动/独立运维命令执行；MySQL DDL 隐式提交，不伪装成跨 DDL 事务。</summary>
 public static class MySqlSchemaManager
 {
-    public const int CurrentVersion = 9;
+    public const int CurrentVersion = 10;
     private sealed record Migration(int Version, string Name, string Sql)
     {
         public string Checksum => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Sql)));
@@ -16,7 +16,8 @@ public static class MySqlSchemaManager
     private static readonly Migration[] Migrations =
     [new(1, "initial", ReadScript("001_init.sql")), new(2, "execution_integrity", ReadScript("002_execution_integrity.sql")),
         new(3, "retired_keys", ReadScript("003_retired_keys.sql")), new(4,"management",ReadScript("004_management.sql")),new(5,"archive",ReadScript("005_archive.sql")),new(6,"workflows",ReadScript("006_workflows.sql")),new(7,"owner",ReadScript("007_owner.sql")),
-        new(8, "console", ReadScript("008_console.sql")), new(9, "delivery", ReadScript("009_delivery.sql"))];
+        new(8, "console", ReadScript("008_console.sql")), new(9, "delivery", ReadScript("009_delivery.sql")),
+        new(10, "audit_client", ReadScript("010_audit_client.sql"))];
 
     private static string ReadScript(string name)
     {
@@ -80,6 +81,8 @@ public static class MySqlSchemaManager
         if (applied.Count >= 6) await ValidateWorkflowAsync(connection, options, ct);
         if (applied.Count >= 8) await ValidateConsoleAsync(connection, options, ct);
         if (applied.Count >= 9) await ValidateDeliveryAsync(connection, options, ct);
+        if (applied.Count >= 10 && !await HasAuditClientAsync(connection, options, ct))
+            throw new InvalidOperationException("Recorded migration 10 is missing the audit client column.");
         progress?.ReportSchema(applied.Count, CurrentVersion, $"已校验 {applied.Count} / {CurrentVersion} 个结构版本");
         foreach (var migration in Migrations.Skip(applied.Count))
         {
@@ -130,6 +133,13 @@ public static class MySqlSchemaManager
                         await ExecuteAsync(connection, options, statement, ct);
                     await ValidateDeliveryAsync(connection, options, ct);
                     break;
+                case 10:
+                    // DDL 会隐式提交。上次若在写版本号之前退出，复核已有列后即可续跑。
+                    if (!await HasAuditClientAsync(connection, options, ct))
+                        await ExecuteAsync(connection, options, migration.Sql, ct);
+                    if (!await HasAuditClientAsync(connection, options, ct))
+                        throw new InvalidOperationException("Migration 10 did not create the audit client column.");
+                    break;
                 default: throw new InvalidOperationException("Migration implementation missing.");
             }
             using var cmd = new MySqlCommand("INSERT INTO es_schema_history(version,name,checksum,applied_at_utc) VALUES(@v,@n,@c,UTC_TIMESTAMP(6))", connection)
@@ -144,6 +154,7 @@ public static class MySqlSchemaManager
                 1 => "任务、触发器与执行记录", 2 => "执行完整性约束", 3 => "历史去重键",
                 4 => "告警与审计", 5 => "执行归档", 6 => "工作流", 7 => "节点所有权", 8 => "系统配置与备机",
                 9 => "提交凭据、业务事件、归档与操作日志",
+                10 => "操作审计客户端信息",
                 _ => migration.Name
             };
             progress?.ReportSchema(migration.Version, CurrentVersion, $"结构升级 {migration.Version} / {CurrentVersion} · {description}");
@@ -237,6 +248,19 @@ public static class MySqlSchemaManager
             AND ((COLUMN_NAME='id' AND COLUMN_KEY='PRI' AND COLUMN_TYPE='char(32)') OR (COLUMN_NAME='document' AND DATA_TYPE='json'))
             """, ct);
         if (rows.Count != 2) throw new InvalidOperationException("Invalid es_archive schema.");
+    }
+
+    // 旧记录必须允许 NULL。拒绝使用同名但不兼容的列，避免在下一次用户登录时才发现异常。
+    private static async Task<bool> HasAuditClientAsync(MySqlConnection connection, MySqlSchemaOptions options, CancellationToken ct)
+    {
+        var rows = await RowsAsync(connection, options, """
+            SELECT DATA_TYPE, IS_NULLABLE FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='es_management' AND COLUMN_NAME='client_info'
+            """, ct);
+        if (rows.Count == 0) return false;
+        if (rows.Count != 1 || rows[0][0] != "json" || rows[0][1] != "YES")
+            throw new InvalidOperationException("Invalid es_management.client_info column.");
+        return true;
     }
 
     // 审计随配置写入，已有迁移缺表时不得静默创建空历史。

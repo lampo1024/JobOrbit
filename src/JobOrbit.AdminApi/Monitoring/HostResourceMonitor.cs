@@ -12,7 +12,12 @@ namespace JobOrbit.AdminApi;
 /// <param name="Threads">线程池已有线程数。</param><param name="BusyThreads">正在处理工作的线程池工作线程数。</param>
 /// <param name="QueuedItems">线程池待处理项，不含调度器内部的待执行任务。</param>
 internal sealed record HostResourcePoint(DateTimeOffset AtUtc, long? UptimeSeconds, int Processors, double? CpuPercent,
-    long? WorkingSetBytes, long ManagedBytes, int Gen2Collections, int Threads, int BusyThreads, long QueuedItems);
+    long? WorkingSetBytes, long ManagedBytes, int Gen2Collections, int Threads, int BusyThreads, long QueuedItems)
+{
+    // 仅在资源监控页发送时附加，不写进共享采样缓存，避免空闲时排队时长停在旧值。
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SchedulerHealth? Health { get; init; }
+}
 
 /// <summary>
 /// 同一个管理面板的多个标签页共享最近两分钟的采样。不创建后台服务，不持有进程句柄，不进入调度邮箱。

@@ -33,6 +33,13 @@ public static class AdminEndpoints
         api.MapGet("/work-log", (JobOrbitWorkLog log) => log.Recent());
         api.MapGet("/inspection", (SchedulerEngine engine, CancellationToken ct) => engine.InspectScheduleAsync(ct));
         api.MapGet("/scheduler-health", (SchedulerEngine engine) => engine.ReadHealth());
+        api.MapGet("/worker-capacity", async (HttpContext http, SchedulerEngine engine, CancellationToken ct) =>
+        {
+            // 先订阅再读取，打开页面期间完成的任务也会在下一帧归还工作槽。
+            if (Connection(http, engine) is { } subscription) subscription.WorkerCapacity = true;
+            var (snapshot, capacity) = await engine.WorkerCapacityAsync(null, ct);
+            return new { snapshot, capacity, health = engine.ReadHealth() };
+        });
         api.MapGet("/delayed-plans/counts", async (SchedulerEngine engine, CancellationToken ct) =>
             (await engine.GetSnapshotAsync(ct)).DelayedByJob);
         api.MapGet("/delayed-plans", async ([AsParameters] DelayedPlanQuery query, SchedulerEngine engine, HttpContext http, CancellationToken ct) =>
@@ -91,13 +98,15 @@ public static class AdminEndpoints
             if (Connection(http, engine) is { } subscription)
             {
                 subscription.HostResources = false;
+                subscription.WorkerCapacity = false;
                 subscription.Page = null;
                 subscription.Plans = null;
                 Interlocked.Exchange(ref subscription.Nodes, null);
                 subscription.Analysis = null;
                 subscription.PreviousAnalysis = null;
             }
-            return new { SchedulerAccess.Current!.Permissions, SchedulerAccess.Current.Global };
+            var access = SchedulerAccess.Current!;
+            return new { access.Permissions, access.Global, supportsWorkerCapacity = access.Global && access.Allows("view") };
         });
         api.MapGet("/audit", async ([AsParameters] ManagementFilter filter, bool? operations, ISchedulerStore store, CancellationToken ct) =>
             store is IManagementHistory history ? await history.ReadManagementAsync(filter with

@@ -8,6 +8,8 @@ public sealed record SchedulerAccess(string Actor, string[] Groups, string[] Per
     private static readonly AsyncLocal<SchedulerAccess?> Local = new();
     public static SchedulerAccess? Current => Local.Value;
     public bool Global => Groups.Contains("*");
+    // 仅存在于本次写请求的授权快照中，不能缓存到会话或作为授权判断的依据。
+    internal AuditClient? Client { get; init; }
     /// <summary>检查当前授权是否包含指定操作。</summary>
     /// <param name="permission">操作名称。</param><returns>显式授权或全权时为真。</returns>
     public bool Allows(string permission) => Permissions.Contains("*") || Permissions.Contains(permission);
@@ -130,6 +132,82 @@ public sealed partial class SchedulerEngine
                 SchedulerAccess.Current?.Actor ?? "system", "空间基线", null, true, JsonSerializer.Serialize(v))).ToArray()));
             return values;
         }, ct);
+    }
+
+    // 首装登录发生在数据库建表之前。限制未落盘事件数，运行时同时最多向引擎邮箱投递一条待处理的审计命令。
+    private readonly Queue<ManagementEntry> _identityEvents = new();
+    private Command<bool>? _identityBatch;
+    private bool _identityStorageReady;
+    private long _lostIdentityEvents;
+
+    /// <summary>接收内置身份认证事件，首装期间先暂存。身份校验的结果不受存储超时影响。</summary>
+    /// <param name="actor">已经规范化的操作人或尝试登录的账号。</param>
+    /// <param name="action">固定操作名称。</param><param name="success">操作是否成功。</param>
+    /// <param name="reason">预定义的失败原因。</param><param name="client">请求来源摘要。</param>
+    /// <returns>等待已受理批次写入，最多两秒。超时不取消已入队事件。</returns>
+    internal async Task AuditIdentityAsync(string actor, string action, bool success, string? reason, AuditClient client)
+    {
+        if (_store is not IManagementHistory) return;
+        Task? completion = null;
+        lock (_identityEvents)
+        {
+            if (!_closing && !_faulted && _identityEvents.Count < 128)
+            {
+                if (!_identityStorageReady)
+                {
+                    _identityEvents.Enqueue(new(Guid.NewGuid(), Now, actor, action, null, success, reason) { Client = client });
+                    return;
+                }
+                if (_identityBatch == null)
+                {
+                    var batch = new Command<bool>(s => s.FlushIdentityEventsAsync());
+                    if (_mailbox.Writer.TryWrite(batch)) _identityBatch = batch;
+                }
+                if (_identityBatch != null)
+                {
+                    _identityEvents.Enqueue(new(Guid.NewGuid(), Now, actor, action, null, success, reason) { Client = client });
+                    completion = _identityBatch.Completion.Task;
+                }
+            }
+        }
+        if (completion == null) { ReportAuditLoss(1); return; }
+        try { await completion.WaitAsync(TimeSpan.FromSeconds(2)); }
+        catch (TimeoutException) { /* 优先返回既有认证结果，命令仍由调度器负责提交。 */ }
+        catch (Exception) when (_closing || _faulted || _stop.IsCancellationRequested) { ReportAuditLoss(1); }
+    }
+
+    // 由唯一写线程取走快照，网络和磁盘 I/O 不占用登录请求的队列锁。
+    private async ValueTask<bool> FlushIdentityEventsAsync()
+    {
+        ManagementEntry[] rows;
+        lock (_identityEvents)
+        {
+            _identityStorageReady = true;
+            _identityBatch = null;
+            if (_identityEvents.Count == 0) return true;
+            rows = _identityEvents.ToArray();
+            _identityEvents.Clear();
+        }
+        try
+        {
+            await CommitAsync(new(Entries: rows));
+            return true;
+        }
+        catch (Exception)
+        {
+            // 仅包含独立审计记录，未修改内存调度状态。不能因审计写入失败使宿主停止派发任务。
+            ReportAuditLoss(rows.Length);
+            return false;
+        }
+    }
+
+    // 大量失败请求不能连带产生无界宿主日志。首次丢失及后续每跨越 1024 条告警一次。
+    private void ReportAuditLoss(int count)
+    {
+        var lost = Interlocked.Add(ref _lostIdentityEvents, count);
+        if (lost == count || lost / 1024 != (lost - count) / 1024)
+            WorkLog.Write("审计", $"身份审计队列繁忙或写入失败，本次运行累计 {lost} 条未确认写入。",
+                level: Microsoft.Extensions.Logging.LogLevel.Warning);
     }
 
     /// <summary>记录操作命令的成功与拒绝结果，不采集原始请求体或 URL 参数。</summary>

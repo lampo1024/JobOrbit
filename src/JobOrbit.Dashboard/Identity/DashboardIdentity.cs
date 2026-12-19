@@ -10,22 +10,26 @@ using Microsoft.Extensions.Hosting;
 
 namespace JobOrbit.Dashboard;
 
-/// <summary>独立管理员身份与有期限的内存会话。独立于宿主认证，并可在调度库尚未建表时登录。</summary>
-internal sealed class DashboardIdentity : ISchedulerAccessProvider
+/// <summary>为内置面板和管理 API 提供独立的多用户会话。首装管理员可在调度库尚未建表时登录。</summary>
+internal sealed partial class DashboardIdentity : ISchedulerAccessProvider
 {
     /// <summary>账号文件保存密码哈希和安装结果。内存模式仅记住选中的标识，不保存业务参数。</summary>
-    private sealed record Account(string Username, string Hash, bool Installed, string[]? MemorySamples = null);
+    private sealed record Account(string Username, string Hash, bool Installed, string[]? MemorySamples = null,
+        Member[]? Users = null);
+
+    /// <summary>会话保存签发时的权限。用户变更在同一个锁内撤销会话，让长连接下次复核时立即失效。</summary>
+    private sealed record Session(Guid UserId, SchedulerAccess Access, string RoleLabel, DateTimeOffset Expires);
     private readonly PasswordHasher<string> _hasher = new();
     private readonly object _gate = new();
-    private readonly Dictionary<string, DateTimeOffset> _sessions = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Session> _sessions = new(StringComparer.Ordinal);
     private readonly string _file;
     private readonly string _path;
     private readonly string _cookie;
     private readonly TimeSpan _duration;
     private Account _account;
-    private int _attempts;
-    private DateTimeOffset _blockedUntil;
-    private DateTimeOffset _window;
+    // 未注册的用户名共享一个限流桶，避免随机账号耗尽内存。不同用户的失败次数互不影响。
+    private readonly Dictionary<string, (int Attempts, DateTimeOffset Until)> _failures = new(StringComparer.Ordinal);
+    private readonly SemaphoreSlim _passwordWork = new(2);
 
     internal SchedulerInitialization Setup { get; }
     internal InitializationSample[] Samples { get; }
@@ -86,6 +90,7 @@ internal sealed class DashboardIdentity : ISchedulerAccessProvider
             else Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
             Save(_account, false);
         }
+        ValidateDirectory();
         Setup = new(false, MarkInstalled);
         if (_account.Installed || config.GetValue("AutoInitialize", false))
         {
@@ -156,7 +161,8 @@ internal sealed class DashboardIdentity : ISchedulerAccessProvider
         }
         lock (_gate)
         {
-            if (Current(http) == null) return Results.Unauthorized();
+            if (Current(http) is not { } actor) return Results.Unauthorized();
+            if (actor.UserId != Guid.Empty) return Results.StatusCode(403);
             return Setup.Start(selected) ? Results.NoContent()
                 : Results.Conflict(new { error = "其他窗口已开始初始化，请刷新查看实际进度。" });
         }
@@ -169,18 +175,22 @@ internal sealed class DashboardIdentity : ISchedulerAccessProvider
     };
 
     /// <summary>每次管理请求和长连接推送都重新验证会话，宿主用户不能升级为面板管理员。</summary>
-    /// <param name="context">当前面板请求。</param><returns>会话有效时的内部管理员授权，否则为空。</returns>
-    public ValueTask<SchedulerAccess?> GetAsync(HttpContext context)
+    /// <param name="context">当前面板请求。</param><returns>当前账号的实际授权，失效时为空。</returns>
+    public ValueTask<SchedulerAccess?> GetAsync(HttpContext context) => ValueTask.FromResult(Current(context)?.Access);
+
+    /// <summary>仅为内置面板会话提供角色展示和管理入口，不能用宿主的通配权限推断超级管理员身份。</summary>
+    /// <param name="http">面板握手请求。</param><returns>角色名称和是否为初始超级管理员。</returns>
+    internal (string? Label, bool IsOwner) Describe(HttpContext http)
     {
-        var name = Current(context);
-        return ValueTask.FromResult<SchedulerAccess?>(name == null ? null : new(name, ["*"], ["*"]));
+        var session = Current(http);
+        return (session?.RoleLabel, session?.UserId == Guid.Empty);
     }
 
     /// <summary>验证服务端会话并生成独立的防伪身份，不沿用宿主登录状态。</summary>
     /// <param name="http">仅限面板路径的请求。</param><returns>管理员账号或空。</returns>
     internal string? Identify(HttpContext http)
     {
-        var name = Current(http);
+        var name = Current(http)?.Access.Actor;
         http.User = name == null ? new ClaimsPrincipal(new ClaimsIdentity()) :
             new ClaimsPrincipal(new ClaimsIdentity([new Claim(ClaimTypes.NameIdentifier, name),
                 new Claim(ClaimTypes.Name, name)], "JobOrbit"));
@@ -188,52 +198,87 @@ internal sealed class DashboardIdentity : ISchedulerAccessProvider
         return name;
     }
 
-    private string? Current(HttpContext http)
+    private Session? Current(HttpContext http)
     {
         lock (_gate)
         {
             var id = http.Request.Cookies[_cookie];
-            return id != null && _sessions.TryGetValue(id, out var until) && until > DateTimeOffset.UtcNow
-                ? _account.Username : null;
+            return id != null && _sessions.TryGetValue(id, out var session) && session.Expires > DateTimeOffset.UtcNow
+                ? session : null;
         }
     }
 
-    /// <summary>校验旧密码后创建或更换会话。改密立即撤销本进程所有旧会话。</summary>
-    /// <param name="http">当前请求。</param><param name="username">登录账号，改密时使用已认证身份。</param>
+    private void Revoke(Guid userId)
+    {
+        foreach (var pair in _sessions.Where(p => p.Value.UserId == userId).ToArray()) _sessions.Remove(pair.Key);
+    }
+
+    /// <summary>登录或修改本人密码。耗时的密码验证在会话锁外进行，避免阻塞面板推送和普通查询。</summary>
+    /// <param name="http">当前请求。</param><param name="username">登录账号，改密时取自已认证身份。</param>
     /// <param name="password">原密码。</param><param name="next">仅在改密时提供新密码。</param>
     /// <returns>固定错误提示或成功响应，不回显凭据。</returns>
     internal IResult Authenticate(HttpContext http, string? username, string? password, string? next = null)
     {
+        static IResult Busy() => Results.Json(new { error = "尝试次数过多，请稍后再试。" }, statusCode: 429);
+        static IResult Invalid() => Results.Json(new { error = "账号或密码不正确。" }, statusCode: 401);
+        if (username is not { Length: >= 1 and <= 100 } || password is not { Length: >= 1 and <= 256 }) return Invalid();
+        Member? user;
+        string hash;
+        string bucket;
         lock (_gate)
         {
-            var now = DateTimeOffset.UtcNow;
-            if (now < _blockedUntil)
-                return Results.Json(new { error = "尝试次数过多，请稍后再试。" }, statusCode: 429);
-            if (now >= _window) { _attempts = 0; _window = now.AddMinutes(1); }
-            if (next != null && Current(http) == null) return Results.Unauthorized();
-            if (password is not { Length: >= 1 and <= 256 } ||
-                _hasher.VerifyHashedPassword(_account.Username, _account.Hash, password) == PasswordVerificationResult.Failed ||
-                username != _account.Username)
-            {
-                if (++_attempts >= 6) _blockedUntil = now.AddMinutes(1);
-                return Results.Json(new { error = "账号或密码不正确。" }, statusCode: 401);
-            }
-            _attempts = 0;
-            if (next != null)
+            user = FindMember(username.Trim());
+            bucket = user?.Username ?? "";
+            if (_failures.TryGetValue(bucket, out var failed) && failed.Attempts >= 6 && failed.Until > DateTimeOffset.UtcNow)
+                return Busy();
+            if (next != null && (user == null || Current(http)?.UserId != user.Id)) return Results.Unauthorized();
+            // 对未知账号也做一次等价的校验，且绝不签发会话。
+            hash = user?.Hash ?? _account.Hash;
+        }
+        if (!_passwordWork.Wait(0)) return Busy();
+        try
+        {
+            var valid = _hasher.VerifyHashedPassword(bucket, hash, password) != PasswordVerificationResult.Failed;
+            string? replacement = null;
+            if (valid && user is { Enabled: true } && next != null)
             {
                 if (string.IsNullOrWhiteSpace(next) || next.Length is < 8 or > 256 || next == password)
                     return Results.BadRequest(new { error = "请使用与当前密码不同的 8 至 256 位新密码。" });
-                Save(_account with { Hash = _hasher.HashPassword(username, next) }, true);
-                _sessions.Clear();
+                replacement = _hasher.HashPassword(bucket, next);
             }
-            foreach (var pair in _sessions.Where(p => p.Value <= now).ToArray()) _sessions.Remove(pair.Key);
-            _sessions.Remove(http.Request.Cookies[_cookie] ?? "");
-            if (_sessions.Count >= 32) _sessions.Remove(_sessions.MinBy(p => p.Value).Key);
-            var id = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            _sessions.Add(id, now + _duration);
-            http.Response.Cookies.Append(_cookie, id, Cookie(http));
-            return Results.NoContent();
+            lock (_gate)
+            {
+                var now = DateTimeOffset.UtcNow;
+                // 验证期间管理员可能已停用、改密或调岗，禁止依据旧快照发放新会话。
+                if (!valid || user is not { Enabled: true } || FindMember(bucket) != user)
+                {
+                    if (!_failures.TryGetValue(bucket, out var prior) || now >= prior.Until) prior = (0, now.AddMinutes(1));
+                    _failures[bucket] = (prior.Attempts + 1, prior.Attempts >= 5 ? now.AddMinutes(1) : prior.Until);
+                    return Invalid();
+                }
+                if (replacement != null)
+                {
+                    if (Current(http)?.UserId != user.Id) return Results.Unauthorized();
+                    if (user.Id == Guid.Empty)
+                    {
+                        Save(_account with { Hash = replacement }, true);
+                        Revoke(user.Id);
+                    }
+                    else SaveMember(user with { Hash = replacement, Version = user.Version + 1 });
+                }
+                _failures.Remove(bucket);
+                foreach (var pair in _sessions.Where(p => p.Value.Expires <= now).ToArray()) _sessions.Remove(pair.Key);
+                _sessions.Remove(http.Request.Cookies[_cookie] ?? "");
+                var owned = _sessions.Where(p => p.Value.UserId == user.Id).ToArray();
+                if (owned.Length >= 32) _sessions.Remove(owned.MinBy(p => p.Value.Expires).Key);
+                var id = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+                var role = RoleFor(user);
+                _sessions.Add(id, new(user.Id, new(user.Username, ["*"], [.. role.Permissions]), role.Label, now + _duration));
+                http.Response.Cookies.Append(_cookie, id, Cookie(http));
+                return Results.NoContent();
+            }
         }
+        finally { _passwordWork.Release(); }
     }
 
     /// <summary>撤销当前浏览器的登录凭据，已建立的 SSE 将在下次检查时结束。</summary>

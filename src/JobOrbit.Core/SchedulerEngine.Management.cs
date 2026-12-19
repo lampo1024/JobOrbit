@@ -242,6 +242,7 @@ public sealed partial class SchedulerEngine
         var count = _scopeCounts.GetValueOrDefault(key) + delta;
         if (count == 0) _scopeCounts.Remove(key);
         else _scopeCounts[key] = count;
+        TrackWorkerGroup(row, delta);
         if (row.Status == ExecutionStatus.RetryWaiting) _retryCount += delta;
         if (row.Status != ExecutionStatus.Delayed) return;
         _delayedCount += delta;
@@ -285,15 +286,18 @@ public sealed partial class SchedulerEngine
                     RunningByJob = byJob
                 });
             }
-            return ValueTask.FromResult(new SchedulerSnapshot(
-                s._jobCount, s._triggerCount, s._pendingNodes.Count, s._running.Count,
-                s._retryCount, s._heap.Count + s._reservationTimers.Count,
-                s.TryPeek(out _, out var at) ? at : null, s._policy.ConcurrencyLimit, s._limits.PendingLimit)
-            {
-                Delayed = s._delayedCount, DelayedByJob = s._delayedByJob,
-                DispatchEnabled = s._policy.DispatchEnabled,
-                ManualRunsEnabled = s._policy.ManualRunsEnabled,
-                RunningByJob = new Dictionary<Guid, int>(s._runningByJob)
-            });
+            return ValueTask.FromResult(s.GlobalSnapshot());
         }, ct);
+
+    // 资源监控和普通管理快照在同一轮命令中取值，避免并发占用和分组计数来自不同批次。
+    private SchedulerSnapshot GlobalSnapshot() => new(
+        _jobCount, _triggerCount, _pendingNodes.Count, _running.Count,
+        _retryCount, _heap.Count + _reservationTimers.Count,
+        TryPeek(out _, out var at) ? at : null, _policy.ConcurrencyLimit, _limits.PendingLimit)
+    {
+        Delayed = _delayedCount, DelayedByJob = _delayedByJob,
+        DispatchEnabled = _policy.DispatchEnabled,
+        ManualRunsEnabled = _policy.ManualRunsEnabled,
+        RunningByJob = new Dictionary<Guid, int>(_runningByJob)
+    };
 }

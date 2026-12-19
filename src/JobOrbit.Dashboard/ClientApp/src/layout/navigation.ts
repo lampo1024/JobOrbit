@@ -5,6 +5,8 @@ import {
   ListChecks,
   Folders,
   Settings2,
+  UsersRound,
+  FileClock,
   Database,
   Server,
   CalendarRange,
@@ -38,6 +40,7 @@ export const sections = [
   {
     label: '执行监控',
     items: [
+      { key: 'nodes', label: '资源监控', icon: Server },
       { key: 'active', label: '运行中任务', icon: Activity },
       { key: 'live-log', label: '实时日志', icon: SquareTerminal },
       { key: 'history', label: '执行历史', icon: History },
@@ -48,9 +51,10 @@ export const sections = [
   {
     label: '系统管理',
     items: [
-      { key: 'nodes', label: '节点管理', icon: Server },
       { key: 'maintenance', label: '数据维护', icon: Database },
       { key: 'settings', label: '系统配置', icon: Settings2 },
+      { key: 'users', label: '用户管理', icon: UsersRound },
+      { key: 'audit', label: '操作审计', icon: FileClock },
     ],
   },
 ] as const

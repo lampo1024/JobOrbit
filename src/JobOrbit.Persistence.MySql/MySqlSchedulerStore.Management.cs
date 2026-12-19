@@ -9,13 +9,14 @@ public sealed partial class MySqlSchedulerStore : IManagementHistory
     private async Task InsertManagementAsync(ManagementEntry row, MySqlTransaction tx, CancellationToken ct)
     {
         using var cmd = new MySqlCommand(row.Operation == null ? """
-            INSERT INTO es_management(entry_id,at_ticks,actor,action_name,target,success,reason,object_version,protected_config)
-            VALUES(@id,@at,@actor,@action,@target,@success,@reason,@version,@config)
+            INSERT INTO es_management(entry_id,at_ticks,actor,action_name,target,success,reason,object_version,protected_config,client_info)
+            VALUES(@id,@at,@actor,@action,@target,@success,@reason,@version,@config,@client)
             """ : """
             INSERT INTO es_operation_logs(entry_id,at_ticks,actor,action_name,run_id,success,reason,details)
             VALUES(@id,@at,@actor,@action,@target,@success,@reason,@details)
             """, Connection, tx);
         if (row.Operation != null) cmd.Parameters.AddWithValue("@details", JsonSerializer.Serialize(row.Operation));
+        else cmd.Parameters.AddWithValue("@client", row.Client == null ? null : JsonSerializer.Serialize(row.Client));
         cmd.Parameters.AddWithValue("@id", row.Id.ToString("N"));
         cmd.Parameters.AddWithValue("@at", row.AtUtc.UtcTicks);
         cmd.Parameters.AddWithValue("@actor", row.Actor);
@@ -43,7 +44,8 @@ public sealed partial class MySqlSchedulerStore : IManagementHistory
         const string audit = """
             SELECT entry_id,at_ticks,actor,action_name,target,success,reason,object_version,
                    IF(@revisions,protected_config,NULL),
-                   EXISTS(SELECT 1 FROM es_management a WHERE a.target=m.entry_id AND a.action_name='告警确认' AND a.success=1) AS acknowledged
+                   EXISTS(SELECT 1 FROM es_management a WHERE a.target=m.entry_id AND a.action_name='告警确认' AND a.success=1) AS acknowledged,
+                   client_info
             FROM es_management m WHERE (@target IS NULL OR target=@target)
             AND (@id IS NULL OR entry_id=@id) AND (@actor IS NULL OR actor=@actor)
             AND (@action IS NULL OR action_name=@action) AND (@start IS NULL OR at_ticks>=@start)
@@ -89,7 +91,8 @@ public sealed partial class MySqlSchedulerStore : IManagementHistory
                     operation || reader.IsDBNull(7) ? null : reader.GetInt64(7),
                     operation || reader.IsDBNull(8) ? null : reader.GetString(8), !operation && reader.GetBoolean(9))
                 {
-                    Operation = operation ? JsonSerializer.Deserialize<OperationDetails>(reader.GetString(7)) : null
+                    Operation = operation ? JsonSerializer.Deserialize<OperationDetails>(reader.GetString(7)) : null,
+                    Client = operation || reader.IsDBNull(10) ? null : JsonSerializer.Deserialize<AuditClient>(reader.GetString(10))
                 });
             }
             operation = true;

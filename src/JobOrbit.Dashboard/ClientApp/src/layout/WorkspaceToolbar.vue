@@ -78,7 +78,7 @@ function selectAccountAction(action: string) {
           <span class="avatar" aria-hidden="true">{{ initial }}</span>
           <span class="account-text">
             <bdi>{{ identity.username }}</bdi>
-            <small>超级管理员</small>
+            <small>{{ session?.roleLabel || '内置账号' }}</small>
           </span>
           <ChevronDown class="chevron" :size="15" aria-hidden="true" />
         </UiButton>

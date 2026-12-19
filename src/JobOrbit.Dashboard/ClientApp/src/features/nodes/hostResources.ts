@@ -1,3 +1,5 @@
+import type { SchedulerHealth } from '../../shared/liveUpdates'
+
 /** 管理 API 返回的当前宿主进程采样。缺少计数器时保留空值，区别于真实空闲。 */
 export interface HostResourcePoint {
   atUtc: string
@@ -10,6 +12,7 @@ export interface HostResourcePoint {
   threads: number
   busyThreads: number
   queuedItems: number
+  health?: SchedulerHealth
 }
 
 // 和服务端的 5 秒采样、两分钟缓存一致，避免断流后把中间空白画成平稳运行。

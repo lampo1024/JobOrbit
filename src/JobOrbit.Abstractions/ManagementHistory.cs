@@ -7,7 +7,18 @@ public sealed record ManagementEntry(Guid Id, DateTimeOffset AtUtc, string Actor
     /// <summary>仅运维日志携带结构化摘要，普通管理审计和配置版本不占用此表。</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public OperationDetails? Operation { get; init; }
+
+    /// <summary>仅用户请求带有客户端摘要。旧记录及调度器自主事件保留空值。</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AuditClient? Client { get; init; }
 }
+
+/// <summary>管理请求的来源摘要，随 ManagementEntry 存储和推送，不携带任何原始请求头。</summary>
+/// <param name="Ip">宿主解析的连接地址。无法获取时为空。</param>
+/// <param name="Browser">由客户端声明识别的浏览器及主版本，或客户端类型。</param>
+/// <param name="OperatingSystem">由客户端声明识别的系统名称。</param>
+/// <param name="Device">设备类别，不含唯一标识。</param>
+public sealed record AuditClient(string? Ip, string Browser, string OperatingSystem, string Device);
 
 /// <summary>一项维护影响的逻辑表。计数按提交的业务记录计算，关联索引不重复计数。</summary>
 /// <param name="Source">来源表或内存集合。</param><param name="Destination">归档目标，清理时为空。</param>

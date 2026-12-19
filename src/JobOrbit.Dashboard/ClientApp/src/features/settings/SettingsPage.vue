@@ -183,24 +183,13 @@ function loadVersion(values: Values) {
                 <small>保留策略</small>
               </span>
             </UiButton>
-          </div>
-          <div class="resource">
-            <strong>
-              <Layers3 :size="16" />
-              宿主资源
-            </strong>
-            <p>
-              工作线程
-              <b>{{ settings.maxWorkers }}</b>
-            </p>
-            <p>
-              分组预留
-              <b>{{ settings.reservedWorkers }}</b>
-            </p>
-            <p>
-              命令队列容量
-              <b>{{ settings.commandCapacity }}</b>
-            </p>
+            <UiButton class="nav" variant="quiet" @click="navigate('nodes')">
+              <span class="nav-inner">
+                <Layers3 :size="17" />
+                资源监控
+                <small>并发与排队</small>
+              </span>
+            </UiButton>
           </div>
         </UiPanel>
         <UiPanel class="parameters">

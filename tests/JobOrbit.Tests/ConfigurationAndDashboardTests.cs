@@ -258,6 +258,7 @@ public sealed partial class ConfigurationAndDashboardTests
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "work-log")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "nodes")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "host-resources")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "worker-capacity")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "maintenance")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.GetAsync(root + "maintenance/tables")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(root + "maintenance/preview", new MaintenanceRequest(HistoryCategory.Alerts, 1))).StatusCode);

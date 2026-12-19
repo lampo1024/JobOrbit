@@ -55,7 +55,7 @@ const base = shallowRef<MaintenanceStatus>()
 const draft = ref<RetentionPolicy>()
 const inventory = shallowRef<MaintenanceInventory>()
 const manual = shallowRef<{ choices: Category[]; source?: MaintenanceTable }>()
-const AuditDrawer = defineAsyncComponent(() => import('../history/AuditDrawer.vue'))
+const OperationLogDrawer = defineAsyncComponent(() => import('../audit/OperationLogDrawer.vue'))
 const showOperations = ref(false)
 const history = ref(false)
 const automatic = ref(false)
@@ -220,7 +220,7 @@ function completed(row: MaintenanceRun) {
         保存策略{{ dirty ? ' (' + dirty + ')' : '' }}
       </UiButton>
     </PageHeading>
-    <AuditDrawer v-if="showOperations" operations-only @close="showOperations = false" />
+    <OperationLogDrawer v-if="showOperations" @close="showOperations = false" />
     <template v-if="state && draft">
       <UiMetricGrid aria-label="维护概况">
         <UiMetricCard

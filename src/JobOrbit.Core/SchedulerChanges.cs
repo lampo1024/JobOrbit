@@ -72,6 +72,8 @@ internal sealed class SchedulerChanges
         internal SchedulerNode[]? Nodes;
         // 只由带有当前授权连接标识的资源请求开启，离开监控页面即停止发送。
         internal volatile bool HostResources;
+        // 分组明细只发送给资源监控页，运行概览复用进程采样，不接收工作组目录。
+        internal volatile bool WorkerCapacity;
         internal volatile LiveExecutionPage? Page;
         internal volatile LiveDelayedPlans? Plans;
         internal volatile string? Analysis;

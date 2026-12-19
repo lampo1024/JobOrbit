@@ -7,7 +7,7 @@
     "node": ">=22.12.0"
   },
   "scripts": {
-    "test": "node --experimental-strip-types --test src/shared/routes.test.mjs src/features/delayed-plans/plans.test.mjs src/features/jobs/httpJob.test.mjs src/features/groups/groupLabels.test.mjs src/features/triggers/cronDescription.test.mjs src/features/overview/overviewStats.test.mjs src/features/backfills/batches.test.mjs src/features/settings/settings.test.mjs src/features/maintenance/maintenance.test.mjs src/features/nodes/hostResources.test.mjs src/features/inspection/inspection.test.mjs src/features/identity/playback.test.mjs src/features/appearance/palettes.test.mjs src/features/history/executionLog.test.mjs",
+    "test": "node --experimental-strip-types --test src/shared/routes.test.mjs src/features/audit/audit.test.mjs src/features/delayed-plans/plans.test.mjs src/features/jobs/httpJob.test.mjs src/features/groups/groupLabels.test.mjs src/features/triggers/cronDescription.test.mjs src/features/overview/overviewStats.test.mjs src/features/backfills/batches.test.mjs src/features/settings/settings.test.mjs src/features/maintenance/maintenance.test.mjs src/features/nodes/hostResources.test.mjs src/features/inspection/inspection.test.mjs src/features/identity/playback.test.mjs src/features/appearance/palettes.test.mjs src/features/history/executionLog.test.mjs",
     "typecheck": "vue-tsc --noEmit",
     "build": "npm run typecheck && vite build",
     "format": "prettier --write src index.html vite.config.ts tsconfig.json package.json",

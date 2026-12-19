@@ -99,7 +99,7 @@ const cards = computed(() => {
           宿主进程
         </span>
         <UiButton variant="text" @click="navigate('nodes')">
-          节点管理
+          资源监控
           <ArrowUpRight :size="14" />
         </UiButton>
         <div class="detail">

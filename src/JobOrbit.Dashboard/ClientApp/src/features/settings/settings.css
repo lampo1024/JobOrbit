@@ -32,7 +32,6 @@
   font-weight: 600;
 }
 .nav-inner,
-.resource strong,
 .control,
 .baseline,
 .banner,
@@ -55,29 +54,6 @@ footer {
   height: 6px;
   background: var(--warning);
   border-radius: 50%;
-}
-.resource {
-  border-top: 1px solid var(--line);
-  padding: 18px 8px 4px;
-  font-size: 13px;
-}
-.resource strong {
-  margin-bottom: 14px;
-}
-.resource strong svg {
-  color: var(--muted);
-}
-.resource p {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  color: var(--secondary);
-  margin-top: 10px;
-}
-.resource b {
-  color: var(--text);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
 }
 small,
 footer,
@@ -231,8 +207,7 @@ footer svg {
     justify-content: center;
     gap: 6px;
   }
-  .nav-inner small,
-  .resource {
+  .nav-inner small {
     display: none;
   }
   .es-page-head,

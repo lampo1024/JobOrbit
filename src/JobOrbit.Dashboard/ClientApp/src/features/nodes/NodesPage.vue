@@ -1,8 +1,20 @@
 <script setup lang="ts">
 import HostResourceCards from './HostResourceCards.vue'
-import { computed, defineAsyncComponent, onDeactivated, ref, shallowRef } from 'vue'
-import { ShieldCheck, ScrollText } from '@lucide/vue'
+import {
+  computed,
+  defineAsyncComponent,
+  onDeactivated,
+  ref,
+  shallowReactive,
+  shallowRef,
+  watch,
+} from 'vue'
+import { ShieldCheck, ScrollText, SlidersHorizontal } from '@lucide/vue'
+import WorkerCapacityPanel from './WorkerCapacityPanel.vue'
+import GroupCapacityPanel from './GroupCapacityPanel.vue'
+import { applyGroups, type WorkerCapacity, type WorkerGroupUsage } from './capacity'
 import { api } from '../../shared/api'
+import type { RuntimeSettings } from '../settings/settings'
 import { usePage, useDashboard, useDashboardChange } from '../../shared/dashboard'
 import { dateTime, contains } from '../../shared/display'
 import PageHeading from '../../shared/components/PageHeading.vue'
@@ -17,7 +29,9 @@ import type { SchedulerHealth } from '../../shared/liveUpdates'
 
 const health = shallowRef<SchedulerHealth>()
 const WorkLogDrawer = defineAsyncComponent(() => import('./WorkLogDrawer.vue'))
-const { access, allows, page } = useDashboard()
+const { access, allows, page, navigate, resourceBaseline, hostResources, snapshot } = useDashboard()
+const capacity = shallowRef<WorkerCapacity>()
+const groups = shallowReactive(new Map<string, WorkerGroupUsage>())
 const showLog = ref(false)
 const canReadLog = computed(() => access.value?.global && (allows('audit') || allows('admin')))
 onDeactivated(() => (showLog.value = false))
@@ -45,12 +59,48 @@ const query = ref(''),
   role = ref(''),
   state = ref('')
 const rows = shallowRef<SchedulerNode[]>([])
-usePage(async () => {
-  health.value = await api<SchedulerHealth>('scheduler-health')
-  rows.value = await api<SchedulerNode[]>('nodes')
+// 完整基线只在打开页面或重连时替换。分组占用增量不触发节点名册和任务目录重载。
+watch(
+  resourceBaseline,
+  (data) => {
+    groups.clear()
+    health.value = data?.health
+    capacity.value = data?.capacity
+    if (data) applyGroups(groups, data.capacity.groups)
+  },
+  { immediate: true, flush: 'sync' },
+)
+watch(hostResources, (points) => {
+  const current = points.at(-1)?.health
+  if (page.value === 'nodes' && current) health.value = current
 })
-useDashboardChange(({ nodes, schedulerHealth }) => {
+// 开发服务器可独立升级。旧版宿主没有分组占用接口，不能把未知的专属占用当作零。
+function useLegacyLimits(settings: RuntimeSettings) {
+  if (settings.reservedWorkers !== 0) return
+  capacity.value = {
+    maxWorkers: settings.maxWorkers,
+    reservedWorkers: 0,
+    reservedInUse: 0,
+    commandCapacity: settings.commandCapacity,
+    dispatchesPerSecond: settings.effective.dispatchesPerSecond,
+    queueThreshold: settings.policy.alertQueueThreshold,
+    groups: [],
+  }
+}
+usePage(async () => {
+  rows.value = await api<SchedulerNode[]>('nodes')
+  if (!access.value?.supportsWorkerCapacity) {
+    health.value = await api<SchedulerHealth>('scheduler-health')
+    if (allows('admin') || allows('audit')) useLegacyLimits(await api<RuntimeSettings>('settings'))
+  }
+})
+useDashboardChange(({ nodes, schedulerHealth, settings, capacity: next }) => {
+  if (settings && !access.value?.supportsWorkerCapacity) useLegacyLimits(settings)
   if (schedulerHealth) health.value = schedulerHealth
+  if (next) {
+    capacity.value = next
+    applyGroups(groups, next.groups)
+  }
   if (!nodes) return
   const map = new Map(rows.value.map((n) => [n.id, n]))
   for (const id of nodes.removed) map.delete(id)
@@ -99,8 +149,15 @@ const columns = [
 ]
 </script>
 <template>
-  <div class="es-page es-fill-page">
-    <PageHeading title="节点管理">
+  <div class="es-page resource-page">
+    <PageHeading title="资源监控">
+      <UiButton
+        v-if="allows('admin') || allows('audit')"
+        :icon="SlidersHorizontal"
+        @click="navigate('settings')"
+      >
+        系统配置
+      </UiButton>
       <UiButton v-if="canReadLog" :icon="ScrollText" @click="showLog = true">工作日志</UiButton>
       <template #status>
         <span class="es-tag" tabindex="0" :data-es-tooltip="nodeHint">
@@ -118,8 +175,25 @@ const columns = [
         unavailable,
       }"
     />
-    <SchedulerHealthStrip v-if="health" :value="health" />
+    <template v-if="page === 'nodes' && access?.global && snapshot && health">
+      <WorkerCapacityPanel
+        v-if="capacity"
+        :capacity="capacity"
+        :snapshot="snapshot"
+        :health="health"
+      />
+      <SchedulerHealthStrip :value="health" />
+      <p v-if="!access.supportsWorkerCapacity">
+        当前后端尚未提供分组实时用量，更新后端后可查看明细。
+      </p>
+    </template>
+    <GroupCapacityPanel
+      v-if="access?.global && access.supportsWorkerCapacity"
+      :groups="groups"
+      :limit="snapshot?.maxWorkers ?? 0"
+    />
     <UiTablePanel
+      class="roster"
       fill
       collapse-on-mobile
       layout="facets"
@@ -168,6 +242,22 @@ const columns = [
   </div>
 </template>
 <style scoped>
+.resource-page {
+  container: resources / inline-size;
+}
+.roster {
+  height: clamp(310px, 52dvh, 540px);
+  --entry-order: 5;
+}
+.roster :deep(.es-table .hys-ui-table-scroll) {
+  overscroll-behavior-y: auto;
+}
+@container resources (max-width:550px) {
+  .resource-page :deep(.es-page-head) {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+}
 p {
   padding: 8px var(--pad);
   border-top: 1px solid var(--line);

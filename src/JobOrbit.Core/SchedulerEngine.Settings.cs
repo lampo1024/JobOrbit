@@ -27,7 +27,8 @@ public sealed partial class SchedulerEngine
     private volatile RuntimeLimits _limits;
     private readonly RuntimePolicy _policyDefaults;
     private RuntimePolicy _policy;
-    private int ReservedWorkers => _options.WorkerGroups.Values.Sum(x => x.ReservedWorkers);
+    // 专属名额在宿主启动时固定，在线调整并发不会改变预留总量。
+    private int ReservedWorkers { get; }
 
     /// <summary>从启动选项提取运行策略，告警服务与调度循环共享同一组默认规则。</summary>
     /// <param name="options">宿主已绑定的调度选项。</param>

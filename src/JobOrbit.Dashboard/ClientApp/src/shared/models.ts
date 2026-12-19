@@ -209,6 +209,8 @@ export interface Session {
   supportsHttpReservations?: boolean
   supportsOutbox?: boolean
   supportsJobSamples?: boolean
+  roleLabel?: string | null
+  canManageUsers?: boolean
   serverUtc?: string
   clockOffsetMs?: number
   token: string

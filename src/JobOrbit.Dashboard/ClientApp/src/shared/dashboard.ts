@@ -11,6 +11,7 @@ import {
   type InjectionKey,
 } from 'vue'
 import { mergeResources, type HostResourcePoint } from '../features/nodes/hostResources'
+import type { ResourceBaseline } from '../features/nodes/capacity'
 import { useLiveUpdates, mergeRows, type DashboardChange } from './liveUpdates'
 import type { AnalysisFilter } from '../features/overview/analysis'
 import { api, connect, directory } from './api'
@@ -21,7 +22,7 @@ import { pageAllowed, parseRoute, routeHash, type Page, type Access } from './ro
 export type { Page } from './routes'
 /** 仅从任务行或快捷入口跳转时传递意图，侧栏切换不能覆盖已缓存的筛选条件。 */
 export interface Destination {
-  status?: 'Pending' | 'Running'
+  status?: 'Pending' | 'Running' | 'RetryWaiting' | 'Delayed'
   analysis?: AnalysisFilter
   jobId?: string
   create?: boolean
@@ -71,6 +72,7 @@ function createDashboard() {
     () => !['edit', 'execute', 'delete', 'replay', 'backfill', 'admin'].some(can),
   )
   const snapshot = shallowRef<Snapshot>()
+  const resourceBaseline = shallowRef<ResourceBaseline>()
   // 单独控制立即执行，不能连带禁止取消、历史重放和补跑。
   const canRunNow = computed(() => can('execute') && snapshot.value?.manualRunsEnabled !== false)
   const jobs = shallowRef<Job[]>([])
@@ -201,7 +203,8 @@ function createDashboard() {
     if (busy.value) return
     busy.value = true
     reading.value = !loadedPages.has(page.value) ? 'initial' : tableOnly ? 'table' : 'page'
-    const needsPageData = !tableOnly || !snapshot.value || !!destination || !!error.value
+    const needsPageData =
+      !tableOnly || page.value === 'nodes' || !snapshot.value || !!destination || !!error.value
     error.value = ''
     try {
       if (!session.value) {
@@ -211,8 +214,11 @@ function createDashboard() {
       const handshake = start()
       if (needsPageData) {
         const [permissions] = await Promise.all([api<Access>('access'), handshake])
+        // 旧版后端和宿主认证都不提供本地用户目录，即使权限包含通配符也不能显示入口。
+        permissions.canManageUsers = session.value.canManageUsers === true
         access.value = permissions
         if (!permissions.global) hostResources.value = []
+        if (!permissions.global || page.value !== 'nodes') resourceBaseline.value = undefined
         // 首次直达时授权信息晚于地址解析，在受限页请求发出前回到可见页面。
         if (!pageAllowed(page.value, permissions)) {
           pendingNavigation ??= { next: 'overview', replace: true }
@@ -223,7 +229,9 @@ function createDashboard() {
         sync = false
         const monitor = permissions.global && (page.value === 'overview' || page.value === 'nodes')
         const [s, j, h, resources] = await Promise.all([
-          api<Snapshot>('snapshot'),
+          page.value === 'nodes' && permissions.supportsWorkerCapacity
+            ? api<ResourceBaseline>('worker-capacity')
+            : api<Snapshot>('snapshot'),
           directory<Job>('jobs'),
           api<string[]>('handlers'),
           monitor ? api<HostResourcePoint[]>('host-resources').catch(() => null) : null,
@@ -233,7 +241,10 @@ function createDashboard() {
           resources && connection.value !== 'revoked'
             ? mergeResources(resources, hostResources.value)
             : []
-        snapshot.value = s
+        if ('capacity' in s) {
+          resourceBaseline.value = s
+          snapshot.value = s.snapshot
+        } else snapshot.value = s
         jobs.value = j
         handlers.value = h
         await loadPage(destination)
@@ -307,6 +318,7 @@ function createDashboard() {
     connection,
     session,
     snapshot,
+    resourceBaseline,
     serverMinute,
     jobs,
     handlers,
