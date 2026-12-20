@@ -13,9 +13,18 @@ JobOrbit 可直接运行在 .NET 宿主中，支持内存和 MySQL 存储。管�
 | JobOrbit.AdminApi | ASP.NET Core 管理接口 |
 | JobOrbit.Dashboard | 含管理接口的可嵌入控制台，支持实时更新、版本回滚和运行统计 |
 
+## 1.6.0 更新
+
+六个包继续支持 .NET 10 和 .NET 11。请将直接引用的 JobOrbit 包统一升级到 1.6.0。
+
+- **任务投递**　支持预约与事件的可靠投递。独立 HTTP 预约默认只尝试一次，可按失败类型配置重试和退避。对有副作用的请求，请先确保接收方能按业务标识去重。
+- **运行维护**　资源监控集中展示宿主、工作线程、分组预留、并发和排队情况。支持在空闲时归档执行历史，并按数据类别设置保留期限。
+- **用户与审计**　内置用户管理支持分配角色。操作审计可查看登录、退出、修改密码等事件，以及操作 IP、浏览器和设备摘要。
+- **MySQL 升级**　表结构升级到第 10 版。第 9 版新增投递回执、去重、归档和操作日志表，第 10 版为 `es_management` 增加可空的 `client_info` 列。升级前请备份数据库和数据保护密钥，先在副本验证迁移，正式切换时停止旧实例写入。自动迁移需要建表和修改表的权限。旧版本无法直接读取新版结构，回退时需恢复对应的备份。
+
 ## 1.5.0 更新
 
-六个包继续支持 .NET 10 和 .NET 11。请将直接引用的 JobOrbit 包一起升级到 1.5.0。
+从更早版本升级时，请注意以下变化。
 
 - **管理路径变更**　默认入口从 `/scheduler/` 改为 `/job-orbit/`。如需保留旧入口，请在升级前将 `JobOrbit:Dashboard:Path` 设为 `/scheduler`。使用新入口时，请同步更新反向代理、书签和管理 API 调用地址。
 - **示例任务**　使用内置登录时，首次手动初始化可按需勾选示例，默认不创建。安装后可在「任务管理 → 添加示例任务」补选，已有任务和回收站中的任务不会被覆盖。
@@ -27,7 +36,7 @@ JobOrbit 可直接运行在 .NET 宿主中，支持内存和 MySQL 存储。管�
 
 - 使用 `IScheduler.ScheduleAsync<TJob>` 创建定时任务，使用 `ScheduleAfterAsync<TJob>` 或 `ScheduleAtAsync<TJob>` 预约一次执行。已有任务可以通过 `TriggerAfterAsync` 延迟执行。
 - 在「延迟计划」中按时间查看待执行的预约、剩余时间和单次触发器。点开预约详情可以取消该次执行。补跑支持预览计划点。
-- 配置 `JobOrbit:Http:AllowedOrigins` 后，具有全局执行权限的管理员可以直接预约 HTTP 请求。请求参数单独加密，执行详情展示脱敏记录。独立预约失败后不自动重试。
+- 配置 `JobOrbit:Http:AllowedOrigins` 后，具有全局执行权限的管理员可以直接预约 HTTP 请求。请求参数单独加密，执行详情展示脱敏记录。独立预约默认不自动重试，从 1.6.0 起可按需开启。
 - 使用 MySQL 时，可通过 `JobOrbit:Storage:Schema:MaxRecoveryExecutions` 限制启动时恢复的未完成执行数量。超过上限时调度器保留记录并停止恢复，核对容量后调整配置再启动。
 
 ### 30 分钟后检查订单
@@ -52,7 +61,7 @@ var executionId = await scheduler.ScheduleAfterAsync<CheckPaymentJob>(
 安装一个包即可接入。只运行调度器时可以省略 `app.MapJobOrbit()`，此时无需登录服务。
 
 ```shell
-dotnet add package JobOrbit.AspNetCore --version 1.5.0
+dotnet add package JobOrbit.AspNetCore --version 1.6.0
 ```
 
 ```csharp
@@ -88,7 +97,7 @@ app.Run();
 
 ## Worker 项目
 
-已有 Generic Host 的项目安装 `JobOrbit.Persistence.MySql` 1.5.0 即可。新建控制台项目还需安装与目标框架对应的 `Microsoft.Extensions.Hosting`。默认使用内存，启动时无需 MySQL。
+已有 Generic Host 的项目安装 `JobOrbit.Persistence.MySql` 1.6.0 即可。新建控制台项目还需安装与目标框架对应的 `Microsoft.Extensions.Hosting`。默认使用内存，启动时无需 MySQL。
 
 ```csharp
 using JobOrbit;

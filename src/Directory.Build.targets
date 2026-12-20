@@ -3,8 +3,10 @@
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageTags>JobOrbit;job-scheduler;background-jobs;cron;workflow;mysql;aspnetcore</PackageTags>
-    <!-- 仓库未公开，发布包只提供可随包分发的文档与授权文件。 -->
-    <PublishRepositoryUrl>false</PublishRepositoryUrl>
+    <!-- 开发环境的 origin 可能指向内部镜像，所有公开包固定使用 GitHub 项目地址。 -->
+    <RepositoryUrl>https://github.com/lampo1024/JobOrbit</RepositoryUrl>
+    <PackageProjectUrl>$(RepositoryUrl)</PackageProjectUrl>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
   </PropertyGroup>
   <ItemGroup>
     <None Include="$(MSBuildThisFileDirectory)../LICENSE" Pack="true" PackagePath="/" />
