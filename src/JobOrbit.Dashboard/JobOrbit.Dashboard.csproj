@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../JobOrbit.Frameworks.props" />
+  <PropertyGroup>
+    <Description>Embeddable ASP.NET Core dashboard for JobOrbit (Vue 3 + HYS UI).</Description>
+    <DefaultItemExcludes>$(DefaultItemExcludes);ClientApp/node_modules/**;ClientApp/dist/**</DefaultItemExcludes>
+    <DashboardClientDir>$(MSBuildProjectDirectory)/ClientApp</DashboardClientDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <InternalsVisibleTo Include="JobOrbit.AspNetCore" />
+    <None Include="$(DashboardClientDir)/dist/THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="/" />
+    <ProjectReference Include="../JobOrbit.AdminApi/JobOrbit.AdminApi.csproj" />
+  </ItemGroup>
+  <!-- Only package authors require Node. No npm/Node dependency in consumer applications. -->
+  <Target Name="PrepareDashboardClient">
+    <Exec WorkingDirectory="$(DashboardClientDir)" Command="npm ci --no-audit --no-fund" Condition="Exists('$(DashboardClientDir)/package-lock.json') And '$(SkipDashboardClientBuild)' != 'true'" />
+    <Exec WorkingDirectory="$(DashboardClientDir)" Command="npm install --no-audit --no-fund" Condition="!Exists('$(DashboardClientDir)/package-lock.json') And '$(SkipDashboardClientBuild)' != 'true'" />
+    <Exec WorkingDirectory="$(DashboardClientDir)" Command="npm run build" Condition="'$(SkipDashboardClientBuild)' != 'true'" />
+  </Target>
+  <Target Name="BuildDashboardClient" BeforeTargets="AssignTargetPaths" Condition="'$(DesignTimeBuild)' != 'true'">
+    <!-- 两个框架共享同一个无目标框架的构建节点，避免并发清空 node_modules 和 dist。 -->
+    <MSBuild Projects="$(MSBuildProjectFullPath)" Targets="PrepareDashboardClient"
+             RemoveProperties="TargetFramework;RuntimeIdentifier" Condition="'$(SkipDashboardClientBuild)' != 'true'" />
+    <Error Condition="!Exists('$(DashboardClientDir)/dist/index.html')" Text="Dashboard frontend missing. Build ClientApp with Node 22 before packaging." />
+    <ItemGroup>
+      <!-- 前端文件在构建期间生成，先收集再按文件名设置资源名，避免多个资源共用空后缀。 -->
+      <_DashboardAsset Include="$(DashboardClientDir)/dist/index.html;$(DashboardClientDir)/dist/assets/*" />
+      <EmbeddedResource Include="@(_DashboardAsset)">
+        <LogicalName>JobOrbit.Dashboard.Asset.%(_DashboardAsset.Filename)%(_DashboardAsset.Extension)</LogicalName>
+      </EmbeddedResource>
+    </ItemGroup>
+  </Target>
+</Project>

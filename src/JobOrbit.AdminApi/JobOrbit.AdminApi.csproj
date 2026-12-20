@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../JobOrbit.Frameworks.props" />
+  <PropertyGroup>
+    <Description>ASP.NET Core management endpoints for JobOrbit jobs, triggers, workflows and execution history. Integrates with host authorization policies.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="JobOrbit.Dashboard" />
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../JobOrbit.Core/JobOrbit.Core.csproj" />
+  </ItemGroup>
+</Project>

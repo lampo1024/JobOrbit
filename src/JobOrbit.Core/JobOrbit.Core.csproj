@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../JobOrbit.Frameworks.props" />
+  <PropertyGroup>
+    <Description>JobOrbit event-driven job scheduler for .NET 10 and 11. Schedule background jobs with Cron, intervals, events and workflows. Includes in-memory storage, retries and HTTP jobs.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="JobOrbit.AdminApi" />
+    <InternalsVisibleTo Include="JobOrbit.Dashboard" />
+    <InternalsVisibleTo Include="JobOrbit.Persistence.MySql" />
+    <ProjectReference Include="../JobOrbit.Abstractions/JobOrbit.Abstractions.csproj" />
+    <PackageReference Include="Cronos" Version="0.13.0" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="$(JobOrbitHostingVersion)" />
+    <PackageReference Include="Microsoft.AspNetCore.DataProtection" Version="$(JobOrbitHostingVersion)" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="$(JobOrbitExtensionsVersion)" />
+  </ItemGroup>
+</Project>

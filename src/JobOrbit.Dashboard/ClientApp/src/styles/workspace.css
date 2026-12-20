@@ -1,0 +1,444 @@
+.es-shell {
+  display: flex;
+  height: 100dvh;
+  overflow: hidden;
+}
+.es-workspace {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.es-viewport {
+  overflow: auto;
+  flex: 1;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scroll-thumb) transparent;
+}
+.es-content {
+  max-width: 1600px;
+  width: 100%;
+  margin: auto;
+  padding: 24px 32px 32px;
+}
+/* 满高列表由表格内部滚动，页头、筛选和分页共享视口内的剩余高度。 */
+.es-content:has(> .es-fill-page, > .es-execution-log) {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 16px;
+}
+.es-page.es-fill-page {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.es-fill-page > :not(.paged) {
+  flex: none;
+}
+/* 顶部可有指标、告警或进度条，分页面板只使用它们之外的可用空间。 */
+.es-fill-page > .paged {
+  flex: 1;
+}
+@media (max-height: 610px) {
+  .es-content:has(> .es-fill-page) {
+    padding-block: 6px;
+  }
+  .es-page.es-fill-page {
+    gap: 5px;
+  }
+}
+.es-top,
+.es-brand {
+  height: 64px;
+  background: var(--surface);
+  flex: none;
+  display: flex;
+  align-items: center;
+}
+.es-top {
+  padding: 0 32px 0 24px;
+  z-index: 11;
+  position: relative;
+  border-bottom: 1px solid var(--line);
+  justify-content: space-between;
+  gap: 12px;
+}
+.es-crumb {
+  color: var(--muted);
+  font-size: 13px;
+}
+.es-top .es-toolbar-icon.es-button {
+  width: 36px;
+  height: 36px;
+  min-height: 36px;
+  border-radius: 10px;
+  color: var(--secondary);
+  background: transparent;
+}
+.es-top .es-toolbar-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.es-top .es-toolbar-icon.es-button:is([aria-expanded='true'], :hover:not(:disabled)) {
+  color: var(--primary);
+  background: var(--tint);
+}
+.es-crumb strong {
+  font-weight: 500;
+  color: var(--text);
+}
+.es-divider {
+  height: 16px;
+  width: 1px;
+  background: var(--line);
+  margin-right: 6px;
+}
+.es-brand-mobile,
+.es-crumb .es-menu.es-button,
+.es-shade {
+  display: none;
+}
+.es-side {
+  --rail-inset: 12px;
+  display: flex;
+  flex-direction: column;
+  width: 240px;
+  background: var(--rail);
+  border-right: 1px solid var(--line);
+  padding-inline: var(--rail-inset);
+  overflow: hidden;
+}
+.es-brand {
+  background: transparent;
+  gap: 8px;
+  padding-inline: calc(var(--rail-inset) + 12px);
+  margin-inline: calc(-1 * var(--rail-inset));
+  border-bottom: 1px solid var(--line);
+}
+.es-brand img {
+  flex: none;
+  width: 28px;
+  height: auto;
+}
+.es-brand strong {
+  font-weight: 600;
+  font-size: 18px;
+  letter-spacing: -0.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.es-side nav {
+  flex: 1;
+  min-height: 0;
+  /* 只有菜单滚动，品牌和版本区保持可见。预留焦点轮廓，避免被滚动容器裁切。 */
+  margin-inline: -4px;
+  padding: 16px 4px;
+  scroll-padding-block: 7px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: none;
+}
+.es-side nav::-webkit-scrollbar {
+  display: none;
+}
+.es-nav-section {
+  display: grid;
+  gap: 2px;
+}
+.es-nav-section + .es-nav-section {
+  margin-top: 24px;
+}
+.es-nav-label {
+  color: var(--muted);
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  line-height: 20px;
+  font-weight: 500;
+
+  padding: 0 12px 6px;
+}
+.es-side nav .es-button {
+  justify-content: flex-start;
+  width: 100%;
+  /* 覆盖组件的默认最小高度，常见笔记本屏幕可一次看到全部菜单。 */
+  min-height: 32px;
+  height: 36px;
+  padding-inline: 12px;
+  gap: 8px;
+  color: var(--secondary);
+  border: none;
+  border-radius: 8px;
+  box-shadow: none;
+  font-weight: 400;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.es-side nav .es-button svg {
+  width: 18px;
+  height: 18px;
+  color: var(--muted);
+}
+.es-side nav .es-button.es-button--quiet:not([aria-current]):hover {
+  background: color-mix(in srgb, var(--text) 5%, transparent);
+  color: var(--text);
+}
+.es-side nav .es-button.es-button--quiet[aria-current='page'] {
+  background: var(--surface);
+  box-shadow:
+    inset 0 0 0 1px var(--line),
+    var(--panel-shadow);
+  color: var(--text);
+  font-weight: 600;
+}
+.es-side nav .es-button[aria-current='page'] svg {
+  color: var(--primary);
+}
+.es-nav-count {
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 6px;
+  color: var(--text);
+  background: var(--track);
+  font-weight: 500;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-height: 830px) {
+  .es-nav-section + .es-nav-section {
+    margin-top: 16px;
+  }
+  .es-side nav .es-button {
+    height: 32px;
+  }
+  .es-nav-label {
+    padding-bottom: 2px;
+  }
+}
+.es-side-foot {
+  flex: none;
+  height: var(--status-bar-height);
+  margin-inline: calc(-1 * var(--rail-inset));
+  padding-inline: calc(var(--rail-inset) + 12px);
+  gap: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--secondary);
+  white-space: nowrap;
+  outline-offset: -3px;
+}
+.es-side-foot svg {
+  color: var(--muted);
+}
+.es-side-foot small {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 500;
+
+  color: var(--secondary);
+  padding: 0;
+  border-radius: 6px;
+  margin-left: auto;
+}
+@media (min-width: 801px) {
+  .es-side.es-compact {
+    width: 72px;
+  }
+  .es-compact .es-nav-section + .es-nav-section::before {
+    content: '';
+    width: 22px;
+    height: 1px;
+    margin: 0 auto clamp(8px, 1.6dvh, 16px);
+    background: var(--line);
+  }
+  .es-compact .es-brand strong,
+  .es-compact .es-nav-label,
+  .es-compact nav .es-button span:not(.hys-ui-button-icon),
+  .es-compact .es-side-foot :not(svg, path) {
+    display: none;
+  }
+  .es-compact nav .es-button,
+  .es-compact .es-brand,
+  .es-compact .es-side-foot {
+    padding-inline: 0;
+    justify-content: center;
+  }
+}
+@media (min-width: 1151px) and (max-width: 1399px) {
+  .es-side {
+    width: 216px;
+  }
+  .es-content {
+    padding: 24px;
+  }
+  .es-top {
+    padding-inline: 16px 24px;
+  }
+}
+@media (min-width: 801px) and (max-width: 1150px) {
+  .es-side {
+    width: 200px;
+    --rail-inset: 10px;
+  }
+  .es-brand strong {
+    font-size: 16px;
+  }
+  .es-content {
+    padding: 20px;
+  }
+  .es-top {
+    padding-inline: 16px;
+  }
+}
+@media (max-width: 800px) {
+  .es-side nav .es-button {
+    min-height: 44px;
+  }
+  .es-side {
+    position: fixed;
+    inset: 0 auto 0 0;
+    z-index: 21;
+    transform: translateX(-100%);
+    transition: transform 0.18s var(--ease);
+    visibility: hidden;
+  }
+  .es-mobile-open .es-side {
+    transform: translateX(0);
+    visibility: visible;
+  }
+  .es-mobile-open .es-shade.es-button.hys-ui-btn,
+  .es-mobile-open .es-shade.es-button.hys-ui-btn:hover {
+    display: block;
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: none;
+    border-radius: 0;
+    background: #12141666;
+    z-index: 20;
+    cursor: default;
+  }
+  .es-content {
+    padding: 16px 12px 28px;
+  }
+  .es-top {
+    height: 56px;
+    padding: 0 14px 0 7px;
+  }
+  .es-crumb .es-menu.es-button,
+  .es-crumb .es-brand-mobile {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--text);
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -0.5px;
+  }
+  .es-brand-mobile img {
+    width: 25px;
+    height: auto;
+  }
+  .es-crumb .es-collapse.es-button,
+  .es-crumb > span:not(.es-brand-mobile),
+  .es-crumb > svg,
+  .es-crumb > strong {
+    display: none;
+  }
+  .es-crumb {
+    gap: 3px;
+    min-width: 0;
+  }
+  .es-brand-mobile {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  .es-brand-mobile img {
+    flex: none;
+  }
+}
+.es-view-enter-active {
+  transition:
+    opacity 160ms var(--ease),
+    transform 200ms var(--ease);
+}
+.es-view-leave-active {
+  pointer-events: none;
+  transition:
+    opacity 100ms var(--ease),
+    transform 100ms var(--ease);
+}
+.es-view-enter-from {
+  opacity: 0;
+  transform: translateY(4px);
+}
+.es-view-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+/* KeepAlive 将缓存页重新插入文档时重播。只动画面板外层，更新列表数据不会触发入场。 */
+@media (prefers-reduced-motion: no-preference) {
+  .es-page .es-panel {
+    animation: es-panel-enter 300ms var(--ease) backwards;
+    animation-delay: min(160ms, calc(var(--entry-order, 0) * 40ms));
+    transform-origin: center top;
+  }
+
+  /* 列表页的次要面板跟在主列表之后。 */
+  .es-page > .es-panel + .es-panel {
+    --entry-order: 2;
+  }
+}
+
+@keyframes es-panel-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.es-side nav .es-button {
+  transition:
+    background-color 140ms,
+    color 140ms;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .toast-enter-active,
+  .toast-leave-active {
+    transition:
+      opacity 180ms,
+      transform 220ms var(--ease);
+  }
+  .toast-enter-from,
+  .toast-leave-to {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+}
+@media (max-width: 800px) {
+  .es-top {
+    gap: 6px;
+  }
+}
+@media (max-width: 380px) {
+  .es-top {
+    padding: 0 7px;
+    gap: 3px;
+  }
+  .es-brand-mobile {
+    font-size: 14px !important;
+  }
+}

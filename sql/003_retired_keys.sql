@@ -1,0 +1,4 @@
+CREATE TABLE IF NOT EXISTS es_retired_keys (
+    fire_key VARCHAR(200) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+    execution_id CHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

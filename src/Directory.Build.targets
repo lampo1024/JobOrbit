@@ -1,0 +1,17 @@
+<Project>
+  <PropertyGroup>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>JobOrbit;job-scheduler;background-jobs;cron;workflow;mysql;aspnetcore</PackageTags>
+    <!-- 仓库未公开，发布包只提供可随包分发的文档与授权文件。 -->
+    <PublishRepositoryUrl>false</PublishRepositoryUrl>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)../LICENSE" Pack="true" PackagePath="/" />
+    <None Include="$(MSBuildThisFileDirectory)../docs/nuget/README.md" Pack="true" PackagePath="/" />
+  </ItemGroup>
+  <Target Name="CheckJobOrbitPackageTargets" BeforeTargets="GenerateNuspec"
+          Condition="'$(TargetFrameworks)' != 'net10.0;net11.0'">
+    <Error Text="JobOrbit 发布包必须同时包含 net10.0 和 net11.0，请使用 .NET 11 SDK 打包。" />
+  </Target>
+</Project>

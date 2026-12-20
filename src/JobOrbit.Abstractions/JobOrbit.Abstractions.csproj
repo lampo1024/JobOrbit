@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../JobOrbit.Frameworks.props" />
+  <PropertyGroup>
+    <Description>JobOrbit job handler interfaces, scheduling contracts, triggers and execution models for .NET 10 and 11.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="JobOrbit.Core" />
+    <InternalsVisibleTo Include="JobOrbit.Persistence.MySql" />
+    <InternalsVisibleTo Include="JobOrbit.AdminApi" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,7 @@
+CREATE TABLE IF NOT EXISTS es_owner (
+    slot TINYINT UNSIGNED PRIMARY KEY,
+    epoch BIGINT NOT NULL,
+    node_name VARCHAR(128) NOT NULL,
+    session_id BIGINT UNSIGNED NOT NULL,
+    heartbeat_utc DATETIME(6) NULL
+) ENGINE=InnoDB

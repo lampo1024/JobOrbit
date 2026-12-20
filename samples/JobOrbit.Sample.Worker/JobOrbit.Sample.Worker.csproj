@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../JobOrbit.Frameworks.props" />
+  <PropertyGroup><OutputType>Exe</OutputType></PropertyGroup>
+  <ItemGroup>
+    <None Update="appsettings*.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="$(JobOrbitExtensionsVersion)" />
+    <ProjectReference Include="../../src/JobOrbit.Persistence.MySql/JobOrbit.Persistence.MySql.csproj" />
+  </ItemGroup>
+</Project>

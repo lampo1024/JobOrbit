@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../JobOrbit.Frameworks.props" />
+  <PropertyGroup>
+    <Description>JobOrbit integration for ASP.NET Core 10 and 11 with automatic job discovery, configuration, MySQL storage and an embedded dashboard.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../JobOrbit.Dashboard/JobOrbit.Dashboard.csproj" />
+    <ProjectReference Include="../JobOrbit.Persistence.MySql/JobOrbit.Persistence.MySql.csproj" />
+  </ItemGroup>
+</Project>

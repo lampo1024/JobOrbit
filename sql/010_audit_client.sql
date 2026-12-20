@@ -1,0 +1,1 @@
+ALTER TABLE es_management ADD COLUMN client_info JSON NULL, ALGORITHM=INSTANT;

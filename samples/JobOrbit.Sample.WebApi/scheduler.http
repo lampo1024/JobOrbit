@@ -1,0 +1,183 @@
+### 使用 WebApi 示例的内置管理员会话。按顺序执行握手、登录、检查和初始化请求，客户端须保留 Cookie。
+@root = http://127.0.0.1:5080/job-orbit
+@base = {{root}}/api
+
+### 获取匿名防伪令牌
+# @name guest
+GET {{root}}/auth/state
+
+### 内置账号登录。用本地客户端环境变量提供密码。
+POST {{root}}/auth/login
+Content-Type: application/json
+RequestVerificationToken: {{guest.response.body.$.token}}
+
+{ "username": "admin", "password": "{{$processEnv JobOrbit__Authentication__Password}}" }
+
+### 获取管理员防伪令牌
+# @name account
+GET {{root}}/auth/state
+
+### 首次启动，已初始化时会幂等返回
+POST {{root}}/auth/initialize
+RequestVerificationToken: {{account.response.body.$.token}}
+
+### 首装进度
+GET {{root}}/auth/progress
+
+### 等待 ready 后访问以下接口
+@jobId = REPLACE_WITH_JOB_ID
+@triggerId = REPLACE_WITH_TRIGGER_ID
+@executionId = REPLACE_WITH_EXECUTION_ID
+
+### 从任务列表中找到 demo.reminder，复制 id 到下面的 reminderId
+GET {{base}}/jobs
+
+### 预约 30 秒后执行一次，重试同一请求时复用 requestId，新预约换一个 GUID
+@reminderId = REPLACE_WITH_REMINDER_JOB_ID
+POST {{base}}/jobs/{{reminderId}}/run-after
+RequestVerificationToken: {{account.response.body.$.token}}
+Content-Type: application/json
+
+{
+  "requestId": "123756de-79ff-489f-a360-616842c520ac",
+  "delaySeconds": 30,
+  "payloadJson": "{\"message\":\"请检查本次模拟订单的支付状态\"}"
+}
+
+### 直接预约 HTTP 请求，无需先创建任务。地址须与示例中配置的允许来源一致
+POST {{base}}/http/run-after
+RequestVerificationToken: {{account.response.body.$.token}}
+Content-Type: application/json
+
+{
+  "requestId": "ff99d7eb-5ef4-4721-9393-b07e8a83f9b4",
+  "delaySeconds": 30,
+  "name": "延迟检查服务状态",
+  "payloadJson": "{\"method\":\"GET\",\"url\":\"http://127.0.0.1:5080/\",\"saveResponse\":false}"
+}
+
+### 查看全部待执行计划（包括 HTTP 预约）
+GET {{base}}/delayed-plans?page=1&pageSize=15
+
+### 查看待执行计划、调度器时间和每笔截止时间
+GET {{base}}/delayed-plans?jobId={{reminderId}}&page=1&pageSize=15
+
+### 每天北京时间 02:00
+POST {{base}}/jobs
+RequestVerificationToken: {{account.response.body.$.token}}
+Content-Type: application/json
+
+{
+  "definition": {"key":"member-statistics","handlerKey":"demo.log","name":"会员数据统计","group":"member","concurrency":"DisallowConcurrent","timeoutSeconds":60},
+  "trigger":{"kind":"Cron","cron":"0 0 2 * * *","timeZoneId":"Asia/Shanghai","misfire":"FireOnce"}
+}
+
+### 每 10 秒执行，便于观察；不查询数据库等待时间
+POST {{base}}/jobs
+RequestVerificationToken: {{account.response.body.$.token}}
+Content-Type: application/json
+
+{
+  "definition":{"key":"demo-rate","handlerKey":"demo.log","concurrency":"SkipIfRunning"},
+  "trigger":{"kind":"FixedRate","intervalSeconds":10,"misfire":"FireLatest"}
+}
+
+### 失败重试
+POST {{base}}/jobs
+RequestVerificationToken: {{account.response.body.$.token}}
+Content-Type: application/json
+
+{
+  "definition":{"key":"demo-retry","handlerKey":"demo.log","payloadJson":"{\"fail\":true}","retry":{"maxAttempts":3,"initialDelaySeconds":2,"maxDelaySeconds":10,"jitterRatio":0}},
+  "trigger":null
+}
+
+### 所有任务
+GET {{base}}/jobs
+RequestVerificationToken: {{account.response.body.$.token}}
+
+### 触发器
+GET {{base}}/jobs/{{jobId}}/triggers
+RequestVerificationToken: {{account.response.body.$.token}}
+
+### 立即执行（相同 requestId 重试不会创建新执行）
+POST {{base}}/jobs/{{jobId}}/run
+RequestVerificationToken: {{account.response.body.$.token}}
+Content-Type: application/json
+
+{"requestId":"f8e068c8-dc66-4a48-8c79-45cf32628b4c"}
+
+### 修改为每 20 秒（重置时间规则）
+PUT {{base}}/triggers/{{triggerId}}
+RequestVerificationToken: {{account.response.body.$.token}}
+Content-Type: application/json
+
+{"kind":"FixedRate","intervalSeconds":20,"misfire":"FireOnce"}
+
+### 暂停
+PUT {{base}}/jobs/{{jobId}}/status
+RequestVerificationToken: {{account.response.body.$.token}}
+Content-Type: application/json
+
+{"status":"Paused"}
+
+### 恢复
+PUT {{base}}/jobs/{{jobId}}/status
+RequestVerificationToken: {{account.response.body.$.token}}
+Content-Type: application/json
+
+{"status":"Active"}
+
+### 增加事件触发器
+POST {{base}}/jobs/{{jobId}}/triggers
+RequestVerificationToken: {{account.response.body.$.token}}
+Content-Type: application/json
+
+{"kind":"Event","eventKey":"member.sync.completed"}
+
+### 发布事件（重试使用原 eventId）
+POST {{base}}/events
+RequestVerificationToken: {{account.response.body.$.token}}
+Content-Type: application/json
+
+{"eventKey":"member.sync.completed","eventId":"c4d1e6c8-6552-47ae-8a34-f9f5eca4f682"}
+
+### 状态
+GET {{base}}/snapshot
+RequestVerificationToken: {{account.response.body.$.token}}
+
+### 历史
+GET {{base}}/executions?limit=100
+RequestVerificationToken: {{account.response.body.$.token}}
+
+### 明细
+GET {{base}}/executions/{{executionId}}
+RequestVerificationToken: {{account.response.body.$.token}}
+
+### 取消
+POST {{base}}/executions/{{executionId}}/cancel
+RequestVerificationToken: {{account.response.body.$.token}}
+
+### 删除任务（软删除）
+DELETE {{base}}/jobs/{{jobId}}
+RequestVerificationToken: {{account.response.body.$.token}}
+
+### 成功依赖：member-statistics 成功后自动触发
+POST {{base}}/jobs
+RequestVerificationToken: {{account.response.body.$.token}}
+Content-Type: application/json
+
+{
+  "definition":{"key":"after-statistics","handlerKey":"demo.log"},
+  "trigger":{"kind":"AfterSuccess","eventKey":"member-statistics"}
+}
+
+### 自定义日历：每月最后一个周一至周五的 UTC 02:00
+POST {{base}}/jobs
+RequestVerificationToken: {{account.response.body.$.token}}
+Content-Type: application/json
+
+{
+  "definition":{"key":"month-end","handlerKey":"demo.log"},
+  "trigger":{"kind":"Custom","customKey":"last-weekday-utc"}
+}

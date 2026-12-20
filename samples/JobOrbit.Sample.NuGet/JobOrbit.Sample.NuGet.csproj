@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <!-- 复制到仓库外时仍有完整的编译配置，不依赖上层 Directory.Build.props。 -->
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="JobOrbit.Dashboard" Version="1.4.0" />
+    <PackageReference Include="JobOrbit.Persistence.MySql" Version="1.4.0" />
+  </ItemGroup>
+</Project>

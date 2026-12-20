@@ -1,0 +1,7 @@
+<Project>
+  <!-- SDK 完成初始化后才能读取其支持的最高框架版本。仅有 SDK 10 时仍可单目标开发。 -->
+  <PropertyGroup>
+    <TargetFrameworks Condition="'$(NETCoreAppMaximumVersion)' &gt;= '11.0'">net10.0;net11.0</TargetFrameworks>
+    <TargetFramework Condition="'$(TargetFrameworks)' == ''">net10.0</TargetFramework>
+  </PropertyGroup>
+</Project>

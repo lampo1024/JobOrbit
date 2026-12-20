@@ -1,0 +1,35 @@
+/* 浮层会挂载到 body，明暗层级必须由根元素统一提供。 */
+:root[data-palette-mode='dark'] {
+  color-scheme: dark;
+  --text: #f2f3f5;
+  --secondary: #c0c4ca;
+  --muted: #9ca3ad;
+  --line: color-mix(in srgb, white 9%, var(--surface));
+  --tint: color-mix(in srgb, var(--primary) 12%, var(--surface));
+  --subtle: color-mix(in srgb, white 3%, var(--surface));
+  --track: color-mix(in srgb, white 7%, var(--surface));
+  --scroll-thumb: #525860;
+  --panel-shadow: none;
+  --floating-shadow: 0 8px 24px #0003;
+  --green: #71d4ad;
+  --danger: #ff9093;
+  --warning: #edbc75;
+  --violet: #bfabf7;
+  --cyan: #85cedf;
+  --hys-ui-border: color-mix(in srgb, white 17%, var(--surface));
+}
+:root[data-palette] [data-hys-ui] {
+  --hys-ui-theme-bg: var(--canvas);
+  --hys-ui-theme-surface: var(--surface);
+  --hys-ui-theme-surface-alt: var(--subtle);
+  --hys-ui-theme-text: var(--text);
+  --hys-ui-theme-muted: var(--muted);
+  --hys-ui-theme-border: var(--hys-ui-border);
+  --hys-ui-theme-primary: var(--primary);
+  --hys-ui-theme-primary-soft: var(--tint);
+  --hys-ui-theme-primary-hover: color-mix(in srgb, var(--primary) 90%, var(--text));
+  --hys-ui-theme-green: var(--green);
+  --hys-ui-theme-red: var(--danger);
+  --hys-ui-theme-orange: var(--warning);
+  --hys-ui-theme-purple: var(--violet);
+}
